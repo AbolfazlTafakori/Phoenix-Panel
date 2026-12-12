@@ -2,10 +2,10 @@
 
 ## نصب تک‌خطی روی لینوکس
 
-روی سرور دارای Docker Compose و Python 3 اجرا کنید.
+روی سرور در Bash اجرا کنید. در نصب تازه روی Debian یا Ubuntu، نصاب با دسترسی root پیش‌نیازهای Docker را هم نصب می‌کند.
 
 ```bash
-curl -fsSL https://github.com/AbolfazlTafakori/Phoenix-Panel/releases/latest/download/phoenix-verify.run.sh -o phoenix-verify.run.sh && bash phoenix-verify.run.sh
+bash <(curl -fsSL https://github.com/AbolfazlTafakori/Phoenix-Panel/releases/latest/download/phoenix-verify.run.sh)
 ```
 
 پس از نصب، منوی مدیریت با فرمان `phoenix-verify` باز می‌شود.

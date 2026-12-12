@@ -35,3 +35,4 @@ stock.py و bots.py و scheduler.py و تفکیک منابع ظاهری در fro
 ## 2026-12-12 — Linux installer networking and storage
 
 Fresh installs support a domain prompt, automatic HTTPS via Caddy, free-port selection, and a loopback upstream for an existing HTTPS proxy. Persistent database, backup and Caddy files use the installation directory. Four isolated Linux configuration scenarios passed (default domain, occupied HTTP, occupied HTTPS, occupied local port). Compose configuration and Caddyfile validation passed. Public certificate issuance was not exercised.
+Installer 0.2.1 adds root Debian/Ubuntu Docker bootstrapping and resumes the pre-configuration 0.2.0 failure.

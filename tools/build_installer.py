@@ -39,6 +39,11 @@ if [[ ! -e "$dest" && ! -L "$dest" ]]; then
   echo 'DIGEST' > "$stage/project/.phoenix-package"
   mv -Tn -- "$stage/project" "$dest"
 fi
+if [[ -f "$dest/.phoenix-package" && ! -e "$dest/.env" && $(cat "$dest/.phoenix-package") == '5e20e03af138033f300aff4db2070f6451306688ec0b77aeeba43f60c98b9085' ]]; then
+  tar -xOzf "$stage/package.tar.gz" install.sh > "$stage/install.sh"
+  mv -fT -- "$stage/install.sh" "$dest/install.sh"
+  echo 'DIGEST' > "$dest/.phoenix-package"
+fi
 if [[ ! -f "$dest/.phoenix-package" || $(cat "$dest/.phoenix-package") != 'DIGEST' ]]; then
   echo 'The destination contains another installation. Choose an empty PHOENIX_INSTALL_DIR or update the existing checkout.' >&2
   exit 1

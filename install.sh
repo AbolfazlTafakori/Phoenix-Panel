@@ -12,7 +12,38 @@ fi
 [[ $# == 0 || ( $# == 1 && $1 == --no-menu ) ]] || fail 'Unknown option. Use --help.'
 [[ $(uname -s) == Linux ]] || fail 'A Linux host is required.'
 [[ -f "$root/compose.yaml" && -f "$root/backend/access.py" && -f "$menu" ]] || fail 'The complete project must be extracted alongside install.sh.'
-command -v docker >/dev/null || fail 'Install Docker Engine and the Docker Compose plugin, then run this installer again.'
+if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1; then
+  [[ $EUID == 0 ]] || fail 'Run as root to install missing Docker packages.'
+  source /etc/os-release
+  case "${ID:-}" in
+    debian|ubuntu) ;;
+    *) fail 'Install Docker Engine and Compose on this distribution first.' ;;
+  esac
+  (
+    umask 022
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get --no-remove install -y ca-certificates curl python3
+    if ! command -v docker >/dev/null; then
+      if ! apt-cache show docker-ce >/dev/null 2>&1; then
+        install -d -m 0755 /etc/apt/keyrings
+        key=/etc/apt/keyrings/phoenix-docker.asc
+        curl -fsSL "https://download.docker.com/linux/$ID/gpg" -o "$key.tmp"
+        mv "$key.tmp" "$key"
+        printf 'deb [arch=%s signed-by=%s] https://download.docker.com/linux/%s %s stable\n' "$(dpkg --print-architecture)" "$key" "$ID" "${VERSION_CODENAME:?}" > /etc/apt/sources.list.d/phoenix-docker.list
+        apt-get update
+      fi
+      apt-get --no-remove install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+    elif apt-cache show docker-compose-plugin >/dev/null 2>&1; then
+      apt-get --no-remove install -y docker-compose-plugin
+    else
+      apt-get --no-remove install -y docker-compose-v2
+    fi
+  )
+fi
+if ! docker info >/dev/null 2>&1 && [[ $EUID == 0 && -d /run/systemd/system ]]; then
+  systemctl start docker
+fi
 docker info >/dev/null 2>&1 || fail 'Start Docker and grant this user access to its socket.'
 compose_help=$(docker compose up --help) || fail 'Docker Compose is required.'
 [[ "$compose_help" == *--wait-timeout* ]] || fail 'Upgrade the Docker Compose plugin to a version supporting --wait-timeout.'

@@ -1,0 +1,13 @@
+{
+  "platform": "Windows-11-10.0.26200-SP0",
+  "logical_cpus": 16,
+  "rows": 510,
+  "route": "/api/v1/admin/people",
+  "threads": 4,
+  "requests": 120,
+  "seconds": 0.819,
+  "p50_ms": 25.06,
+  "p95_ms": 31.08,
+  "web_cpu_seconds": 1.047,
+  "web_rss_mib_end": 80.2
+}

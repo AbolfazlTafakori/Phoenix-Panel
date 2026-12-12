@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -u
+source_path=$(readlink -f -- "${BASH_SOURCE[0]}") || exit 1
+root=$(cd -- "$(dirname -- "$source_path")/.." && pwd -P) || exit 1
+cd "$root" || exit 1
+compose() { docker compose "$@"; }
+usage() {
+  printf '%s\n' 'Phoenix Verify | Server management' 'Usage: phoenix-verify [status|start|stop|restart|logs|owner|backup|rebuild|help]'
+}
+run_action() {
+  case "$1" in
+    status) compose ps --all ;;
+    start) compose up -d --wait --wait-timeout 180 ;;
+    stop) compose stop ;;
+    restart) compose restart web worker && compose up -d --wait --wait-timeout 180 ;;
+    logs) compose logs --tail 80 web worker migrate ;;
+    owner) compose exec -e PV_CLI_LANG=en web python access.py ;;
+    backup) compose exec -T worker python archive.py ;;
+    rebuild) compose up --build -d --wait --wait-timeout 180 ;;
+    help|--help|-h) usage ;;
+    *) printf 'Unknown command: %s\n' "$1" >&2; return 2 ;;
+  esac
+}
+if (( $# )); then [[ $# == 1 ]] || { usage; exit 2; }; run_action "$1"; exit $?; fi
+if [[ ! -t 0 ]]; then usage; exit 0; fi
+while :; do
+  printf '\n%s\n' '=== Phoenix Verify ===' '1  Service status' '2  Start services' '3  Stop services' '4  Restart web and worker' '5  Recent logs' '6  Create owner' '7  Create encrypted backup' '8  Rebuild from this checkout' '0  Exit'
+  read -r -p 'Choose an option: ' option || break
+  case "$option" in
+    0) break ;; 1) action=status ;; 2) action=start ;; 3) action=stop ;; 4) action=restart ;; 5) action=logs ;; 6) action=owner ;; 7) action=backup ;; 8) action=rebuild ;;
+    *) printf 'Please enter a number from 0 to 8.\n'; continue ;;
+  esac
+  run_action "$action" || printf 'Action failed. Check service status and logs.\n' >&2
+done

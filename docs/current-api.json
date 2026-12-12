@@ -1,0 +1,80 @@
+[
+  {
+    "method": "POST",
+    "path": "/account/register",
+    "handler": "register",
+    "line": 184
+  },
+  {
+    "method": "POST",
+    "path": "/account/login",
+    "handler": "login",
+    "line": 201
+  },
+  {
+    "method": "POST",
+    "path": "/account/logout",
+    "handler": "logout",
+    "line": 217
+  },
+  {
+    "method": "POST",
+    "path": "/admin/decision",
+    "handler": "decide",
+    "line": 225
+  },
+  {
+    "method": "GET",
+    "path": "/account/status",
+    "handler": "status",
+    "line": 250
+  },
+  {
+    "method": "GET",
+    "path": "/members/me",
+    "handler": "my_info",
+    "line": 257
+  },
+  {
+    "method": "GET",
+    "path": "/admin/requests",
+    "handler": "requests_list",
+    "line": 264
+  },
+  {
+    "method": "GET",
+    "path": "/",
+    "handler": "page",
+    "line": 273
+  },
+  {
+    "method": "POST",
+    "path": "/pair/begin",
+    "handler": "pair",
+    "line": 296
+  },
+  {
+    "method": "GET",
+    "path": "/pair/check",
+    "handler": "check",
+    "line": 309
+  },
+  {
+    "method": "POST",
+    "path": "/pair/confirm",
+    "handler": "confirm",
+    "line": 318
+  },
+  {
+    "method": "POST",
+    "path": "/pair/remove",
+    "handler": "disconnect",
+    "line": 333
+  },
+  {
+    "method": "POST",
+    "path": "/bot/sales",
+    "handler": "webhook",
+    "line": 392
+  }
+]

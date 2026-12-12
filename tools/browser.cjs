@@ -1,0 +1,222 @@
+const { chromium } = require("playwright"),
+  { spawn } = require("child_process"),
+  crypto = require("crypto");
+const password = crypto.randomUUID(),
+  origin = "http://127.0.0.1:8000";
+const server = spawn(
+  process.env.PYTHON || "../.venv/Scripts/python.exe",
+  ["devbrowser.py"],
+  {
+    cwd: "backend",
+    env: { ...process.env, TEST_PASS: password },
+    windowsHide: true,
+  },
+);
+(async () => {
+  let browser;
+  try {
+    await new Promise((resolve, reject) => {
+      server.stderr.on("data", (d) => {
+        if (String(d).includes("Uvicorn running")) resolve();
+        else console.log(String(d).slice(-200));
+      });
+      server.on("exit", () => reject(Error("server stopped")));
+      server.on("error", reject);
+    });
+    browser = await chromium.launch({ channel: "chrome", headless: true });
+    const errors = [];
+    async function widths(page, label) {
+      for (const width of [320, 390, 834, 1366, 1920]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.waitForTimeout(100);
+        const actual = await page.evaluate(
+          () => document.documentElement.scrollWidth,
+        );
+        if (label === "orders") {
+          const boxes = await page
+            .locator(".orderEntry")
+            .evaluateAll((rows) =>
+              rows.map((row) =>
+                [".orderPrice", ".orderStatus"].map(
+                  (sel) => row.querySelector(sel).getBoundingClientRect().right,
+                ),
+              ),
+            );
+          for (let index = 0; index < 2; index++)
+            if (
+              Math.max(...boxes.map((b) => b[index])) -
+                Math.min(...boxes.map((b) => b[index])) >
+              1
+            )
+              errors.push(
+                "تراز ردیف سفارش " + width + " " + JSON.stringify(boxes),
+              );
+        }
+        if (actual !== width)
+          errors.push(label + " " + width + " => " + actual);
+      }
+      console.log("checked", label);
+    }
+    const owner = await browser.newPage();
+    const login = async (p, user) => {
+      await p.goto(origin);
+      await p.fill("input[name=username]", user);
+      await p.fill("input[name=password]", password);
+      await p.click("form button[type=submit]");
+    };
+    await login(owner, "owner");
+    await owner.locator("#memberRows").waitFor();
+    for (const username of ["member", "owner"]) {
+      const p = username === "owner" ? owner : await browser.newPage();
+      p.setDefaultTimeout(9000);
+      p.on("pageerror", (e) => {
+        errors.push(e.message);
+        console.log(e.message);
+      });
+      p.on("console", (m) => {
+        if (m.type() === "error") console.log(m.text().slice(0, 150));
+      });
+      if (username === "member") {
+        await p.goto(origin);
+        await p.locator("form").waitFor();
+        await widths(p, "login");
+        await require("./compare-login.cjs")(browser, p);
+        await p.click("[data-a=authTab][data-id=register]");
+        await p.fill("input[name=username]", "newmember");
+        await p.fill("input[name=password]", password);
+        await p.fill("input[name=fullName]", "عضو آزمایشی");
+        await p.fill("input[name=phone]", "09123456789");
+        await p.click("form button[type=submit]");
+        await p.locator("#view-pending").waitFor();
+        await widths(p, "pending");
+        await owner.reload();
+        await owner.click("[data-a=allow]");
+        await Promise.all([
+          owner.waitForResponse((r) => r.url().endsWith("/admin/decision")),
+          owner.click("[data-a=accept]"),
+        ]);
+        if ((await p.request.get(origin + "/api/v1/data")).status() !== 403)
+          throw Error("old session");
+        await login(p, "newmember");
+        await p.locator(".hero-card").first().waitFor();
+      } else await p.reload();
+      await p.waitForTimeout(600);
+      console.log(
+        username,
+        (await p.locator("body").innerText()).slice(0, 160),
+      );
+      const click = async (a, id = "") =>
+        p
+          .locator(
+            '[data-a="' + a + '"]' + (id ? '[data-id="' + id + '"]' : ""),
+          )
+          .first()
+          .click();
+      if (username === "member") {
+        await widths(p, "home");
+        await click("desk");
+        await p.locator(".pvBoard").waitFor();
+        await widths(p, "hub");
+        await click("orders");
+        await p.locator(".ordersWrap").waitFor();
+        await click("home");
+        await click("go", "config");
+        await click("checkout");
+        await p.selectOption("#pvOnline select", "card/card");
+        await p.check("#pvOnline input[type=checkbox]");
+        await p.click("#pvOnline button[type=submit]");
+        await p.locator("input[name=tracking]").waitFor();
+        await widths(p, "payment");
+        await p.fill("input[name=tracking]", "tracking-test");
+        await p.fill("input[name=last4]", "1234");
+        await p.setInputFiles("input[type=file]", {
+          name: "proof.png",
+          mimeType: "image/png",
+          buffer: await p.screenshot(),
+        });
+        await p.click("#pvOnline button[type=submit]");
+        await p.locator(".orderEntry").waitFor();
+        async function postAs(page, path, body) {
+          const res = await page.request.post(origin + "/api/v1/" + path, {
+            headers: { origin, "X-PV": "1" },
+            data: body,
+          });
+          if (!res.ok()) throw Error(path + " " + res.status());
+          return res.json();
+        }
+        const data = await (
+          await p.request.get(origin + "/api/v1/data")
+        ).json();
+        global.cardOrder = data.orders[0].id;
+        const amount = 12513097000;
+        await postAs(owner, "admin/credit", {
+          uid: data.orders[0].uid,
+          delta: amount,
+          reason: "آزمون چیدمان",
+          idem: crypto.randomUUID(),
+        });
+        await postAs(owner, "admin/resources", {
+          kind: "plan",
+          id: "long",
+          title: "نام طولانی سرویس آزمایشی برای بررسی جایگاه مبلغ و وضعیت",
+          price: amount,
+        });
+        await postAs(p, "quotes", {
+          plan: "long",
+          rules: "1",
+          method: "wallet",
+          idem: crypto.randomUUID(),
+        });
+        await p.reload();
+        await p.locator(".orderEntry").nth(1).waitFor();
+        await widths(p, "orders");
+        await click("invoice");
+        await p.locator("dialog[open]").waitFor();
+        await widths(p, "invoice");
+        global.member = p;
+      } else {
+        await widths(p, "owner");
+        await click("ownerPage", "telegram");
+        await p.locator("[data-a=botTab]").first().waitFor();
+        await widths(p, "salesBot");
+        await click("botTab", "backup");
+        await widths(p, "backupBot");
+        await click("ownerPage", "admin");
+        await p.locator("section svg:has(polyline) circle").first().waitFor();
+        await click("plotStyle");
+        await p.locator("section svg rect:has(title)").first().waitFor();
+        await click("metric");
+        await click("ownerPage", "catalog");
+        await click("resource", "plan");
+        await p.locator("#pvOnline").waitFor();
+        await p.keyboard.press("Escape");
+        await click("ownerPage", "finance");
+        for (const phase of ["approve", "deliver"]) {
+          await p
+            .locator('[data-id="' + phase + "/" + global.cardOrder + '"]')
+            .first()
+            .click();
+          if (phase === "deliver")
+            await p.fill("input[name=credential]", "test-service");
+          await p.click("#pvOnline button[type=submit]");
+          await p.waitForTimeout(600);
+        }
+        await global.member.reload();
+        await global.member.locator("[data-a=desk]").first().click();
+        await global.member.locator("[data-a=pvService]").first().click();
+        await global.member.locator("[data-a=reveal]").first().click();
+        await global.member
+          .getByText("test-service", { exact: true })
+          .first()
+          .waitFor();
+      }
+    }
+    if (errors.length) throw Error(errors.join(", "));
+  } finally {
+    if (browser) await browser.close();
+    server.kill();
+  }
+})().catch((e) => {
+  console.error(e.message.slice(0, 500));
+  process.exitCode = 1;
+});

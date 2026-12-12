@@ -1,0 +1,55 @@
+"""Build the standalone Linux installer from an explicit runtime allowlist."""
+import base64
+import hashlib
+import io
+import tarfile
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+files = [root / n for n in ("install.sh", "compose.yaml", "Dockerfile", ".dockerignore", "requirements.lock", "scripts/phoenix-verify", "tools/local_env.py", "backend/alembic.ini")]
+files += [p for p in (root / "backend").glob("*.py") if not p.name.startswith("test_") and p.name != "devbrowser.py"]
+files += list((root / "backend").glob("*.html"))
+files += list((root / "backend/migrations").rglob("*.py"))
+files += [p for p in (root / "frontend").iterdir() if p.suffix in (".js", ".css", ".png")]
+data = io.BytesIO()
+with tarfile.open(fileobj=data, mode="w:gz") as archive:
+    for file in sorted(files):
+        archive.add(file, arcname=file.relative_to(root).as_posix(), recursive=False)
+payload = data.getvalue()
+digest = hashlib.sha256(payload).hexdigest()
+header = """#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+if [[ ${1:-} == --help ]]; then echo 'Usage: bash phoenix-verify.run.sh [--no-menu]'; exit 0; fi
+if [[ ${1:-} != --no-menu && $# -ne 0 || $# -gt 1 ]]; then echo 'Unknown option' >&2; exit 2; fi
+[[ $(uname -s) == Linux ]] || { echo 'Linux is required.' >&2; exit 1; }
+if (( EUID == 0 )); then dest=/opt/phoenix-verify; else dest="$HOME/.local/share/phoenix-verify"; fi
+dest=${PHOENIX_INSTALL_DIR:-$dest}
+mkdir -p -- "$(dirname -- "$dest")"
+stage=$(mktemp -d -- "$(dirname -- "$dest")/.phoenix-install.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+base64 -d > "$stage/package.tar.gz" <<'PHOENIX_PACKAGE'
+"""
+tail = """
+PHOENIX_PACKAGE
+printf '%s  %s\\n' 'DIGEST' "$stage/package.tar.gz" | sha256sum --check --status || { echo 'Incomplete installer.' >&2; exit 1; }
+if [[ ! -e "$dest" && ! -L "$dest" ]]; then
+  mkdir "$stage/project"
+  tar -xzf "$stage/package.tar.gz" -C "$stage/project"
+  echo 'DIGEST' > "$stage/project/.phoenix-package"
+  mv -Tn -- "$stage/project" "$dest"
+fi
+if [[ ! -f "$dest/.phoenix-package" || $(cat "$dest/.phoenix-package") != 'DIGEST' ]]; then
+  echo 'The destination contains another installation. Choose an empty PHOENIX_INSTALL_DIR or update the existing checkout.' >&2
+  exit 1
+fi
+if [[ -t 1 && -r /dev/tty ]] && ( : </dev/tty ) 2>/dev/null; then
+  bash "$dest/install.sh" "$@" </dev/tty
+else
+  bash "$dest/install.sh" --no-menu
+fi
+"""
+out = root / "dist/phoenix-verify.run.sh"
+out.parent.mkdir(exist_ok=True)
+out.write_bytes(header.encode() + base64.encodebytes(payload) + tail.lstrip("\n").replace("DIGEST", digest).encode())
+print(out)

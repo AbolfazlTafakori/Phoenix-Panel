@@ -1,0 +1,155 @@
+registry,entry,source,line,target,area,implementation,test,status
+actions,close,js/03-ui-events.js,149,ui,presentation,backend/private.html,browser.cjs (U01),ui-only
+actions,accept,js/03-ui-events.js,150,ui,presentation,backend/private.html,browser.cjs (U01),ui-only
+actions,eye,js/03-ui-events.js,151,ui,presentation,backend/private.html,browser.cjs (U01),ui-only
+actions,copy,js/03-ui-events.js,158,ui,presentation,backend/private.html,browser.cjs (U01),ui-only
+Store,init,js/05-demo-store.js,193,replace,api-client,frontend/api.js,browser.cjs,replaced
+Store,save,js/05-demo-store.js,219,replace,api-client,frontend/api.js,browser.cjs,replaced
+Store,mutate,js/05-demo-store.js,242,replace,api-client,frontend/api.js,browser.cjs,replaced
+Store,refresh,js/05-demo-store.js,256,replace,api-client,frontend/api.js,browser.cjs,replaced
+ApiAdapter,login,js/06-demo-api.js,2,replace,auth,backend/access.py,test_gate.py,replaced
+ApiAdapter,enter,js/06-demo-api.js,8,replace,auth,backend/access.py,test_gate.py,replaced
+ApiAdapter,register,js/06-demo-api.js,14,replace,auth,backend/access.py,test_gate.py,replaced
+ApiAdapter,approve,js/06-demo-api.js,56,replace,membership,backend/access.py,test_gate.py,replaced
+ApiAdapter,provision,js/06-demo-api.js,65,replace,fulfillment,backend/shop.py + frontend/member.js,test_shop.py + browser.cjs,replaced
+ApiAdapter,sync,js/06-demo-api.js,81,replace,provider-sync,docs/online-status.md,—,pending
+Views,auth,js/08-auth-and-gates.js,24,guest,auth,backend/access.py,test_gate.py,replaced
+actions,customerMode,js/08-auth-and-gates.js,55,owner,readonly-preview,backend/access.py + management.py + stock.py,test_extra.py + test_gate.py,partial
+Views,gate,js/08-auth-and-gates.js,71,restricted,auth,backend/access.py,test_gate.py,replaced
+actions,authTab,js/08-auth-and-gates.js,108,ui,presentation,backend/public.html,browser.cjs (U01),ui-only
+actions,help,js/08-auth-and-gates.js,113,ui,presentation,backend/public.html,browser.cjs (U01),ui-only
+actions,terms,js/08-auth-and-gates.js,132,ui,presentation,backend/public.html,browser.cjs (U01),ui-only
+forms,login,js/08-auth-and-gates.js,139,session,auth,backend/access.py,test_gate.py,replaced
+forms,register,js/08-auth-and-gates.js,143,session,auth,backend/access.py,test_gate.py,replaced
+Views,customer,js/09-catalog-and-renew.js,8,member,customer,backend/shop.py + frontend/member.js,test_shop.py + browser.cjs,partial
+Views,plans,js/09-catalog-and-renew.js,18,member,plans,backend/shop.py + frontend/member.js,test_shop.py + browser.cjs,partial
+actions,faqToggle,js/09-catalog-and-renew.js,193,ui,presentation,docs/online-status.md,—,pending
+Views,renew,js/09-catalog-and-renew.js,194,member,renew,backend/shop.py + frontend/member.js,test_shop.py + browser.cjs,partial
+Views,orders,js/10-orders-and-invoices.js,36,member,orders,backend/shop.py + frontend/member.js,test_shop.py + browser.cjs,replaced
+actions,orderDensity,js/10-orders-and-invoices.js,45,ui,presentation,backend/private.html,browser.cjs (U01),ui-only
+actions,pick,js/10-orders-and-invoices.js,66,ui,presentation,docs/online-status.md,—,pending
+actions,creds,js/10-orders-and-invoices.js,70,member,orders-services,backend/shop.py + frontend/member.js,test_shop.py + browser.cjs,partial
+actions,invoice,js/10-orders-and-invoices.js,75,member,orders-services,backend/shop.py + frontend/member.js,test_shop.py + browser.cjs,partial
+PaymentAdapter,unique,js/11-demo-payments.js,3,replace,payments,backend/shop.py + frontend/member.js,test_shop.py + browser.cjs,replaced
+PaymentAdapter,quote,js/11-demo-payments.js,11,replace,payments,backend/shop.py + frontend/member.js,test_shop.py + browser.cjs,replaced
+PaymentAdapter,submit,js/11-demo-payments.js,28,replace,payments,backend/shop.py + frontend/member.js,test_shop.py + browser.cjs,replaced
+PaymentAdapter,review,js/11-demo-payments.js,119,replace,payments,backend/shop.py + frontend/member.js,test_shop.py + browser.cjs,replaced
+actions,buy,js/12-checkout.js,154,member,checkout,backend/shop.py + frontend/member.js,test_shop.py + browser.cjs,partial
+actions,renew,js/12-checkout.js,155,member,checkout,backend/shop.py + frontend/member.js,test_shop.py + browser.cjs,partial
+actions,method,js/12-checkout.js,160,ui,presentation,backend/private.html,browser.cjs (U01),ui-only
+actions,upload,js/12-checkout.js,165,member,checkout,backend/shop.py + frontend/member.js,test_shop.py + browser.cjs,partial
+actions,removeImage,js/12-checkout.js,170,ui,presentation,frontend/receipt.js,browser.cjs (U01),ui-only
+actions,coupon,js/12-checkout.js,175,member,checkout,backend/shop.py + frontend/member.js,test_shop.py + browser.cjs,partial
+forms,checkout,js/12-checkout.js,189,member,checkout,backend/shop.py + frontend/member.js,test_shop.py + browser.cjs,partial
+actions,finTab,js/13-admin-finance.js,92,ui,presentation,docs/online-status.md,—,pending
+actions,catalogTab,js/13-admin-finance.js,96,ui,presentation,docs/online-status.md,—,pending
+actions,inspect,js/13-admin-finance.js,100,owner,finance,backend/shop.py + frontend/owner.js,test_shop.py (مرتبط),partial
+actions,review,js/13-admin-finance.js,101,owner,finance,backend/shop.py + frontend/owner.js,test_shop.py (مرتبط),partial
+actions,approveUser,js/13-admin-finance.js,114,owner,members,backend/access.py + management.py + stock.py,test_extra.py + test_gate.py,partial
+actions,impersonate,js/13-admin-finance.js,115,owner,readonly-preview,backend/access.py + management.py + stock.py,test_extra.py + test_gate.py,partial
+actions,deleteUser,js/13-admin-finance.js,120,owner,members,docs/online-status.md,—,pending
+actions,extend,js/13-admin-finance.js,139,owner,services,backend/shop.py + frontend/owner.js,test_shop.py (مرتبط),partial
+actions,suspend,js/13-admin-finance.js,144,owner,services,backend/shop.py + frontend/owner.js,test_shop.py (مرتبط),partial
+actions,resetUsage,js/13-admin-finance.js,149,owner,services,backend/shop.py + frontend/owner.js,test_shop.py (مرتبط),partial
+actions,deleteService,js/13-admin-finance.js,156,owner,services,backend/shop.py + frontend/owner.js,test_shop.py (مرتبط),partial
+actions,deleteType,js/13-admin-finance.js,163,owner,catalog,docs/online-status.md,—,pending
+actions,deletePlan,js/13-admin-finance.js,170,owner,catalog,docs/online-status.md,—,pending
+forms,review,js/13-admin-finance.js,182,owner,finance,backend/shop.py + frontend/owner.js,test_shop.py (مرتبط),partial
+forms,editor,js/14-admin-editors.js,3,owner,resource-editor,backend/shop.py + frontend/owner.js,test_shop.py (مرتبط),partial
+actions,editResource,js/14-admin-editors.js,209,owner,finance,backend/shop.py + frontend/owner.js,test_shop.py (مرتبط),partial
+actions,editUser,js/14-admin-editors.js,210,owner,members,backend/access.py + management.py + stock.py,test_extra.py + test_gate.py,partial
+actions,editService,js/14-admin-editors.js,211,owner,services,backend/shop.py + frontend/owner.js,test_shop.py (مرتبط),partial
+actions,editType,js/14-admin-editors.js,212,owner,catalog,docs/online-status.md,—,pending
+actions,editPlan,js/14-admin-editors.js,213,owner,catalog,backend/shop.py + frontend/owner.js,test_shop.py (مرتبط),partial
+actions,addPlan,js/14-admin-editors.js,214,owner,catalog,backend/shop.py + frontend/owner.js,test_shop.py (مرتبط),partial
+actions,addFAQ,js/14-admin-editors.js,215,ui,presentation,docs/online-status.md,—,pending
+actions,removeFAQ,js/14-admin-editors.js,219,ui,presentation,docs/online-status.md,—,pending
+actions,toggleRes,js/14-admin-editors.js,220,owner,finance,backend/shop.py + frontend/owner.js,test_shop.py (مرتبط),partial
+actions,primaryCard,js/14-admin-editors.js,225,owner,finance,docs/online-status.md,—,pending
+actions,deleteRes,js/14-admin-editors.js,234,owner,finance,docs/online-status.md,—,pending
+adminViews,automation,js/15-automation-crisis.js,4,owner,automation,backend/stock.py + scheduler.py,test_shop.py + test_ops.py,partial
+adminViews,crisis,js/15-automation-crisis.js,19,owner,crisis,backend/compensate.py + shop.py,test_shop.py,partial
+forms,automation,js/15-automation-crisis.js,41,owner,automation,backend/stock.py + scheduler.py,test_shop.py + test_ops.py,partial
+actions,testSync,js/15-automation-crisis.js,55,owner,automation,docs/online-status.md,—,pending
+forms,crisis,js/15-automation-crisis.js,70,owner,crisis,backend/compensate.py + shop.py,test_shop.py,partial
+forms,compensate,js/15-automation-crisis.js,84,owner,crisis,backend/compensate.py + shop.py,test_shop.py,partial
+adminViews,backup,js/16-backup-and-csv.js,93,owner,backup,backend/archive.py + worker.py,test_ops.py,partial
+actions,export,js/16-backup-and-csv.js,137,owner,backup,backend/archive.py + worker.py,test_ops.py,partial
+actions,import,js/16-backup-and-csv.js,143,owner,backup,docs/online-status.md,—,pending
+actions,undo,js/16-backup-and-csv.js,160,owner,backup,docs/online-status.md,—,pending
+actions,quick,js/16-backup-and-csv.js,167,owner,backup,docs/online-status.md,—,pending
+actions,snapshot,js/16-backup-and-csv.js,168,owner,backup,docs/online-status.md,—,pending
+actions,restore,js/16-backup-and-csv.js,176,owner,backup,backend/archive.py + worker.py,test_ops.py,partial
+actions,rollback,js/16-backup-and-csv.js,177,owner,backup,docs/online-status.md,—,pending
+actions,delSnap,js/16-backup-and-csv.js,178,owner,backup,docs/online-status.md,—,pending
+actions,clean,js/16-backup-and-csv.js,194,owner,backup,docs/online-status.md,—,pending
+actions,reset,js/16-backup-and-csv.js,212,owner,backup,reference/js/16-backup-and-csv.js,check_baseline.py,dev-only
+Views,admin,js/17-admin-shell.js,91,owner,admin-shell,backend/shop.py + frontend/owner.js,test_shop.py (مرتبط),partial
+actions,drawer,js/17-admin-shell.js,169,ui,presentation,docs/online-status.md,—,pending
+actions,findAny,js/17-admin-shell.js,180,owner,admin-shell,docs/online-status.md,—,pending
+actions,notifications,js/17-admin-shell.js,206,owner,admin-shell,docs/online-status.md,—,pending
+actions,openList,js/17-admin-shell.js,218,owner,admin-shell,docs/online-status.md,—,pending
+actions,userProfile,js/17-admin-shell.js,219,owner,members,backend/access.py + management.py + stock.py,test_extra.py + test_gate.py,partial
+adminViews,admin,js/18-reports.js,319,owner,admin,backend/management.py + frontend/reports.js,test_extra.py + browser.cjs,partial
+actions,plotStyle,js/18-reports.js,331,ui,presentation,frontend/reports.js,browser.cjs (U01),ui-only
+actions,range,js/18-reports.js,336,owner,reports,backend/management.py + frontend/reports.js,test_extra.py + browser.cjs,partial
+actions,queue,js/18-reports.js,341,owner,reports,docs/online-status.md,—,pending
+actions,reportDays,js/18-reports.js,345,owner,reports,backend/management.py + frontend/reports.js,test_extra.py + browser.cjs,partial
+actions,opsReport,js/18-reports.js,364,owner,reports,backend/management.py + frontend/reports.js,test_extra.py + browser.cjs,partial
+actions,logbook,js/18-reports.js,382,owner,reports,backend/management.py + frontend/reports.js,test_extra.py + browser.cjs,partial
+adminViews,users,js/19-admin-lists.js,186,owner,users,backend/access.py + management.py + stock.py,test_extra.py + test_gate.py,partial
+adminViews,services,js/19-admin-lists.js,186,owner,services,backend/shop.py + frontend/owner.js,test_shop.py (مرتبط),partial
+adminViews,finance,js/19-admin-lists.js,187,owner,finance,backend/shop.py + frontend/owner.js,test_shop.py (مرتبط),partial
+adminViews,catalog,js/19-admin-lists.js,198,owner,catalog,backend/shop.py + frontend/owner.js,test_shop.py (مرتبط),partial
+actions,changePage,js/19-admin-lists.js,239,owner,lists,backend/access.py + management.py + stock.py,test_extra.py + test_gate.py,partial
+actions,statusFilter,js/19-admin-lists.js,244,owner,lists,backend/access.py + management.py + stock.py,test_extra.py + test_gate.py,partial
+actions,block,js/19-admin-lists.js,250,owner,members,backend/access.py + management.py + stock.py,test_extra.py + test_gate.py,partial
+actions,byPerson,js/20-admin-sorting.js,106,owner,lists-exports,docs/online-status.md,—,pending
+actions,allPeople,js/20-admin-sorting.js,114,owner,lists-exports,docs/online-status.md,—,pending
+actions,csv,js/20-admin-sorting.js,119,owner,lists-exports,backend/access.py + management.py + stock.py,test_extra.py + test_gate.py,partial
+actions,resetList,js/20-admin-sorting.js,124,owner,lists-exports,docs/online-status.md,—,pending
+actions,bulk,js/20-admin-sorting.js,131,owner,members,backend/access.py + management.py + stock.py,test_extra.py + test_gate.py,partial
+actions,sampleBot,js/21-telegram-admin.js,126,dev-only,telegram-simulator,reference/js/21-telegram-admin.js,check_baseline.py,dev-only
+actions,tryOwner,js/21-telegram-admin.js,136,dev-only,telegram-simulator,reference/js/21-telegram-admin.js,check_baseline.py,dev-only
+forms,checkOwner,js/21-telegram-admin.js,159,dev-only,telegram-simulator,reference/js/21-telegram-admin.js,check_baseline.py,dev-only
+adminViews,telegram,js/21-telegram-admin.js,181,owner,telegram,backend/bots.py + frontend/bots.js,test_gate.py + test_ops.py,partial
+forms,telegramSettings,js/21-telegram-admin.js,185,owner,telegram,backend/bots.py + frontend/bots.js,test_gate.py + test_ops.py,partial
+actions,tgPane,js/21-telegram-admin.js,284,ui,presentation,backend/private.html,browser.cjs (U01),ui-only
+actions,tgRevert,js/21-telegram-admin.js,291,ui,presentation,docs/online-status.md,—,pending
+actions,tgGuide,js/21-telegram-admin.js,297,ui,presentation,docs/online-status.md,—,pending
+actions,tgExport,js/22-telegram-backup.js,110,owner,backup,reference/js/22-telegram-backup.js,check_baseline.py,dev-only
+forms,encryptPanel,js/22-telegram-backup.js,181,owner,backup,reference/js/22-telegram-backup.js,check_baseline.py,dev-only
+forms,unlockPanel,js/22-telegram-backup.js,211,owner,backup,reference/js/22-telegram-backup.js,check_baseline.py,dev-only
+actions,tgInbox,js/23-telegram-customer.js,282,member,notifications-bot,backend/access.py + worker.py + frontend/member.js,test_gate.py + test_ops.py,partial
+actions,tgMe,js/23-telegram-customer.js,286,member,notifications-bot,backend/access.py + worker.py + frontend/member.js,test_gate.py + test_ops.py,partial
+actions,tgPersonal,js/23-telegram-customer.js,290,member,notifications-bot,docs/online-status.md,—,pending
+actions,tgStart,js/23-telegram-customer.js,294,member,notifications-bot,backend/access.py + worker.py + frontend/member.js,test_gate.py + test_ops.py,partial
+actions,tgPair,js/23-telegram-customer.js,306,member,notifications-bot,backend/access.py + worker.py + frontend/member.js,test_gate.py + test_ops.py,partial
+actions,tgDisconnect,js/23-telegram-customer.js,327,member,notifications-bot,backend/access.py + worker.py + frontend/member.js,test_gate.py + test_ops.py,partial
+actions,tgChatGo,js/23-telegram-customer.js,339,member,notifications-bot,reference/js/23-telegram-customer.js,check_baseline.py,dev-only
+forms,tgPreferences,js/23-telegram-customer.js,367,member,notifications-bot,backend/access.py + worker.py + frontend/member.js,test_gate.py + test_ops.py,partial
+actions,tgEditLabel,js/23-telegram-customer.js,393,member,notifications-bot,backend/access.py + worker.py + frontend/member.js,test_gate.py + test_ops.py,partial
+forms,personalService,js/23-telegram-customer.js,394,member,notifications-bot,backend/access.py + worker.py + frontend/member.js,test_gate.py + test_ops.py,partial
+actions,myProfile,js/24-header-and-profile.js,65,member,profile,backend/management.py + frontend/member.js,A03 (ناقص),partial
+actions,myContact,js/24-header-and-profile.js,73,member,profile,backend/management.py + frontend/member.js,A03 (ناقص),partial
+actions,pvFilter,js/25-dashboard.js,42,member,services,backend/shop.py + frontend/owner.js,test_shop.py (مرتبط),partial
+actions,pvTurn,js/25-dashboard.js,48,member,services,backend/shop.py + frontend/owner.js,test_shop.py (مرتبط),partial
+actions,pvService,js/25-dashboard.js,52,member,services,backend/shop.py + frontend/owner.js,test_shop.py (مرتبط),partial
+Views,hub,js/25-dashboard.js,63,member,hub,backend/shop.py + frontend/member.js,test_shop.py + browser.cjs,partial
+adminViews,lessons,js/26-tutorials.js,136,owner,lessons,backend/shop.py + frontend/member.js + owner.js,test_extra.py (پیش‌نویس),partial
+actions,lessons,js/26-tutorials.js,154,member,tutorials,backend/shop.py + frontend/member.js + owner.js,test_extra.py (پیش‌نویس),partial
+actions,lesson,js/26-tutorials.js,164,member,tutorials,backend/shop.py + frontend/member.js + owner.js,test_extra.py (پیش‌نویس),partial
+actions,lessonView,js/26-tutorials.js,170,owner,tutorials,backend/shop.py + frontend/member.js + owner.js,test_extra.py (پیش‌نویس),partial
+actions,lessonEdit,js/26-tutorials.js,175,owner,tutorials,backend/shop.py + frontend/member.js + owner.js,test_extra.py (پیش‌نویس),partial
+actions,lessonToggle,js/26-tutorials.js,206,owner,tutorials,backend/shop.py + frontend/member.js + owner.js,test_extra.py (پیش‌نویس),partial
+actions,lessonShift,js/26-tutorials.js,213,owner,tutorials,backend/shop.py + frontend/member.js + owner.js,test_extra.py (پیش‌نویس),partial
+actions,lessonDelete,js/26-tutorials.js,223,owner,tutorials,docs/online-status.md,—,pending
+Views,landing,js/27-home.js,45,member,landing,backend/shop.py + frontend/member.js,test_shop.py + browser.cjs,replaced
+Router,go,js/28-router.js,3,ui,navigation,backend/private.html,browser.cjs (U01),ui-only
+Router,render,js/28-router.js,12,ui,navigation,backend/private.html,browser.cjs (U01),ui-only
+actions,desk,js/28-router.js,82,ui,presentation,backend/private.html,browser.cjs (U01),ui-only
+actions,home,js/28-router.js,87,ui,presentation,backend/private.html,browser.cjs (U01),ui-only
+actions,logout,js/28-router.js,92,session,auth,backend/access.py,test_gate.py,replaced
+actions,go,js/28-router.js,101,ui,presentation,backend/private.html,browser.cjs (U01),ui-only
+actions,orders,js/28-router.js,102,ui,presentation,backend/private.html,browser.cjs (U01),ui-only
+actions,backAdmin,js/28-router.js,103,owner,readonly-preview,backend/access.py + management.py + stock.py,test_extra.py + test_gate.py,partial

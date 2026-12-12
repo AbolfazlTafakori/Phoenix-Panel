@@ -1,0 +1,142 @@
+[
+  {
+    "path": "js/01-motion.js",
+    "start": 1,
+    "end": 207
+  },
+  {
+    "path": "js/02-icons-and-demo-catalog.js",
+    "start": 208,
+    "end": 1168
+  },
+  {
+    "path": "js/03-ui-events.js",
+    "start": 1169,
+    "end": 1404
+  },
+  {
+    "path": "js/04-display-model.js",
+    "start": 1405,
+    "end": 1474
+  },
+  {
+    "path": "js/05-demo-store.js",
+    "start": 1475,
+    "end": 1764
+  },
+  {
+    "path": "js/06-demo-api.js",
+    "start": 1765,
+    "end": 1859
+  },
+  {
+    "path": "js/07-archive-schema.js",
+    "start": 1860,
+    "end": 2080
+  },
+  {
+    "path": "js/08-auth-and-gates.js",
+    "start": 2081,
+    "end": 2355
+  },
+  {
+    "path": "js/09-catalog-and-renew.js",
+    "start": 2356,
+    "end": 2618
+  },
+  {
+    "path": "js/10-orders-and-invoices.js",
+    "start": 2619,
+    "end": 2695
+  },
+  {
+    "path": "js/11-demo-payments.js",
+    "start": 2696,
+    "end": 2858
+  },
+  {
+    "path": "js/12-checkout.js",
+    "start": 2859,
+    "end": 3053
+  },
+  {
+    "path": "js/13-admin-finance.js",
+    "start": 3054,
+    "end": 3240
+  },
+  {
+    "path": "js/14-admin-editors.js",
+    "start": 3241,
+    "end": 3485
+  },
+  {
+    "path": "js/15-automation-crisis.js",
+    "start": 3486,
+    "end": 3586
+  },
+  {
+    "path": "js/16-backup-and-csv.js",
+    "start": 3587,
+    "end": 3817
+  },
+  {
+    "path": "js/17-admin-shell.js",
+    "start": 3818,
+    "end": 4101
+  },
+  {
+    "path": "js/18-reports.js",
+    "start": 4102,
+    "end": 4487
+  },
+  {
+    "path": "js/19-admin-lists.js",
+    "start": 4488,
+    "end": 4781
+  },
+  {
+    "path": "js/20-admin-sorting.js",
+    "start": 4782,
+    "end": 4974
+  },
+  {
+    "path": "js/21-telegram-admin.js",
+    "start": 4975,
+    "end": 5281
+  },
+  {
+    "path": "js/22-telegram-backup.js",
+    "start": 5282,
+    "end": 5528
+  },
+  {
+    "path": "js/23-telegram-customer.js",
+    "start": 5529,
+    "end": 5949
+  },
+  {
+    "path": "js/24-header-and-profile.js",
+    "start": 5950,
+    "end": 6036
+  },
+  {
+    "path": "js/25-dashboard.js",
+    "start": 6037,
+    "end": 6118
+  },
+  {
+    "path": "js/26-tutorials.js",
+    "start": 6119,
+    "end": 6357
+  },
+  {
+    "path": "js/27-home.js",
+    "start": 6358,
+    "end": 6453
+  },
+  {
+    "path": "js/28-router.js",
+    "start": 6454,
+    "end": 6594
+  }
+]

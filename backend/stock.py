@@ -1,0 +1,144 @@
+from fastapi import Request
+from pydantic import Field
+import hmac, os
+from database import conn, pg
+import shop
+from shop import (
+    router,
+    actor,
+    Input,
+    check,
+    now,
+    key,
+    audit,
+    cipher,
+    resource,
+    lock,
+    notify,
+)
+
+
+class Stock(Input):
+    plan: str
+    credential: str = Field(min_length=1, max_length=1600)
+
+
+@router.post("/admin/stock")
+def add(d: Stock, request: Request):
+    with conn(True) as c:
+        uid = actor(c, request, True, True)
+        resource(c, "plan", d.plan)
+        check(d.credential.strip() and len(d.credential.encode()) <= 1800)
+        id = key()
+        value = d.credential.encode()
+        token = cipher().encrypt(value).decode()
+        fingerprint = hmac.digest(os.environ["PV_KEY"].encode(), value, "sha256").hex()
+        c.execute(
+            "INSERT INTO stock(id,plan,credential,fingerprint,created) VALUES(?,?,?,?,?)",
+            (id, d.plan, token, fingerprint, now()),
+        )
+        audit(c, uid, "stock", id)
+        return {"id": id}
+
+
+def allocate(c, id):
+    if not shop.settings(c).get("auto"):
+        return False
+    r = c.execute(
+        "SELECT * FROM sale WHERE id=? AND state='approved' AND delivery='pending'"
+        + lock,
+        (id,),
+    ).fetchone()
+    if not r:
+        return False
+    from integrations import queue
+
+    if r["requested"]:
+        return queue(c, "provider", id)
+    if not c.execute(
+        "SELECT id FROM member WHERE id=? AND status='approved'" + lock, (r["uid"],)
+    ).fetchone():
+        return False
+    plan = shop.json.loads(r["snapshot"])["plan"]
+    item = c.execute(
+        "SELECT * FROM stock WHERE plan=? AND allocated IS NULL ORDER BY created,id LIMIT 1"
+        + (" FOR UPDATE SKIP LOCKED" if pg else ""),
+        (plan["id"],),
+    ).fetchone()
+    if not item:
+        return queue(c, "provider", id)
+    check(cipher().decrypt(item["credential"].encode()).strip())
+    sid = key()
+    c.execute("UPDATE stock SET allocated=? WHERE id=?", (id, item["id"]))
+    c.execute(
+        "INSERT INTO service(id,uid,kind,title,credential,ends,capacity) VALUES(?,?,?,?,?,?,?)",
+        (
+            sid,
+            r["uid"],
+            plan["category"],
+            plan["title"],
+            item["credential"],
+            now() + 86400 * plan["days"],
+            plan["gb"] * 10**9,
+        ),
+    )
+    c.execute("UPDATE sale SET service_id=?,delivery='delivered' WHERE id=?", (sid, id))
+    shop.record_grant(c, id, sid, None)
+    audit(c, None, "allocate", id)
+    notify(c, r["uid"], "سرویس از موجودی تحویل شد.")
+    return True
+
+
+class MemberUpdate(Input):
+    fullName: str = Field(min_length=3, max_length=80)
+    internal_note: str = Field(max_length=1000)
+
+
+@router.post("/admin/person/{id}")
+def edit(id: str, d: MemberUpdate, request: Request):
+    with conn(True) as c:
+        uid = actor(c, request, True, True)
+        check(
+            d.fullName.strip()
+            and c.execute(
+                "UPDATE member SET fullName=?,internal_note=? WHERE role='user' AND id=?",
+                (d.fullName, d.internal_note, id),
+            ).rowcount
+        )
+        audit(c, uid, "edit-user", id)
+        return {"ok": True}
+
+
+@router.get("/admin/person/{id}")
+def view(id: str, request: Request):
+    with conn(True) as c:
+        uid = actor(c, request, True, True)
+        row = c.execute(
+            """SELECT id,username,fullName,phone,handle,peer,linkedAt,internal_note,registered,status,balance
+            FROM member WHERE id=? AND role='user'""",
+            (id,),
+        ).fetchone()
+        check(row)
+        row["ledger"] = list(
+            c.execute(
+                "SELECT delta,reason,created FROM ledger WHERE uid=? ORDER BY created DESC LIMIT 100",
+                (id,),
+            )
+        )
+        audit(c, uid, "readonly", id)
+        return row
+
+
+@router.post("/admin/archive/{id}")
+def archive(id: str, request: Request):
+    with conn(True) as c:
+        uid = actor(c, request, True, True)
+        check(
+            c.execute(
+                "UPDATE service SET archived=1 WHERE id=? AND paused=1 AND archived=0",
+                (id,),
+            ).rowcount,
+            "ابتدا سرویس را تعلیق کنید.",
+        )
+        audit(c, uid, "archive", id)
+        return {"ok": True}

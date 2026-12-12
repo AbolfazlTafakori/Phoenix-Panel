@@ -1,0 +1,435 @@
+import io, os, tempfile, secrets, unittest
+from pathlib import Path
+from unittest.mock import patch
+from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
+from PIL import Image
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine
+
+tmp = tempfile.TemporaryDirectory()
+url = os.getenv("PV_TEST_URL")
+schema = "test_" + secrets.token_hex(8)
+if url:
+    db = create_engine(url)
+    with db.begin() as c:
+        c.exec_driver_sql("CREATE SCHEMA " + schema)
+    url += "?options=-csearch_path%3D" + schema
+os.environ.update(
+    DATABASE_URL=url or "sqlite:///" + tmp.name + "/db",
+    PV_ORIGIN="https://testserver",
+    PV_KEY=Fernet.generate_key().decode(),
+)
+command.upgrade(Config(str(Path(__file__).with_name("alembic.ini"))), "head")
+import access as a
+import shop
+
+
+def browser():
+    return TestClient(
+        a.app, base_url=a.ORIGIN, headers={"origin": a.ORIGIN, "x-pv": "1"}
+    )
+
+
+class Sale(unittest.TestCase):
+    def test_purchase(self):
+        admin, user, other = browser(), browser(), browser()
+        password = secrets.token_urlsafe(24)
+        with a.conn(True) as c:
+            a.create(
+                c,
+                a.Signup(username="owner", fullName="Site owner", password=password),
+                "",
+                a.hasher.hash(password),
+                True,
+            )
+
+        def post(client, path, code=200, **body):
+            if path == "/api/v1/admin/resources" and "version" not in body:
+                products = client.get("/api/v1/data").json()["products"]
+                body["version"] = next(
+                    (
+                        r.get("version", 0)
+                        for r in products
+                        if r.get("kind") == body["kind"] and r.get("id") == body["id"]
+                    ),
+                    0,
+                )
+            r = client.post(path, json=body)
+            self.assertEqual(r.status_code, code, r.text)
+            return r.json()
+
+        post(admin, "/account/login", username="owner", password=password)
+        for i, b in enumerate((user, other)):
+            credentials = dict(username="user" + str(i), password=password)
+            post(
+                b,
+                "/account/register",
+                fullName="Test user",
+                handle="@TestAccount",
+                **credentials,
+            )
+            self.assertEqual(b.get("/api/v1/data").status_code, 403)
+            uid = admin.get("/admin/requests").json()[0]["id"]
+            post(
+                admin, "/admin/decision", uid=uid, status="approved", previous="pending"
+            )
+            self.assertEqual(b.get("/api/v1/data").status_code, 403)
+            post(b, "/account/login", **credentials)
+        for kind, id, values in [
+            ("plan", "cp-32", dict(price=390000, gb=90)),
+            ("coupon", "save", dict(percent=20)),
+            ("card", "test", dict(destination="invalid")),
+        ]:
+            post(admin, "/api/v1/admin/resources", kind=kind, id=id, title=id, **values)
+        q = dict(
+            plan="cp-32",
+            coupon="save",
+            rules="1",
+            method="card",
+            destination="test",
+            idem=secrets.token_hex(16),
+        )
+        post(user, "/api/v1/quotes", 422, amount=1, **q)
+        with patch.object(shop, "extra", return_value=270):
+            order = post(user, "/api/v1/quotes", **q)
+        self.assertEqual(order["amount"], 312270)
+        self.assertEqual(post(user, "/api/v1/quotes", **q), order)
+        id = order["id"]
+        proof = dict(id=id, tracking="test-123", last4="1234")
+        buf = io.BytesIO()
+        Image.effect_noise((600, 600), 80).save(buf, "PNG")
+        self.assertGreater(len(buf.getvalue()), 65536)
+        for b, data, expected in [
+            (user, b"fake", 422),
+            (other, buf.getvalue(), 409),
+            (user, buf.getvalue(), 200),
+        ]:
+            r = b.post(
+                "/api/v1/proof",
+                data=proof,
+                files={"file": ("a.png", data, "image/png")},
+            )
+            self.assertEqual(r.status_code, expected, r.text)
+        self.assertEqual(other.get("/api/v1/proof/" + id).status_code, 404)
+        path = "/api/v1/admin/orders/" + id
+        post(other, path, 403, action="approve")
+        post(admin, path, action="approve")
+        self.assertFalse(user.get("/api/v1/data").json()["services"])
+        post(admin, path, action="deliver", credential="test-secret")
+        post(admin, path, 409, action="deliver", credential="test-secret")
+        shop_db = __import__("database").engine
+        shop_db.dispose()
+        result = user.get("/api/v1/data")
+        self.assertNotIn("test-secret", result.text)
+        sid = result.json()["services"][0]["id"]
+        link = "/api/v1/services/" + sid + "/secret"
+        self.assertEqual(other.get(link).status_code, 403)
+        self.assertEqual(user.get(link).json()["value"], "test-secret")
+        self.assertTrue(
+            user.get(link + "?qr=true").content.startswith(
+                b"\\x89PNG".decode("unicode_escape").encode("latin1")
+            )
+        )
+        uid = result.json()["orders"][0]["uid"]
+        post(
+            admin,
+            "/api/v1/admin/credit",
+            uid=uid,
+            delta=390000,
+            reason="test",
+            idem=secrets.token_hex(12),
+        )
+        with a.conn(True) as c:
+            c.execute(
+                "UPDATE service SET ends=?,used=? WHERE id=?",
+                (shop.now() + 864000, 20 * 10**9, sid),
+            )
+        body = dict(
+            plan="cp-32",
+            rules="1",
+            method="wallet",
+            service=sid,
+            idem=secrets.token_hex(12),
+        )
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(2) as pool:
+            responses = list(
+                pool.map(
+                    lambda i: user.post(
+                        "/api/v1/quotes", json=dict(body, idem=body["idem"] + str(i))
+                    ),
+                    range(2),
+                )
+            )
+        self.assertEqual(sorted(r.status_code for r in responses), [200, 409])
+        win = next(r.json() for r in responses if r.status_code == 200)
+        post(admin, "/api/v1/admin/orders/" + win["id"], action="deliver")
+        service = user.get("/api/v1/data").json()["services"][0]
+        self.assertEqual(
+            (service["id"], service["capacity"], service["used"]),
+            (sid, 180 * 10**9, 20 * 10**9),
+        )
+        report = admin.get("/api/v1/admin/report").json()
+        self.assertEqual(sum(r["amount"] for r in report["current"]), 702270)
+        self.assertEqual(report["members"]["approved"], 2)
+        preview = post(admin, "/api/v1/admin/preview", days=1, gb=2, reason="test")
+        self.assertEqual(preview["count"], 1)
+        for _ in range(2):
+            self.assertTrue(
+                post(admin, "/api/v1/admin/compensate/" + preview["id"])[sid]
+            )
+        self.assertEqual(
+            user.get("/api/v1/data").json()["services"][0]["capacity"], 182 * 10**9
+        )
+        post(
+            admin,
+            "/api/v1/admin/resources",
+            kind="plan",
+            id="panel",
+            title="panel",
+            category="panel",
+            price=0,
+        )
+        free = dict(
+            plan="panel", rules="1", method="wallet", idem=secrets.token_hex(16)
+        )
+        panel = post(user, "/api/v1/quotes", **free)
+        self.assertEqual(panel["state"], "approved")
+        post(
+            admin,
+            "/api/v1/admin/orders/" + panel["id"],
+            action="deliver",
+            credential="test-panel",
+        )
+        panelid = next(
+            s["id"]
+            for s in user.get("/api/v1/data").json()["services"]
+            if s["kind"] == "panel"
+        )
+        post(
+            user,
+            "/api/v1/quotes",
+            409,
+            **dict(body, service=panelid, idem=secrets.token_hex(16)),
+        )
+        post(user, "/api/v1/quotes", 409, **dict(free, plan="cp-32"))
+        post(
+            admin,
+            "/api/v1/admin/resources",
+            kind="crypto",
+            id="coin",
+            title="USDT",
+            network="TRON",
+            price=60000,
+            destination="test-address",
+        )
+        crypto = dict(
+            plan="cp-32",
+            rules="1",
+            method="crypto",
+            destination="coin",
+            idem=secrets.token_hex(16),
+        )
+        coin = post(user, "/api/v1/quotes", **crypto)
+        self.assertEqual(coin["invoice"]["units"], "6.500000")
+        for i in range(2):
+            r = user.post(
+                "/api/v1/proof",
+                data={"id": coin["id"], "tracking": "txid"},
+                files={"unused": (None, "")},
+            )
+            self.assertEqual(r.status_code, 200 if i == 0 else 409)
+            if not i:
+                path = "/api/v1/admin/orders/" + coin["id"]
+                post(admin, path, 409, action="reject")
+                post(admin, path, action="reject", reason="invalid")
+                coin = post(
+                    user, "/api/v1/quotes", **dict(crypto, idem=secrets.token_hex(16))
+                )
+        post(
+            admin,
+            "/api/v1/admin/resources",
+            kind="coupon",
+            id="free",
+            title="free",
+            percent=100,
+            limit=1,
+        )
+
+        def redeem(client):
+            return client.post(
+                "/api/v1/quotes",
+                json=dict(q, coupon="free", idem=secrets.token_hex(16)),
+            )
+
+        with ThreadPoolExecutor(2) as pool:
+            responses = list(pool.map(redeem, (user, other)))
+        self.assertEqual(sorted(r.status_code for r in responses), [200, 409])
+        self.assertEqual(
+            next(r.json() for r in responses if r.status_code == 200)["amount"], 0
+        )
+        for client in (user, other):
+            self.assertEqual(client.get("/ui/owner.js").status_code, 403)
+            self.assertEqual(client.get("/ui/reports.js").status_code, 403)
+        post(
+            admin,
+            "/api/v1/admin/resources",
+            kind="settings",
+            id="main",
+            title="pause",
+            sales=False,
+        )
+        post(user, "/api/v1/quotes", 409, **dict(free, idem=secrets.token_hex(16)))
+        self.assertEqual(user.get(link).status_code, 200)
+        post(
+            admin,
+            "/api/v1/admin/resources",
+            kind="settings",
+            id="main",
+            title="automatic",
+            auto=True,
+        )
+        post(admin, "/api/v1/admin/stock", plan="panel", credential="test-stock")
+        post(admin, "/api/v1/admin/stock", 409, plan="panel", credential="test-stock")
+        auto = post(user, "/api/v1/quotes", **dict(free, idem=secrets.token_hex(16)))
+        self.assertEqual(auto["delivery"], "delivered")
+        self.assertEqual(
+            user.get("/api/v1/services/" + auto["service_id"] + "/secret").json()[
+                "value"
+            ],
+            "test-stock",
+        )
+        self.assertEqual(
+            post(user, "/api/v1/quotes", **dict(free, idem=secrets.token_hex(16)))[
+                "delivery"
+            ],
+            "pending",
+        )
+        post(
+            admin,
+            "/api/v1/admin/orders/" + win["id"],
+            409,
+            action="revoke",
+            reason="old",
+            reconciled=True,
+            refund=True,
+        )
+        tx = post(user, "/api/v1/quotes", **dict(crypto, idem=secrets.token_hex(16)))
+        self.assertEqual(
+            user.get("/api/v1/quotes/" + tx["id"] + "/qr").status_code, 200
+        )
+        with a.conn(True) as c:
+            c.execute("UPDATE sale SET expires=0 WHERE id=?", (tx["id"],))
+        submitted = user.post(
+            "/api/v1/proof",
+            files={"id": (None, tx["id"]), "tracking": (None, "late-transaction")},
+        )
+        self.assertTrue(submitted.json()["late"])
+        late = "/api/v1/admin/orders/" + tx["id"]
+        post(admin, late, 409, action="approve")
+        post(
+            admin, late, action="approve", reconciled=True, private_note="internal-only"
+        )
+        self.assertNotIn("internal-only", user.get("/api/v1/data").text)
+        post(admin, late, action="revoke", reason="refund", refund=True)
+        post(admin, late, 409, action="revoke", reason="refund", refund=True)
+        self.assertEqual(user.get("/api/v1/data").json()["balance"], 390000)
+        post(
+            admin,
+            "/api/v1/admin/orders/" + auto["id"],
+            action="revoke",
+            reason="stop",
+            reconciled=True,
+        )
+        self.assertEqual(
+            user.get("/api/v1/services/" + auto["service_id"] + "/secret").status_code,
+            409,
+        )
+        schedule = post(admin, "/api/v1/admin/schedule", mode="weekly", weekday=6)
+        self.assertEqual(len(schedule["slots"]), 3)
+        post(admin, "/api/v1/admin/schedule?commit=true", mode="weekly", weekday=6)
+        post(admin, "/api/v1/admin/schedule?commit=true", 409, mode="daily")
+        post(
+            admin,
+            "/api/v1/admin/resources",
+            409,
+            kind="settings",
+            title="stale",
+            id="main",
+            version=0,
+        )
+        import archive
+
+        os.environ["PV_BACKUP_KEY"] = Fernet.generate_key().decode()
+        blob = archive.dump()
+        if os.getenv("PV_TEST_URL"):
+            counts = archive.verify_postgres(blob, os.environ["PV_TEST_URL"])
+            self.assertEqual(counts["ledger"], 3)
+            self.assertEqual(counts["member"], 3)
+        restored = archive.verify(blob, tmp.name)
+        import sqlite3
+
+        check = sqlite3.connect(restored)
+        self.assertEqual(check.execute("SELECT COUNT(*) FROM ledger").fetchone()[0], 3)
+        self.assertEqual(
+            check.execute(
+                "SELECT COUNT(*) FROM proof WHERE image IS NOT NULL"
+            ).fetchone()[0],
+            1,
+        )
+        check.close()
+        preview = "/api/v1/admin/receipts/preview"
+        cleanup = "/api/v1/admin/receipts/cleanup"
+        self.assertEqual(post(admin, preview, days=365)["count"], 0)
+        with a.conn(True) as c:
+            c.execute("UPDATE sale SET created=0 WHERE id=?", (id,))
+        planned = post(admin, preview, days=365)
+        self.assertEqual(planned.pop("count"), 1)
+        post(admin, cleanup, 401, days=365, password="invalid-password", **planned)
+        self.assertEqual(user.get("/api/v1/proof/" + id).status_code, 200)
+        post(admin, cleanup, days=365, password=password, **planned)
+        self.assertEqual(user.get("/api/v1/proof/" + id).status_code, 404)
+        self.assertEqual(user.get("/api/v1/data").json()["balance"], 390000)
+        import worker
+        from providers import Transfer
+        from decimal import Decimal
+        from unittest.mock import Mock
+        with patch.dict(os.environ,PV_PROVIDER="example",PV_OBSERVER="example"),patch("integrations.adapter") as factory:
+            provider,observer=Mock(),Mock()
+            factory.side_effect=lambda kind,name:provider if kind=="provider" else observer
+            post(admin,"/api/v1/admin/resources",kind="settings",id="main",title="خودکار",auto=True,observe=True)
+            post(admin,"/api/v1/admin/resources",kind="crypto",id="coin",title="تست",price=60000,network="TRON",destination="test-address",asset="test-contract",confirmations=12)
+            purchase=post(user,"/api/v1/quotes",**dict(crypto,idem=secrets.token_hex(16)))
+            reference="test-observed"
+            submitted=user.post("/api/v1/proof",files={"id":(None,purchase["id"]),"tracking":(None,reference)})
+            self.assertEqual(submitted.status_code,200)
+            observer.lookup.return_value=Transfer(reference,"TRON","test-contract","test-address",Decimal("6.500000"),12,True)
+            job=worker.claim()
+            self.assertEqual(job["kind"],"observer")
+            worker.run(job)
+            job=worker.claim()
+            self.assertEqual(job["kind"],"provider")
+            provider.provision.side_effect=TimeoutError()
+            provider.reconcile.return_value={"confirmed":True,"order_id":purchase["id"],"external_id":"service-1","credential":"test-delivered"}
+            worker.run(job)
+            provider.provision.assert_called_once()
+            provider.reconcile.assert_called_once_with(purchase["id"])
+            result=user.get("/api/v1/data").json()
+            fulfilled=next(r for r in result["orders"] if r["id"]==purchase["id"])
+            self.assertEqual(fulfilled["delivery"],"delivered")
+            self.assertEqual(user.get("/api/v1/services/"+fulfilled["service_id"]+"/secret").json()["value"],"test-delivered")
+            self.assertIsNone(worker.claim())
+            unknown=post(user,"/api/v1/quotes",**dict(free,idem=secrets.token_hex(16)))
+            provider.reconcile.return_value={}
+            worker.run(worker.claim())
+            order=next(r for r in user.get("/api/v1/data").json()["orders"] if r["id"]==unknown["id"])
+            self.assertEqual(order["delivery"],"needs_review")
+            self.assertIsNone(order["service_id"])
+        self.assertAlmostEqual(service["ends"] - shop.now(), 40 * 86400, delta=15)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Install Phoenix Verify from its own source checkout.
+set -euo pipefail
+umask 077
+fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+menu="$root/scripts/phoenix-verify"
+if [[ ${1:-} == --help ]]; then
+  printf '%s\n' 'Usage: bash install.sh [--no-menu]' 'Run from a complete Phoenix Verify checkout. Requires Docker Compose v2 and Python 3.' 'The dashboard binds to 127.0.0.1:8000. Existing data and keys are retained.'
+  exit 0
+fi
+[[ $# == 0 || ( $# == 1 && $1 == --no-menu ) ]] || fail 'Unknown option. Use --help.'
+[[ $(uname -s) == Linux ]] || fail 'A Linux host is required.'
+[[ -f "$root/compose.yaml" && -f "$root/backend/access.py" && -f "$menu" ]] || fail 'The complete project must be extracted alongside install.sh.'
+command -v docker >/dev/null || fail 'Install Docker Engine and the Docker Compose plugin, then run this installer again.'
+docker info >/dev/null 2>&1 || fail 'Start Docker and grant this user access to its socket.'
+compose_help=$(docker compose up --help) || fail 'Docker Compose is required.'
+[[ "$compose_help" == *--wait-timeout* ]] || fail 'Upgrade the Docker Compose plugin to a version supporting --wait-timeout.'
+cd "$root"
+if [[ $EUID == 0 ]]; then bin=/usr/local/bin; else bin="$HOME/.local/bin"; fi
+launcher="$bin/phoenix-verify"
+mkdir -p -- "$bin"
+if [[ -e "$launcher" || -L "$launcher" ]]; then
+  [[ -L "$launcher" && $(readlink -f -- "$launcher") == "$menu" ]] || fail "An unrelated command already exists at $launcher."
+fi
+if [[ ! -e .env ]]; then
+  command -v python3 >/dev/null || fail 'Install Python 3 to generate the initial secrets.'
+  python3 tools/local_env.py
+  printf 'Created private configuration. Keep a secure copy of .env.\n'
+fi
+[[ -f .env && ! -L .env ]] || fail 'Expected a regular .env file.'
+chmod 600 .env
+printf 'Checking configuration and starting Phoenix Verify...\n'
+docker compose config --quiet
+docker compose up --build --detach --wait --wait-timeout 180
+chmod +x "$menu"
+[[ -L "$launcher" ]] || ln -s -- "$menu" "$launcher"
+printf 'Phoenix Verify is ready at http://127.0.0.1:8000\nManagement command: %s\nSelect Create owner on a new installation.\n' "$launcher"
+if [[ $# == 0 && -t 0 && -t 1 ]]; then exec "$launcher"; fi

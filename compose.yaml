@@ -1,0 +1,53 @@
+x-app: &app
+  build: .
+  environment:
+    DATABASE_URL: postgresql+psycopg://phoenix_runtime:${PV_RUNTIME_PASSWORD:?}@db/phoenix
+    PV_ORIGIN: http://127.0.0.1:8000
+    PV_KEY: ${PV_KEY:?}
+    PV_BACKUP_KEY: ${PV_BACKUP_KEY:?}
+    PV_BOT_KEY: ${PV_BOT_KEY:-}
+    PV_VERIFY_BOTS: "no"
+    PV_ALLOW_SEND: "no"
+    PV_BACKUPS: /srv/backups
+    PV_SCHEDULE: ${PV_SCHEDULE:-}
+    PV_TOTP: ${PV_TOTP:-}
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: phoenix
+      POSTGRES_USER: phoenix
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - database:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD","pg_isready","-U","phoenix"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  migrate:
+    <<: *app
+    command: ["python","migrate.py"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://phoenix:${POSTGRES_PASSWORD:?}@db/phoenix
+      PV_RUNTIME_PASSWORD: ${PV_RUNTIME_PASSWORD:?}
+    depends_on:
+      db:
+        condition: service_healthy
+  web:
+    <<: *app
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+  worker:
+    <<: *app
+    command: ["python","worker.py"]
+    volumes:
+      - backups:/srv/backups
+volumes:
+  database:
+  backups:

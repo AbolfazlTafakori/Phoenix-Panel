@@ -1,0 +1,3613 @@
+:root,
+body.is-admin {
+  --pvPage: #040818;
+  --pvPanel: #0c1428;
+  --pvPanelB: #101b32;
+  --pvLine: #24304a;
+  --pvDim: #a1aec9;
+  --pvQuiet: #8697ba;
+  --pvBright: #f5f8ff;
+  --pvAction: #ff0000;
+  --pvActive: #ff0000;
+  --pvGlass: linear-gradient(120deg, rgba(16, 26, 49, 0.97), rgba(10, 17, 35, 0.98));
+  --pvHeader: rgba(7, 12, 28, 0.94);
+  --pvWash:
+    radial-gradient(ellipse at 86% 0%, #15274b68, transparent 58%),
+    radial-gradient(ellipse at 12% 90%, #18133169, transparent 48%),
+    linear-gradient(120deg, #030612, #070d1f 65%, #040818);
+  --pvGap: clamp(14px, 1.3vw, 22px);
+  --pvPad: clamp(16px, 1.65vw, 26px);
+  --pvRound: 18px;
+  --pvRedFill: linear-gradient(115deg, #c40000, #fa0000);
+  --pvBound: min(92%, 1450px);
+  --pvMove: cubic-bezier(0.2, 0.8, 0.25, 1);
+}
+body:not(.is-admin):has(.pvBar),
+body.is-admin {
+  background: var(--pvWash) fixed;
+  --line: var(--pvLine);
+  --dim: var(--pvDim);
+  --bright: var(--pvBright);
+  --text-secondary: var(--pvDim);
+  --card: var(--pvPanel);
+  --surface: #080f21;
+  --dark: var(--pvPage);
+  --border-subtle: var(--pvLine);
+  --input: #080f21;
+  --ruby: var(--pvActive);
+  --mint: #44ddb0;
+  --lilac: #b198ff;
+  --sky: #61cdfb;
+  --red: var(--pvAction);
+  --gold: #ffbf65;
+  --action-gradient: var(--pvRedFill);
+  --r-lg: var(--pvRound);
+}
+.pvBar,
+.pvBarInner,
+.pvLogo,
+.pvNav,
+.pvAccount,
+.pvNav button,
+.pvBarTools,
+.pvWelcome,
+.pvWelcomeTools,
+.pvState,
+.pvWelcome p,
+.pvBoxHead,
+.pvQuick,
+.pvItemName,
+.pvManage,
+.pvPages,
+.pvIdentityHead,
+.pvProfileLinks,
+.pvDatum > div,
+.pvLesson > div,
+.pvLesson li,
+#pvLessonsList button,
+.pvOwner,
+.pvConnected {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+header.pvBar,
+body.is-admin .ops .opsBar,
+body.is-admin .ops .railTop {
+  background: var(--pvHeader);
+  border-bottom: 1px solid var(--pvLine);
+  box-shadow: none;
+  backdrop-filter: blur(20px);
+}
+header.pvBar {
+  z-index: 38;
+  position: sticky;
+  top: 0;
+  padding: 0;
+  min-height: 0;
+}
+.imp ~ header.pvBar {
+  position: relative;
+}
+.pvBarInner {
+  width: var(--pvBound);
+  margin: auto;
+  height: 74px;
+  justify-content: space-between;
+  gap: 24px;
+}
+.pvBar button,
+.pvHome button,
+.pvLessons button {
+  font-family: inherit;
+  text-align: right;
+  line-height: 1.55;
+  border: 0;
+  background: none;
+  color: var(--pvBright);
+  cursor: pointer;
+}
+.pvBar button,
+.pvHome button,
+.pvLessons button,
+.pvQuick .pvSymbol {
+  transition:
+    color 0.18s,
+    background 0.18s,
+    transform 0.18s var(--pvMove),
+    border-color 0.2s;
+}
+.pvLogo,
+.ops .railTop .brand {
+  gap: 11px;
+  flex-shrink: 0;
+  align-items: center;
+}
+.pvLogo img,
+.ops .brand img {
+  width: 42px;
+  height: 42px;
+  object-fit: cover;
+  border-radius: 50%;
+  filter: url(#badge-red);
+  box-shadow: 0 0 0 1px #ff000034;
+}
+.pvWord,
+.ops .brand .pvWord {
+  display: grid;
+  min-width: 0;
+  line-height: 1.25;
+  text-align: right;
+  gap: 3px;
+}
+.pvWord strong,
+.ops .brand .pvWord strong {
+  color: #fff;
+  font-size: 17px;
+  font-weight: 840;
+  line-height: 1.5;
+  letter-spacing: -0.45px;
+  white-space: nowrap;
+}
+.pvWord small,
+.ops .brand .pvWord small {
+  color: #a1afc8;
+  letter-spacing: 1.25px;
+  font:
+    650 10px/1.35 Arial,
+    sans-serif;
+  white-space: nowrap;
+  letter-spacing: 1.22px;
+}
+.pvWord small b,
+.ops .brand .pvWord small b {
+  color: #ff0000;
+  letter-spacing: inherit;
+}
+.pvNav {
+  height: 100%;
+  gap: clamp(12px, 2.1vw, 36px);
+  padding: 0;
+  flex-shrink: 0;
+}
+.pvNav button {
+  position: relative;
+  gap: 8px;
+  color: #b8c5dd;
+  font-size: 14px;
+  font-weight: 550;
+  white-space: nowrap;
+  height: 100%;
+  padding: 0 3px;
+  justify-content: center;
+}
+.pvNav button[aria-current],
+.pvNav button:hover {
+  color: white;
+}
+.pvNav button[aria-current] svg,
+.pvNav button:hover svg {
+  color: var(--pvActive);
+}
+.pvNav button[aria-current]:after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  height: 3px;
+  background: var(--pvAction);
+  box-shadow: 0 -4px 15px #ff000065;
+  left: 2px;
+  right: 2px;
+  border-radius: 4px 4px 0 0;
+}
+.pvBarTools {
+  gap: 14px;
+}
+.pvDivider {
+  height: 25px;
+  border-inline-start: 1px solid var(--pvLine);
+}
+.pvBar .pvBell,
+.pvBar .pvOut {
+  display: grid;
+  place-items: center;
+  width: 39px;
+  height: 39px;
+  border-radius: 11px;
+  color: #d0daeb;
+  position: relative;
+}
+.pvBar .pvOut {
+  color: #a2b1cb;
+}
+.pvBar .pvBell:hover,
+.pvBar .pvOut:hover,
+.pvBar .pvAccount:hover {
+  background: #ffffff09;
+  color: white;
+}
+.pvBar .pvOut:hover {
+  color: #ff0000;
+}
+.pvBell em {
+  position: absolute;
+  right: 0;
+  top: 0;
+  min-width: 18px;
+  height: 18px;
+  font:
+    600 10px/15px Arial,
+    sans-serif;
+  color: white;
+  background: #e90000;
+  border: 2px solid #080f21;
+  border-radius: 30px;
+  text-align: center;
+  padding: 0 3px;
+}
+.pvAccount {
+  border-radius: 11px;
+  padding: 4px;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 620;
+}
+.pvAccount > span:nth-child(2) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 145px;
+}
+.pvAccount .avatar,
+.pvIdentityHead .avatar {
+  width: 35px;
+  height: 35px;
+  display: grid;
+  place-items: center;
+  color: #ff0000;
+  background: #ff000017;
+  border: 1px solid #ff00002e;
+  border-radius: 50%;
+  font-size: 13px;
+  font-weight: 650;
+  flex-shrink: 0;
+}
+.pvAccount > svg {
+  color: var(--pvQuiet);
+}
+body:not(.is-admin) .main-wrap {
+  max-width: none;
+  width: var(--pvBound);
+  padding: clamp(22px, 2vw, 34px) 0 44px;
+}
+body:not(.is-admin) .aurora {
+  opacity: 0.15;
+}
+body:not(.is-admin) #cyberCanvas {
+  opacity: 0.44;
+}
+body:not(.is-admin) .glass:not(.neon-border-spin),
+body:not(.is-admin) .panel.glass {
+  background: var(--pvGlass);
+  border: 1px solid var(--pvLine);
+  box-shadow: 0 10px 24px #02061321;
+  border-radius: var(--pvRound);
+}
+body:not(.is-admin) .glass.active {
+  border-color: var(--type-color, var(--pvAction));
+}
+.pvHome,
+.pvBox,
+.pvProfile,
+.pvLessons,
+.pvLesson {
+  display: grid;
+  gap: var(--pvGap);
+  min-width: 0;
+  align-content: start;
+}
+.pvHome {
+  font-size: 15px;
+  line-height: 1.7;
+  font-variant-numeric: tabular-nums;
+}
+.pvWelcome {
+  justify-content: space-between;
+  margin-bottom: 3px;
+}
+.pvWelcome h1 {
+  font-size: clamp(23px, 1.8vw, 30px);
+  letter-spacing: -0.66px;
+  font-weight: 820;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.pvWelcome p {
+  color: #a2b2ce;
+  font-size: 13.5px;
+  gap: 7px;
+  margin: 4px 0 0;
+}
+.pvState {
+  font-size: 13px;
+  color: #c5d3ec;
+  padding: 7px 12px;
+  border-radius: 11px;
+  background: #0d182d;
+  border: 1px solid var(--pvLine);
+  white-space: nowrap;
+}
+.pvState i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--hue);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--hue) 46%, transparent);
+}
+.pvTiles,
+.pvMain,
+.pvInfo,
+.pvFields,
+.pvStatsDetail,
+#pvLessonsList {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--pvGap);
+  min-width: 0;
+}
+.pvTiles {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.pvMain {
+  grid-template-columns: minmax(0, 2.05fr) minmax(0, 1fr);
+  align-items: start;
+}
+.pvHome .mint,
+.pvSymbol.mint,
+.pvState .mint {
+  --hue: #42dfaf;
+}
+.pvHome .sky,
+.pvSymbol.sky {
+  --hue: #60cafa;
+}
+.pvHome .lilac,
+.pvSymbol.lilac {
+  --hue: #b195ff;
+}
+.pvHome .gold,
+.pvSymbol.gold,
+.pvState .gold {
+  --hue: #ffbf65;
+}
+.pvHome .ruby,
+.pvSymbol.ruby {
+  --hue: #ff0000;
+}
+.pvBox,
+.pvHome .pvTile,
+body.is-admin .ops .sheet,
+body.is-admin .ops .panel,
+body.is-admin .ops .summaryBox {
+  background: var(--pvGlass);
+  border: 1px solid var(--pvLine);
+  border-radius: var(--pvRound);
+  box-shadow:
+    0 10px 26px #00000014,
+    inset 0 1px 0 #ffffff03;
+}
+.pvHome .pvTile,
+body.is-admin .ops .summaryBox {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto 1fr auto;
+  align-content: start;
+  gap: 4px 7px;
+  min-width: 0;
+  background:
+    radial-gradient(
+      ellipse 75% 100% at left top,
+      color-mix(in srgb, var(--hue) 7%, transparent),
+      transparent
+    ),
+    var(--pvGlass);
+}
+.pvHome .pvTile {
+  padding: clamp(17px, 1.48vw, 25px);
+  text-align: right;
+}
+.pvHome .pvTile:hover,
+body.is-admin .ops .summaryBox:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--hue) 45%, var(--pvLine));
+}
+.pvTile > span {
+  font-size: 14.5px;
+  color: #c6d2e7;
+  font-weight: 550;
+}
+.pvTile > strong {
+  font-size: clamp(25px, 2vw, 35px);
+  line-height: 1.45;
+  font-weight: 750;
+  overflow-wrap: anywhere;
+}
+.pvTile > strong small {
+  font-weight: 550;
+  color: #aab8cf;
+  font-size: 13px;
+}
+.pvTile > small {
+  font-size: 13px;
+  color: var(--pvDim);
+  grid-column: 1/-1;
+}
+.pvTile > .pvSymbol {
+  grid-area: 1/2/3/3;
+  align-self: start;
+}
+.pvSymbol,
+.ops .statIcon {
+  color: var(--hue, #ff0000);
+  background: color-mix(in srgb, var(--hue, #ff0000) 12%, transparent);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  border: 1px solid color-mix(in srgb, var(--hue, #ff0000) 12%, transparent);
+}
+.pvBox {
+  padding: var(--pvPad);
+  gap: 10px;
+  overflow: hidden;
+}
+.pvBoxHead {
+  justify-content: space-between;
+  min-height: 38px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.pvBox h2 {
+  color: #f5f8ff;
+  font-size: 18px;
+  font-weight: 750;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.pvBoxHead > svg {
+  color: var(--pvQuiet);
+}
+.pvBox h2 bdi {
+  background: #1b2b48;
+  color: #b7c8e3;
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-grid;
+  min-width: 26px;
+  height: 25px;
+  border-radius: 8px;
+  place-items: center;
+}
+.pvBox .switchTabs,
+.tgPersonal .switchTabs,
+.ops .switchTabs,
+.ops .types {
+  background: #070e20;
+  border: 1px solid var(--pvLine);
+  border-radius: 11px;
+  padding: 3px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.pvBox .switchTabs button,
+.tgPersonal .switchTabs button {
+  padding: 6px 15px;
+  min-height: 30px;
+  color: #a9b9d1;
+  font-size: 13px;
+  border-radius: 8px;
+  text-align: center;
+}
+.pvBox .switchTabs button[aria-pressed='true'],
+.tgPersonal .switchTabs button[aria-pressed='true'],
+.ops .switchTabs button[aria-pressed='true'],
+.ops .types .btn.selected {
+  color: white;
+  border-color: #3a4b67;
+  background: #20304c;
+  box-shadow: 0 2px 6px #0002;
+}
+.pvItems {
+  display: grid;
+  min-width: 0;
+}
+.pvHome .pvItem,
+.pvHome .pvQuick {
+  padding: 15px 3px;
+  min-width: 0;
+  border-top: 1px solid #23314b;
+  border-radius: 0;
+  text-align: right;
+}
+.pvHome .pvItem {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 0.66fr) 20px;
+  align-items: center;
+  gap: clamp(15px, 2vw, 34px);
+  min-height: 80px;
+}
+.pvItemName {
+  gap: 12px;
+  min-width: 0;
+}
+.pvItemName > span,
+.pvUsage,
+.pvExpiry,
+.pvQuick > span {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.pvItemName b,
+.pvQuick b {
+  font-size: 14.5px;
+  font-weight: 680;
+  overflow-wrap: anywhere;
+}
+.pvItemName .mono,
+.pvQuick small,
+.pvExpiry small {
+  font-size: 12px;
+  color: var(--pvDim);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.pvItemName .pvSymbol {
+  width: 39px;
+  height: 39px;
+  border-radius: 11px;
+}
+.pvItemName .pvSymbol svg {
+  width: 19px;
+}
+.pvUsage {
+  gap: 8px;
+}
+.pvUsage small {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--pvDim);
+  flex-wrap: wrap;
+}
+.pvUsage bdi {
+  color: #dce7fb;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.pvUsage i {
+  display: flex;
+  height: 5px;
+  border-radius: 5px;
+  background: #243451;
+  overflow: hidden;
+}
+.pvUsage em {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--hue);
+  animation: pvGrow 0.5s var(--pvMove) backwards;
+  transform-origin: right;
+}
+.pvExpiry b {
+  color: #4bddb1;
+  font-size: 13.5px;
+  font-weight: 620;
+}
+.pvExpiry.attention b {
+  color: #ffbf65;
+}
+.pvExpiry.expired b {
+  color: #ff0000;
+}
+.pvItem > svg,
+.pvQuick > svg,
+.pvManage > svg:last-child,
+#pvLessonsList button > svg {
+  color: #7d90b1;
+  transition: transform 0.18s;
+}
+.pvItem:hover > svg,
+.pvQuick:hover > svg,
+.pvManage:hover > svg:last-child,
+#pvLessonsList button:hover > svg {
+  transform: translateX(-3px);
+  color: var(--pvActive);
+}
+.pvHome .pvItem:hover,
+.pvHome .pvQuick:hover,
+.pvHome .pvManage:hover {
+  background: linear-gradient(to left, #21345800, #23395847, #21345800);
+}
+.pvHome .pvItem:hover .pvItemName b,
+.pvHome .pvQuick:hover b {
+  color: #fff;
+}
+.pvShortcuts {
+  gap: 0;
+  align-content: start;
+}
+.pvShortcuts .pvBoxHead {
+  margin-bottom: 16px;
+}
+.pvQuick {
+  gap: 13px;
+  min-height: 80px;
+}
+.pvQuick > span,
+.pvLesson p,
+#pvLessonsList button > span {
+  flex: 1;
+}
+.pvQuick:hover .pvSymbol {
+  transform: scale(1.05);
+}
+.pvHome .pvManage {
+  width: 100%;
+  gap: 10px;
+  min-height: 56px;
+  justify-content: start;
+  padding: 9px 14px;
+  margin-top: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--pvLine);
+  background: #13203b;
+  color: #ccd8ed;
+  font-size: 13px;
+  font-weight: 550;
+}
+.pvManage > svg:last-child {
+  margin-inline-start: auto;
+}
+.pvPages {
+  justify-content: center;
+  color: var(--pvDim);
+  font-size: 13px;
+}
+.pvEmpty {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 12px;
+  min-height: 200px;
+  border-block-start: 1px solid var(--pvLine);
+  font-size: 14px;
+}
+.pvInfo,
+.pvStatsDetail {
+  gap: 0 18px;
+}
+.pvProfile {
+  font-size: 14px;
+  gap: 14px;
+}
+.pvIdentityHead {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--pvLine);
+  gap: 14px;
+}
+.pvIdentityHead .avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 15px;
+  font-size: 16px;
+}
+.pvIdentityHead > div {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.pvIdentityHead strong {
+  font-size: 17px;
+  font-weight: 750;
+}
+.pvIdentityHead .mono,
+.pvCaption {
+  color: var(--pvDim);
+  font-size: 13px;
+  line-height: 1.8;
+}
+.pvDatum {
+  padding: 7px 0;
+  min-width: 0;
+  align-self: start;
+}
+.pvDatum > small {
+  display: block;
+  color: var(--pvDim);
+  font-size: 12px;
+}
+.pvDatum > div {
+  justify-content: space-between;
+  min-height: 32px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  gap: 6px;
+}
+.pvDatum .mono {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.pvProfile .pvDatum .btn.mini {
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  flex-shrink: 0;
+  border: 1px solid var(--pvLine);
+}
+.pvProfile .pvDatum .btn.mini svg {
+  width: 15px;
+  height: 15px;
+}
+.pvProfile .actions {
+  padding-top: 14px;
+  border-top: 1px solid var(--pvLine);
+  flex-wrap: wrap;
+}
+.pvProfileLinks {
+  flex-wrap: wrap;
+}
+.pvStatsDetail {
+  background: #081025;
+  border: 1px solid var(--pvLine);
+  border-radius: 13px;
+  padding: 7px 15px;
+}
+.pvContact {
+  display: grid;
+  gap: 3px;
+  width: fit-content;
+  text-align: left;
+}
+.pvContact .mono {
+  font-size: 13px;
+}
+.pvContact .mono + .mono {
+  font-size: 12px;
+  color: var(--pvDim);
+}
+.pvFields {
+  gap: 10px 14px;
+}
+.pvFields small {
+  grid-column: 1/-1;
+  color: var(--pvDim);
+  font-size: 12px;
+}
+.pvFields .field,
+.pvFields .input,
+.pvFields input {
+  min-width: 0;
+  width: 100%;
+}
+.pvLessons {
+  gap: 14px;
+}
+#pvLessonsList {
+  gap: 9px;
+}
+#pvLessonsList button {
+  padding: 14px;
+  border-radius: 13px;
+  border: 1px solid var(--pvLine);
+  background: #0d182f;
+  gap: 10px;
+}
+#pvLessonsList button:hover {
+  border-color: #415880;
+  background: #14213a;
+}
+#pvLessonsList button > span {
+  display: grid;
+  gap: 4px;
+  align-content: center;
+}
+#pvLessonsList small,
+.pvLesson > div:first-child {
+  color: #a7b6d2;
+  font-size: 13px;
+}
+#pvLessonsList b {
+  font-size: 14px;
+  font-weight: 650;
+}
+.pvLesson ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 13px;
+}
+.pvLesson li {
+  align-items: flex-start;
+  gap: 12px;
+}
+.pvLesson li > b {
+  display: grid;
+  place-items: center;
+  font:
+    650 14px/1 Arial,
+    sans-serif;
+  flex: none;
+  width: 27px;
+  height: 27px;
+  border-radius: 9px;
+  color: #ff0000;
+  background: #ee000029;
+}
+.pvLesson p {
+  line-height: 2;
+  color: #deebff;
+  font-size: 14px;
+}
+.pvLesson > .actions {
+  flex-wrap: wrap;
+  padding-top: 12px;
+  border-top: 1px solid var(--pvLine);
+}
+.pvLesson .pvSymbol,
+#pvLessonsList .pvSymbol {
+  width: 38px;
+  height: 38px;
+}
+@keyframes pvGrow {
+  from {
+    transform: scaleX(0);
+  }
+}
+body.is-admin .ops .rail {
+  background: #080f21;
+  border-color: var(--pvLine);
+}
+body.is-admin .ops .opsBar,
+body.is-admin .ops .railTop {
+  background: #080f21f7;
+}
+body.is-admin .ops {
+  --bar: 74px;
+}
+body.is-admin .ops .railNav button[aria-current] {
+  background: linear-gradient(to left, #ff00002c, #fa000010);
+  color: #ff0000;
+}
+body.is-admin .ops .railNav button:hover:not([aria-current]) {
+  background: #101f3a;
+}
+body.is-admin .ops .railNav .numBadge,
+body.is-admin .ops .storageBox,
+.ops .omni,
+.ops .systemDot,
+.ops .customerView {
+  background: #101b32;
+  border-color: #263655;
+}
+body.is-admin .ops .omni kbd,
+.ops .plotPoint,
+.ops .graphStyles,
+.ops .plotTools select#chartKind {
+  background-color: #0a1326;
+  border-color: #273959;
+}
+body.is-admin .ops .plot .yTick {
+  border-color: #263553;
+}
+body.is-admin .ops .plotPoint {
+  border-color: #ff0000;
+}
+body.is-admin .ops .plotTip,
+body.is-admin .ops .plot .highPin {
+  box-shadow: 0 6px 17px #03081650;
+}
+body.is-admin .ops .subStat em {
+  background: #304161;
+}
+body.is-admin .ops .customerView:hover,
+.ops .toolIcon:hover,
+.is-admin .ops .btn-glass:hover:not(:disabled) {
+  background: #1b2b47;
+  border-color: #374a6b;
+}
+body.is-admin .ops .btn-glass,
+.is-admin dialog .btn-glass,
+.tgRoot .tgHead .btn {
+  background: #14213a;
+  border-color: #2d3f5e;
+  color: #dfeafa;
+}
+body:not(.is-admin):has(.pvBar) dialog,
+body.is-admin dialog,
+body.is-admin .ops .tableWrap {
+  background: #0b1429;
+  border-color: #263855;
+}
+body.is-admin dialog .dlgHead,
+body:has(.pvBar) dialog .dlgHead {
+  background: #0e192e;
+  border-color: var(--pvLine);
+}
+body.is-admin .ops .field .input,
+body.is-admin .ops .field select,
+body.is-admin .ops .field textarea,
+body.is-admin dialog .field :is(.input, select, textarea),
+body.is-admin .ops .filters .input,
+.pvFields .field .input,
+.pvLessons .field .input {
+  background-color: #060e20;
+  border-color: #2a3a59;
+}
+body.is-admin .ops .field .input:focus-within,
+body.is-admin .ops .field select:focus,
+.pvFields .field .input:focus-within,
+.pvLessons .field .input:focus-within {
+  border-color: #7286ab;
+  box-shadow: 0 0 0 3px #8aa7ff0e;
+}
+body.is-admin .ops .tableWrap th {
+  background-color: #101e37;
+}
+body.is-admin .ops .tableWrap td,
+body.is-admin .ops .tableWrap th {
+  border-color: var(--pvLine);
+}
+body.is-admin .ops .tableWrap tr:hover td {
+  background: #15213b85;
+}
+body.is-admin .ops .btn.btn-primary,
+body.is-admin dialog .btn.btn-primary,
+body:not(.is-admin):has(.pvBar) .btn.btn-primary {
+  background: var(--pvRedFill);
+  border-color: #ff000038;
+  box-shadow: 0 4px 16px -6px #ff000055;
+  color: #fff;
+}
+body.is-admin .ops .btn.btn-primary:hover,
+body:has(.pvBar) .btn.btn-primary:hover {
+  filter: brightness(1.09);
+}
+body.is-admin .ops .sheet.tgSettings {
+  gap: 15px;
+}
+body.is-admin .ops .tgGrid {
+  align-items: start;
+  grid-template-columns: minmax(0, 1.22fr) minmax(0, 1fr);
+}
+.pvIdentity .pvEnable {
+  align-self: end;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #14223c;
+  border: 1px solid var(--pvLine);
+}
+.pvIdentity .pvEnable small {
+  display: none;
+}
+.pvOwner {
+  margin-top: -6px;
+  justify-content: space-between;
+}
+.pvOwner .btn.bare {
+  padding: 3px 4px;
+  min-height: 31px;
+  color: #95cef9;
+  border: 0;
+}
+.pvOwner small,
+.tgRoot small#tokenHelp {
+  line-height: 1.75;
+  color: #a6b5d1;
+  font-size: 12px;
+}
+.tgRoot small#tokenHelp {
+  margin-top: -9px;
+}
+.tgRoot .pvExtra {
+  margin: -7px 0 0;
+  padding: 0;
+  border: 0;
+}
+.tgRoot .pvExtra summary {
+  font-size: 13px;
+  font-weight: 550;
+  color: #bfd0eb;
+  width: fit-content;
+}
+.pvExtra summary:after {
+  font:
+    500 17px/1 Arial,
+    sans-serif;
+  content: '+';
+  color: #8eadd4;
+}
+.pvExtra[open] summary:after {
+  content: '−';
+}
+.tgRoot .pvExtra .field {
+  margin: 8px 0;
+}
+.pvConnected {
+  color: #51dfb4;
+  font-weight: 550;
+  font-size: 13px;
+}
+.tgRoot .tgHead h2 svg,
+.tgRoot .tgTabs button[aria-pressed='true'] svg {
+  color: #ff0000;
+}
+.tgRoot .tgMetric,
+.tgRoot #nextRuns,
+.tgRoot .tgPermissions {
+  background: #080f22;
+  border-color: var(--pvLine);
+}
+.tgChat,
+.tgStart {
+  background: #091327;
+  border-color: #273751;
+}
+.tgChatTop {
+  background: #14243f;
+  border-color: #293e60;
+}
+.tgBackdrop {
+  background:
+    radial-gradient(ellipse at 30% 100%, #1d376b60, transparent 70%),
+    radial-gradient(#94bae015 1px, transparent 1px);
+  background-size:
+    auto,
+    16px 16px;
+}
+.tgBubble {
+  background: #1b2d49;
+  border: 1px solid #293f61;
+}
+.tgChatIcon,
+.tgFile i,
+.tgEventList .tgSwitch:has(input:checked) .icFrame {
+  background: #233b5d;
+  color: #87cffe;
+}
+.tgKeys button {
+  background: #20385b;
+  color: #e3efff;
+}
+.tgKeys button:hover {
+  background: #314b70;
+}
+.tgSwitch input.tgToggle:checked {
+  background: #cf0000;
+  border-color: #ef0000;
+}
+.tgSwitch input.tgToggle {
+  background: #263854;
+  border-color: #425677;
+}
+.tgPersonal .switchTabs button {
+  flex: 1;
+}
+.tgRoot .tgSave .btn {
+  min-height: 40px;
+}
+.tgRoot .tgSave {
+  margin-top: 0;
+}
+.tgRoot .tgLocal .actions .btn {
+  flex: 1;
+}
+.tgRoot .tgSettings .input:has([data-token]) {
+  display: flex;
+}
+.tgRoot .tgSettings .input > button {
+  flex: none;
+}
+.tgRoot .tgSettings .input:has([data-token]) > input {
+  min-width: 0;
+}
+.pvFields .input:has([name='handle']) > input {
+  direction: ltr;
+}
+.pvLogo svg,
+.pvNav svg,
+.pvItem > svg,
+.pvQuick > svg,
+.pvManage > svg {
+  flex-shrink: 0;
+}
+.ops.compact .brand .pvWord {
+  display: none;
+}
+@media (min-width: 1500px) {
+  .pvHome .pvItem,
+  .pvHome .pvQuick {
+    min-height: 89px;
+  }
+  .pvHome .pvManage {
+    min-height: 65px;
+  }
+  .pvItemName b,
+  .pvQuick b,
+  .pvTile > span {
+    font-size: 16px;
+  }
+  .pvItemName .mono,
+  .pvQuick small,
+  .pvExpiry small,
+  .pvTile > small,
+  .pvUsage small {
+    font-size: 13.5px;
+  }
+  .pvWelcome p,
+  .pvExpiry b,
+  .pvUsage bdi,
+  .pvManage {
+    font-size: 15px;
+  }
+  .pvNav button,
+  .pvAccount {
+    font-size: 15px;
+  }
+  .pvHome .pvBox {
+    padding: 26px;
+  }
+  body.is-admin .ops .sheet.tgSettings {
+    gap: 18px;
+  }
+}
+@media (max-width: 1180px) {
+  :root,
+  body.is-admin {
+    --pvBound: 94%;
+  }
+  .pvBarInner {
+    gap: 15px;
+  }
+  .pvNav {
+    gap: 16px;
+  }
+  .pvBarTools {
+    gap: 8px;
+  }
+  .pvHome .pvItem {
+    gap: 12px;
+    grid-template-columns: minmax(0, 1.28fr) minmax(0, 0.98fr) minmax(0, 0.76fr) 16px;
+  }
+  .pvItemName .pvSymbol {
+    display: none;
+  }
+  .pvItemName b,
+  .pvQuick b {
+    font-size: 14px;
+  }
+  .pvTile > strong {
+    font-size: 23px;
+  }
+  .pvTile > .pvSymbol {
+    width: 37px;
+    height: 37px;
+  }
+  .pvHome .pvTile {
+    padding: 14px;
+  }
+  .pvTile > strong small {
+    font-size: 12px;
+  }
+  .pvQuick {
+    gap: 9px;
+  }
+  .pvHome .pvManage {
+    padding-inline: 7px;
+    gap: 7px;
+  }
+}
+@media (max-width: 1000px) {
+  body.is-admin .ops {
+    --bar: 62px;
+  }
+  .pvBarInner {
+    height: 65px;
+  }
+  .pvLogo img {
+    width: 37px;
+    height: 37px;
+  }
+  .pvWord strong {
+    font-size: 15px;
+  }
+  .pvWord small {
+    font-size: 9px;
+  }
+  .pvNav button {
+    font-size: 13px;
+    gap: 5px;
+  }
+  .pvAccount > span:nth-child(2),
+  .pvAccount > svg,
+  .pvDivider {
+    display: none;
+  }
+  .pvBarTools {
+    gap: 5px;
+  }
+  .pvMain {
+    grid-template-columns: minmax(0, 1.86fr) minmax(0, 1fr);
+  }
+  .pvTile > .pvSymbol {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+  }
+  .pvTile > .pvSymbol svg {
+    width: 18px;
+    height: 18px;
+  }
+  .pvTile > span {
+    font-size: 13px;
+  }
+  .pvTile > strong {
+    font-size: 20px;
+    grid-column: 1/-1;
+  }
+  .pvTile > .pvSymbol {
+    grid-row: 1/2;
+  }
+  .pvHome .pvTile {
+    align-items: center;
+  }
+  .pvHome .pvItem {
+    gap: 10px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.96fr) minmax(0, 0.72fr) 15px;
+  }
+  .pvItemName b,
+  .pvExpiry b,
+  .pvManage {
+    font-size: 13px;
+  }
+  .pvUsage small {
+    font-size: 0;
+  }
+  .pvUsage bdi {
+    font-size: 11.5px;
+  }
+  .pvExpiry small {
+    font-size: 11px;
+  }
+  .pvItemName .mono,
+  .pvQuick small {
+    font-size: 11.5px;
+  }
+  .pvBox .switchTabs button {
+    font-size: 12px;
+    padding: 5px 10px;
+  }
+  .pvBox h2 {
+    font-size: 16px;
+  }
+  .pvQuick .pvSymbol {
+    width: 36px;
+    height: 36px;
+  }
+  .pvQuick .pvSymbol svg {
+    width: 18px;
+  }
+  body.is-admin .ops .tgGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 820px) {
+  .pvMain {
+    grid-template-columns: 100%;
+  }
+  .pvHome .pvShortcuts {
+    grid-template-columns: 1fr 1fr;
+    gap: 0 20px;
+  }
+  .pvShortcuts .pvBoxHead,
+  .pvShortcuts .pvManage {
+    grid-column: 1/-1;
+  }
+  .pvItemName .pvSymbol {
+    display: grid;
+  }
+  .pvUsage small {
+    font-size: 12px;
+  }
+  .pvHome .pvItem {
+    min-height: 75px;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 0.72fr) 18px;
+  }
+  .pvHome .pvQuick {
+    min-height: 70px;
+  }
+  .pvHome .pvManage {
+    min-height: 44px;
+  }
+  .pvFields .input > svg {
+    display: none;
+  }
+}
+@media (max-width: 730px) {
+  :root,
+  body.is-admin {
+    --pvBound: calc(100% - 30px);
+    --pvGap: 12px;
+    --pvRound: 15px;
+  }
+  .pvLogo,
+  .pvNav {
+    gap: 8px;
+  }
+  .pvBarInner {
+    height: 60px;
+    gap: 7px;
+  }
+  .pvBarInner:has(.pvBarTools) {
+    height: auto;
+    min-height: 60px;
+    flex-wrap: wrap;
+    gap: 0;
+  }
+  .pvBarInner:has(.pvBarTools) .pvLogo,
+  .pvBarTools {
+    height: 58px;
+  }
+  .pvBarInner:has(.pvBarTools) .pvNav {
+    order: 3;
+    flex: 0 0 100%;
+    height: 43px;
+    justify-content: space-between;
+    border-top: 1px solid #ffffff0f;
+  }
+  .pvNav button {
+    padding-inline: 3px;
+    gap: 6px;
+    font-size: 12px;
+    white-space: nowrap;
+    justify-content: center;
+  }
+  .pvNav button > svg {
+    width: 16px;
+  }
+  .pvBarTools .pvAccount {
+    padding: 2px;
+  }
+  .pvAccount .avatar {
+    width: 32px;
+    height: 32px;
+  }
+  .pvBarTools .pvOut,
+  .pvBarTools .pvBell {
+    width: 35px;
+    height: 35px;
+  }
+  .pvWelcome {
+    align-items: center;
+    gap: 7px;
+  }
+  .pvWelcome h1 {
+    font-size: 20px;
+  }
+  .pvWelcome p {
+    font-size: 12px;
+  }
+  .pvState {
+    font-size: 11px;
+    padding: 5px 7px;
+    gap: 6px;
+  }
+  .pvTiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .pvHome .pvTile {
+    padding: 12px 13px;
+    gap: 3px 5px;
+  }
+  .pvTile > small {
+    font-size: 11.5px;
+  }
+  .pvTile > strong {
+    font-size: 21px;
+  }
+  .pvHome .pvBox {
+    padding: 12px 14px;
+  }
+  .pvHome .pvItem {
+    grid-template-columns: minmax(0, 1fr) minmax(85px, auto) 16px;
+    grid-template-rows: auto auto;
+    gap: 9px 10px;
+    padding-block: 12px;
+  }
+  .pvItemName {
+    grid-area: 1/1/2/2;
+    gap: 8px;
+  }
+  .pvUsage {
+    grid-area: 2/1/3/3;
+    gap: 6px;
+  }
+  .pvExpiry {
+    grid-area: 1/2/2/3;
+    text-align: left;
+  }
+  .pvHome .pvItem > svg {
+    grid-area: 1/3/3/4;
+  }
+  .pvItemName b,
+  .pvQuick b {
+    font-size: 14px;
+  }
+  .pvItemName .pvSymbol {
+    width: 32px;
+    height: 32px;
+  }
+  .pvBoxHead {
+    gap: 8px;
+  }
+  .pvBox .switchTabs button {
+    padding: 4px 9px;
+  }
+  .pvQuick > svg,
+  .pvShortcuts > .pvBoxHead {
+    display: none;
+  }
+  .pvHome .pvShortcuts {
+    grid-row: 1;
+    gap: 8px;
+    padding: 11px;
+  }
+  .pvHome .pvQuick {
+    padding: 10px;
+    gap: 10px;
+    background: #14213b;
+    border: 1px solid #263550;
+    border-radius: 12px;
+    min-height: 64px;
+  }
+  .pvQuick > span {
+    gap: 2px;
+  }
+  .pvHome .pvManage {
+    padding: 8px 5px 0;
+    min-height: 33px;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    font-size: 12px;
+    color: #adbfd9;
+  }
+  .pvHome .pvManage svg {
+    width: 15px;
+  }
+  .pvHome .pvManage svg:last-child {
+    margin-inline-start: auto;
+  }
+  .pvBarInner:not(:has(.pvBarTools)) [data-a='help'] svg {
+    display: none;
+  }
+  #pvLessonsList {
+    grid-template-columns: 100%;
+  }
+  .pvProfileLinks > .btn {
+    flex: auto;
+  }
+  .pvStatsDetail {
+    gap: 0 10px;
+  }
+  .pvStatsDetail .pvDatum > div {
+    font-size: 13px;
+  }
+  .pvInfo {
+    gap: 4px 12px;
+  }
+  .pvProfile .pvDatum .mono {
+    font-size: 12.5px;
+  }
+  .pvProfile .pvDatum > div {
+    flex-wrap: wrap;
+  }
+  .tgRoot .pvOwner .btn {
+    font-size: 12px;
+  }
+  .pvLesson .actions button {
+    flex: auto;
+  }
+}
+@media (max-width: 540px) {
+  :root,
+  body.is-admin {
+    --pvBound: calc(100% - 24px);
+  }
+  .pvFields,
+  .pvIdentity,
+  .pvProfile .pvInfo {
+    grid-template-columns: 1fr;
+  }
+  .pvProfile .pvInfo {
+    gap: 0;
+  }
+  .pvInfo .pvDatum {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 0;
+    border-bottom: 1px solid #ffffff0e;
+  }
+  .pvInfo .pvDatum > small {
+    flex-shrink: 0;
+  }
+  .pvInfo .pvDatum > div {
+    min-height: 26px;
+    gap: 5px;
+    font-size: 12px;
+    justify-content: end;
+    flex: 1;
+  }
+  .pvInfo .pvDatum .mono {
+    max-width: calc(100% - 37px);
+  }
+  .pvOwner {
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .pvOwner small {
+    font-size: 11px;
+  }
+  .pvOwner button svg {
+    display: none;
+  }
+  .tgRoot .tgLocal .actions .btn {
+    flex: auto;
+  }
+  .pvWelcome h1 {
+    font-size: 18px;
+  }
+  .pvWord strong {
+    font-size: 14px;
+  }
+  .pvWord small {
+    font-size: 8px;
+    letter-spacing: 1px;
+  }
+  .pvLogo img {
+    width: 34px;
+    height: 34px;
+  }
+  .pvHome .pvQuick {
+    padding-inline: 8px;
+    gap: 7px;
+  }
+  .pvQuick .pvSymbol {
+    width: 31px;
+    height: 31px;
+    border-radius: 9px;
+  }
+  .pvQuick b {
+    font-size: 13px;
+  }
+  .pvQuick small {
+    font-size: 11px;
+  }
+  .pvTile > strong {
+    font-size: 20px;
+  }
+  .pvHome .pvTile > span {
+    font-size: 12.5px;
+  }
+  .pvBox h2 {
+    font-size: 15px;
+  }
+  .pvBox h2 bdi {
+    font-size: 11px;
+    min-width: 21px;
+    height: 21px;
+  }
+  .pvBoxHead:has(.switchTabs button:nth-child(4)) .switchTabs {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .tgPersonal .switchTabs button {
+    padding: 5px 7px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 380px) {
+  .pvWord strong {
+    font-size: 13px;
+  }
+  .pvLogo {
+    gap: 6px;
+  }
+  .pvLogo img {
+    width: 31px;
+    height: 31px;
+  }
+  .pvBarInner:not(:has(.pvBarTools)) .pvNav button svg {
+    display: none;
+  }
+  .pvBarInner .pvNav {
+    gap: 4px;
+  }
+  .pvNav button {
+    font-size: 11.5px;
+    padding: 0 2px;
+  }
+  .pvNav button > svg {
+    width: 14px;
+  }
+  .pvBarTools {
+    gap: 3px;
+  }
+  .pvHome .pvTile {
+    padding: 10px;
+    gap: 2px;
+  }
+  .pvTile > .pvSymbol {
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+  }
+  .pvTile > .pvSymbol svg {
+    width: 15px;
+  }
+  .pvTile > strong {
+    font-size: 18px;
+  }
+  .pvTile > strong small {
+    font-size: 11px;
+  }
+  .pvState {
+    font-size: 10px;
+  }
+  .pvWelcome h1 {
+    font-size: 16px;
+  }
+  .pvHome .pvQuick {
+    padding: 8px 5px;
+    gap: 6px;
+  }
+  .pvQuick small {
+    font-size: 10px;
+  }
+  .pvQuick b {
+    font-size: 12px;
+  }
+  .pvQuick .pvSymbol {
+    width: 25px;
+    height: 25px;
+  }
+  .pvQuick .pvSymbol svg {
+    width: 15px;
+  }
+  .pvBox .switchTabs button {
+    padding-inline: 7px;
+    font-size: 11.5px;
+  }
+  .pvBox .switchTabs {
+    flex: auto;
+    justify-content: space-evenly;
+  }
+  .pvProfile .pvDatum .mono {
+    font-size: 11px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pvHome *,
+  .pvNav *,
+  #pvLessonsList button {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+.pvIdentityHead > div {
+  justify-items: start;
+}
+.pvIdentityHead .mono {
+  direction: ltr;
+  text-align: right;
+}
+.pvDatum > div {
+  justify-content: flex-start;
+  gap: 12px;
+}
+.pvProfile .pvInfo {
+  border-block-end: 1px solid var(--pvLine);
+  padding-bottom: 7px;
+}
+.pvGuideRow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(118px, 16%) auto;
+  gap: 14px;
+  align-items: center;
+  padding: 16px 0;
+  border-top: 1px solid var(--pvLine);
+}
+.pvGuideRow > div:first-of-type {
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.pvGuideRow b {
+  font-size: 15px;
+  font-weight: 650;
+}
+.pvGuideRow .actions {
+  gap: 7px;
+}
+.pvGuideRow small,
+.pvManager > .pvBoxHead small {
+  font-size: 13px;
+  color: var(--pvDim);
+}
+.pvGuideRow .guideStatus {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: fit-content;
+  padding: 6px 11px;
+  background: #a7bbda12;
+  color: #b5c2d7;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 13px;
+  transition: background 0.18s;
+}
+.pvGuideRow .guideStatus.on {
+  background: #1bdda91a;
+  color: #54dcb0;
+}
+.pvGuideRow .guideStatus:hover {
+  background: #31415b;
+}
+.pvGuideRow:last-child {
+  padding-bottom: 0;
+}
+.is-admin .ops .sheet.pvManager {
+  display: grid;
+  gap: 0;
+  align-content: start;
+}
+.pvManager > .pvBoxHead {
+  margin-bottom: 14px;
+}
+.pvManager h2 {
+  font-size: 18px;
+}
+.pvProfile .pvCaption {
+  color: #a7b6cf;
+}
+@media (min-width: 1001px) {
+  .pvBarInner:has(.pvBarTools) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+  .pvBarTools {
+    justify-self: end;
+  }
+  .pvLogo {
+    justify-self: start;
+  }
+  .pvMain:has(.pvItem:nth-child(5)) {
+    align-items: stretch;
+  }
+  .pvMain:has(.pvItem:nth-child(5)) .pvShortcuts {
+    grid-template-rows: auto repeat(4, 1fr) auto;
+  }
+  .pvMain:has(.pvItem:nth-child(5)) .pvItems {
+    grid-template-rows: repeat(5, 1fr);
+  }
+  body.is-admin .ops .tgGrid:not(.tgSales) {
+    align-items: stretch;
+  }
+  body.is-admin .ops .tgGrid:not(.tgSales) .tgLeft {
+    grid-template-rows: minmax(min-content, 1fr) auto;
+  }
+  .tgGrid:not(.tgSales) .tgPreview {
+    grid-template-rows: auto 1fr;
+  }
+  #groupPreview {
+    display: grid;
+    grid-template-rows: auto 1fr;
+  }
+  .tgGrid:not(.tgSales) .tgSave {
+    margin-top: auto;
+  }
+}
+@media (max-width: 790px) {
+  .pvGuideRow {
+    grid-template-columns: auto 1fr auto;
+    gap: 10px;
+  }
+  .pvGuideRow .actions {
+    grid-column: 1/-1;
+  }
+  .pvGuideRow .pvSymbol {
+    width: 34px;
+    height: 34px;
+  }
+  .pvGuideRow .guideStatus {
+    font-size: 12px;
+    padding: 5px 8px;
+  }
+  .pvGuideRow b {
+    font-size: 14px;
+  }
+  .pvGuideRow small {
+    font-size: 12px;
+  }
+}
+@media (max-width: 540px) {
+  .pvGuideRow .actions {
+    justify-content: space-between;
+    gap: 2px;
+  }
+  .pvGuideRow .actions .btn.sm {
+    padding-inline: 7px;
+  }
+  .pvManager .pvBoxHead {
+    gap: 5px;
+    margin-bottom: 8px;
+  }
+  .pvManager .pvBoxHead h2 {
+    font-size: 16px;
+  }
+  .pvGuideRow > .pvSymbol {
+    display: none;
+  }
+  .pvGuideRow {
+    grid-template-columns: 1fr auto;
+  }
+  .pvGuideRow .actions button[data-a='lessonView'] svg {
+    display: none;
+  }
+  .pvInfo .pvDatum > div {
+    justify-content: flex-end;
+    gap: 6px;
+  }
+}
+#view-home {
+  animation: none;
+}
+#view-home .launch {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  margin: auto;
+  padding: clamp(8px, 2.4vh, 30px) 0;
+}
+#view-home .launch:before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 49%, #315bb21b, transparent 65%);
+  z-index: -1;
+}
+.launch .hub-title {
+  margin: 0 auto clamp(23px, 3.8vh, 40px);
+  max-width: 96%;
+  animation: landHead 0.48s var(--pvMove) backwards;
+}
+.launch .hub-title h1 {
+  font-size: clamp(25px, 2.16vw, 36px);
+  color: #fafbff;
+  line-height: 1.55;
+  letter-spacing: -0.7px;
+  font-weight: 840;
+}
+.launch .hub-title p {
+  color: #b0bdd5;
+  font-size: 15px;
+  line-height: 1.8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin: 0 0 6px;
+}
+.launch .hub-title p i {
+  height: 1px;
+  width: 42px;
+  flex-shrink: 0;
+  background: linear-gradient(to left, #ff000000, #ff0000b0);
+}
+.launch .hub-title p i:last-child {
+  transform: rotate(180deg);
+}
+.launch .hub-title p span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.launch .hero-grid-4 {
+  max-width: clamp(930px, 71vw, 1110px);
+  gap: clamp(16px, 1.52vw, 25px);
+  perspective: 1200px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.launch .hero-card {
+  --tone: var(--card-accent);
+  --spot-color: color-mix(in srgb, var(--tone) 12%, transparent);
+  min-height: clamp(194px, 23vh, 242px);
+  padding: clamp(23px, 1.95vw, 34px);
+  position: relative;
+  align-items: stretch;
+  border-radius: 22px;
+  gap: 18px;
+  isolation: isolate;
+  color: var(--pvBright);
+  border: 1px solid color-mix(in srgb, var(--tone) 13%, #222e47);
+  background:
+    radial-gradient(ellipse at 100% -12%, color-mix(in srgb, var(--tone) 12%, transparent), transparent 58%),
+    linear-gradient(134deg, #111d36e8, #0b1429f7 76%);
+  box-shadow:
+    inset 0 1px 0 #ffffff08,
+    0 16px 31px -15px #0005;
+  animation: cardLand 0.52s var(--pvMove) calc(0.06s + var(--idx) * 0.066s) backwards;
+  transition:
+    transform 0.28s var(--pvMove),
+    box-shadow 0.3s,
+    border-color 0.25s;
+  touch-action: manipulation;
+  backdrop-filter: none;
+}
+.launch .hero-card:before {
+  background: conic-gradient(from var(--border-angle), transparent 0% 50%, var(--tone) 72%, transparent 90%);
+  padding: 1px;
+  animation-duration: 3.8s;
+  animation-play-state: paused;
+}
+.launch .hero-card:is(:hover, :focus-visible):before {
+  opacity: 0.9;
+  animation-play-state: running;
+}
+.launch .hero-card-head:after {
+  display: none;
+}
+.launch .hero-card-head {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+.launch .hero-icon {
+  width: clamp(54px, 4vw, 65px);
+  height: clamp(54px, 4vw, 65px);
+  flex: none;
+  border-radius: 17px;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 12%, #0b1528);
+  border: 1px solid color-mix(in srgb, var(--tone) 38%, transparent);
+  transition:
+    box-shadow 0.25s,
+    transform 0.28s var(--pvMove);
+}
+.launch .hero-icon svg {
+  color: inherit;
+  width: 31px;
+  height: 31px;
+}
+.launch .hero-icon svg [stroke]:not([stroke='none']) {
+  stroke: currentColor;
+}
+.launch .homeCount {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 530;
+  line-height: 1.6;
+  border-radius: 30px;
+  padding: 5px 13px;
+  border: 1px solid color-mix(in srgb, var(--tone) 25%, transparent);
+  color: color-mix(in srgb, var(--tone) 80%, white);
+  background: color-mix(in srgb, var(--tone) 8%, transparent);
+}
+.launch .homeCount bdi {
+  font-weight: 770;
+  font-size: 14px;
+}
+.launch .hero-body {
+  margin: 0;
+  text-align: right;
+}
+.launch .hero-card-title {
+  font-size: clamp(20px, 1.5vw, 25px);
+  letter-spacing: -0.4px;
+  font-weight: 800;
+  line-height: 1.65;
+  margin: 0 0 4px;
+  gap: 7px;
+}
+.launch .hero-card-title svg {
+  color: var(--tone);
+  transition: transform 0.28s var(--pvMove);
+}
+.launch .hero-card-desc {
+  font-size: clamp(13px, 1vw, 15px);
+  line-height: 1.9;
+  color: #aab8d2;
+}
+.stream {
+  flex: 1;
+  min-width: 0;
+  max-width: 215px;
+  width: 100%;
+  height: 64px;
+  color: var(--tone);
+  opacity: 0.69;
+  transition: opacity 0.28s;
+  mask-image: linear-gradient(to right, transparent, #000 17% 90%, transparent);
+}
+.stream path {
+  vector-effect: non-scaling-stroke;
+}
+.stream .beam {
+  stroke-dasharray: 13 100;
+  stroke-dashoffset: -100;
+  animation: lightRun 5.4s ease-in-out infinite;
+  animation-delay: calc(-1s * var(--idx));
+  opacity: 0.9;
+}
+.stream .beam1 {
+  animation-delay: calc(-1s * var(--idx) - 1.8s);
+}
+.stream .beam2 {
+  animation-delay: calc(-1s * var(--idx) - 3.6s);
+}
+@media (hover: hover) and (pointer: fine) {
+  .launch .hero-card:hover {
+    transform: translateY(-4px) rotateX(var(--pitch, 0deg)) rotateY(var(--yaw, 0deg));
+    border-color: color-mix(in srgb, var(--tone) 45%, #202e48);
+    box-shadow: 0 16px 43px -22px color-mix(in srgb, var(--tone) 38%, transparent);
+  }
+  .launch .hero-card:hover .hero-icon {
+    transform: translateY(-2px) scale(1.055);
+    box-shadow: 0 0 24px -6px color-mix(in srgb, var(--tone) 32%, transparent);
+  }
+  .launch .hero-card:hover .stream {
+    opacity: 1;
+  }
+  .launch .hero-card:hover .hero-card-title svg {
+    transform: translateX(-5px);
+  }
+  .launch [data-id='renew-config']:hover .hero-icon svg {
+    animation: renewTurn 0.75s var(--pvMove);
+  }
+  .launch [data-id='renew-panel']:hover .hero-icon svg polygon {
+    animation: layerHop 0.6s var(--pvMove);
+  }
+  .launch [data-id='config']:hover .hero-icon svg polygon {
+    animation: nodePop 0.68s var(--pvMove);
+  }
+  .launch [data-id='panel']:hover .hero-icon svg rect {
+    animation: nodePop 0.68s var(--pvMove);
+  }
+}
+.launch button.hero-card:active {
+  transform: scale(0.987);
+  transition: transform 0.09s;
+}
+.pvNav button[aria-current]:has(.navTrace):after {
+  display: none;
+}
+.pvNav .navTrace {
+  height: 3px;
+  position: absolute;
+  bottom: -1px;
+  left: 2px;
+  right: 2px;
+  background: var(--pvAction);
+  border-radius: 4px;
+  transform-origin: left center;
+  box-shadow: 0 -4px 15px #ff000065;
+  pointer-events: none;
+}
+@keyframes landHead {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+@keyframes cardLand {
+  from {
+    opacity: 0;
+    transform: translateY(17px) scale(0.985);
+  }
+}
+@keyframes lightRun {
+  0% {
+    stroke-dashoffset: -100;
+    opacity: 0;
+  }
+  6% {
+    opacity: 1;
+  }
+  30% {
+    opacity: 0.75;
+  }
+  37%,
+  100% {
+    stroke-dashoffset: 14;
+    opacity: 0;
+  }
+}
+@keyframes renewTurn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes layerHop {
+  50% {
+    transform: translateY(-3px);
+  }
+}
+@keyframes nodePop {
+  50% {
+    fill: currentColor;
+    opacity: 0.86;
+  }
+}
+#view-pending .pendingActions {
+  display: grid;
+  align-items: stretch;
+  grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr);
+  gap: 12px;
+}
+#view-pending .pendingActions > .btn {
+  padding: 10px 12px;
+  min-height: 45px;
+  line-height: 1.8;
+  white-space: nowrap;
+  word-break: normal;
+  font-size: 14px;
+}
+.trackingLine,
+.trackingLine > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.trackingLine > span {
+  min-width: 0;
+  max-width: 100%;
+}
+#view-pending p {
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+#view-pending .trackingLine bdi {
+  overflow-wrap: anywhere;
+}
+.trackingLine .mono {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+#view-pending .step-item.done svg {
+  stroke-dasharray: 35;
+  animation: checkLine 0.68s 0.15s var(--pvMove) backwards;
+}
+#view-pending .step-item.active .step-circle {
+  position: relative;
+}
+#view-pending .step-item.active .step-circle:after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: 50%;
+  border: 1px solid #bacfffa1;
+  animation: softRing 3s 1s ease-out infinite;
+  pointer-events: none;
+}
+@keyframes checkLine {
+  from {
+    stroke-dashoffset: 35;
+  }
+}
+@keyframes softRing {
+  0% {
+    opacity: 0;
+    transform: scale(1);
+  }
+  15% {
+    opacity: 0.85;
+  }
+  64%,
+  100% {
+    transform: scale(1.52);
+    opacity: 0;
+  }
+}
+.pvHome .pvBoard .pvItem {
+  grid-template-columns: minmax(0, 1.23fr) minmax(0, 0.66fr) minmax(0, 1.34fr) minmax(0, 0.76fr) minmax(
+      0,
+      0.73fr
+    ) auto;
+  gap: clamp(16px, 2.9vw, 54px);
+  padding-inline: 6px;
+  min-height: clamp(82px, 8.5vh, 99px);
+}
+.pvBoard .deskType,
+.pvBoard .deskLeft {
+  display: grid;
+  gap: 5px;
+  line-height: 1.6;
+}
+.deskType small,
+.deskLeft small {
+  font-size: 12px;
+  color: var(--pvDim);
+}
+.deskType b,
+.deskLeft bdi {
+  font-size: 14px;
+  line-height: 1.55;
+  color: #e3ecff;
+  font-weight: 570;
+  text-align: right;
+}
+.deskDetails {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border-radius: 9px;
+  border: 1px solid #2d4161;
+  font-weight: 550;
+  padding: 7px 12px;
+  font-size: 13px;
+  background: #13203b;
+  color: #dce7ff;
+  transition: background 0.22s;
+}
+.deskDetails svg {
+  transition: transform 0.21s;
+}
+.pvItem:hover .deskDetails,
+.pvItem:focus-visible .deskDetails {
+  background: #203352;
+}
+.pvItem:hover .deskDetails svg {
+  transform: translateX(-3px);
+}
+.pvBoard .pvItem {
+  animation: serviceIn 0.31s var(--pvMove) backwards;
+}
+.pvBoard .pvItem:nth-child(2) {
+  animation-delay: 0.045s;
+}
+.pvBoard .pvItem:nth-child(3) {
+  animation-delay: 0.09s;
+}
+.pvBoard .pvItem:nth-child(4) {
+  animation-delay: 0.135s;
+}
+.pvBoard .pvItem:nth-child(5) {
+  animation-delay: 0.18s;
+}
+@keyframes serviceIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@media (min-width: 1001px) {
+  .pvBarInner:has(.pvBarTools) {
+    gap: 16px;
+  }
+  .pvBarInner:has(.pvBarTools) .pvNav {
+    gap: clamp(16px, 1.7vw, 34px);
+  }
+}
+@media (max-width: 1180px) {
+  .pvHome .pvBoard .pvItem {
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.65fr) minmax(0, 1.4fr) minmax(0, 0.85fr) minmax(
+        0,
+        0.8fr
+      ) auto;
+    gap: 16px;
+  }
+  .deskDetails {
+    padding: 7px 9px;
+  }
+  .pvBoard .pvItemName .pvSymbol {
+    display: grid;
+  }
+  .pvBarTools .pvAccount > span:nth-child(2) {
+    max-width: 105px;
+  }
+}
+@media (max-width: 945px) {
+  .pvHome .pvBoard .pvItem {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.4fr) minmax(0, 0.82fr) minmax(0, 0.76fr) auto;
+    gap: 15px;
+  }
+  .pvBoard .deskType {
+    display: none;
+  }
+  .pvBoard .pvUsage small {
+    font-size: 11.5px;
+  }
+  .pvBarInner .pvNav {
+    gap: 12px;
+  }
+  .pvNav button {
+    font-size: 12.5px;
+  }
+}
+@media (max-width: 820px) and (min-width: 731px) {
+  .pvBarInner .pvNav {
+    gap: 11px;
+  }
+  .pvBarInner .pvNav button {
+    font-size: 12px;
+    padding: 0;
+  }
+  .pvAccount {
+    padding: 0;
+  }
+  .pvBarTools {
+    gap: 1px;
+  }
+  .pvBarInner {
+    gap: 9px;
+  }
+  .launch .hero-card {
+    padding: 19px;
+    min-height: 190px;
+  }
+}
+@media (max-width: 730px) {
+  .pvNav button {
+    font-size: 12px;
+    padding: 0 2px;
+  }
+  .pvHome .pvBoard .pvItem {
+    grid-template-columns: minmax(0, 1fr) minmax(74px, auto) 16px;
+    grid-template-rows: auto auto;
+    gap: 9px 10px;
+    padding: 14px 0;
+  }
+  .pvBoard .deskLeft {
+    display: none;
+  }
+  .pvBoard .deskDetails {
+    grid-area: 1/3/3/4;
+    font-size: 0;
+    background: none;
+    border: 0;
+    padding: 0;
+    gap: 0;
+  }
+  .pvBoard .deskDetails svg {
+    color: #98aacc;
+  }
+  .launch .hero-grid-4 {
+    gap: 12px;
+  }
+  .launch .hero-card {
+    padding: 17px 15px;
+    min-height: 176px;
+    gap: 12px;
+    border-radius: 18px;
+  }
+  .launch .hero-icon {
+    width: 44px;
+    height: 44px;
+    border-radius: 13px;
+  }
+  .launch .hero-icon svg {
+    width: 25px;
+    height: 25px;
+  }
+  .launch .hero-card-head {
+    gap: 7px;
+  }
+  .launch .homeCount {
+    font-size: 11.5px;
+    padding: 3px 8px;
+    gap: 4px;
+  }
+  .launch .hero-card-title {
+    font-size: 18px;
+    margin: 0;
+  }
+  .launch .hero-card-desc {
+    font-size: 12px;
+  }
+  .stream {
+    height: 44px;
+  }
+  .launch .hub-title p {
+    font-size: 13px;
+  }
+  .launch .hub-title h1 {
+    font-size: 24px;
+  }
+}
+@media (max-width: 540px) {
+  .pvBarInner:has(.pvBarTools) .pvNav {
+    gap: 3px;
+  }
+  .pvBarInner:has(.pvBarTools) .pvNav button {
+    padding: 0 2px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  .pvBarInner:has(.pvBarTools) .pvNav button > svg {
+    display: none;
+  }
+  .pvBarInner:has(.pvBarTools) .pvNav button[aria-current] {
+    color: #ff0000;
+  }
+  .launch .hero-card {
+    padding: 15px;
+    min-height: 183px;
+  }
+  .launch .hero-grid-4 {
+    gap: 11px;
+  }
+  .launch .hero-card-title {
+    font-size: 16px;
+    gap: 4px;
+    line-height: 1.8;
+  }
+  .launch .hero-card-title svg {
+    width: 17px;
+  }
+  .launch .hero-card-desc {
+    font-size: 12px;
+    line-height: 1.9;
+  }
+  .launch .hero-icon {
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+  }
+  .launch .hero-icon svg {
+    width: 22px;
+  }
+  .launch .stream {
+    display: none;
+  }
+  .launch .homeCount {
+    font-size: 10px;
+    padding: 4px 7px;
+    gap: 3px;
+  }
+  .launch .homeCount bdi {
+    font-size: 11.5px;
+  }
+  .trackingLine {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .trackingLine > span:nth-child(2) {
+    display: none;
+  }
+  #view-pending .pendingActions {
+    grid-template-columns: 1fr;
+    gap: 9px;
+  }
+  #view-pending .pendingActions > .btn {
+    padding: 9px;
+    font-size: 13.5px;
+  }
+  #view-pending .step-item span {
+    font-size: 11px !important;
+    white-space: normal;
+  }
+  #view-pending .stepper {
+    align-items: flex-start;
+  }
+  .pvHome .pvBoard .pvItem {
+    min-height: 90px;
+  }
+}
+@media (max-width: 385px) {
+  .pvBarInner:has(.pvBarTools) .pvNav button {
+    font-size: 11.5px;
+    padding: 0;
+  }
+  .launch .hero-card {
+    padding: 13px 10px;
+    gap: 13px;
+  }
+  .launch .hero-card-head {
+    gap: 4px;
+  }
+  .launch .homeCount {
+    font-size: 10px;
+    padding: 3px 6px;
+  }
+  .launch .hero-icon {
+    width: 30px;
+    height: 30px;
+    border-radius: 10px;
+  }
+  .launch .hero-icon svg {
+    width: 19px;
+    height: 19px;
+  }
+  .launch .hero-card-title {
+    font-size: 14.5px;
+  }
+  .launch .hero-card-title svg {
+    width: 15px;
+  }
+  .launch .hero-card-desc {
+    font-size: 11.5px;
+  }
+  .launch .hub-title p {
+    font-size: 12px;
+  }
+  .launch .hub-title h1 {
+    font-size: 21px;
+  }
+  .launch .hero-grid-4 {
+    gap: 8px;
+  }
+}
+@media (max-width: 339px) {
+  .launch .hero-card {
+    padding: 11px 9px;
+    min-height: 156px;
+  }
+  .launch .hero-card-title svg {
+    display: none;
+  }
+  .launch .hero-card-title {
+    font-size: 14px;
+  }
+  .launch .hero-card-desc {
+    font-size: 11px;
+  }
+  .launch .homeCount {
+    border: none;
+    background: none;
+    padding: 0;
+    font-size: 10px;
+  }
+  .pvBarInner:has(.pvBarTools) .pvNav button {
+    font-size: 11px;
+  }
+}
+@media (max-height: 750px) and (min-width: 731px) {
+  #view-home .launch {
+    padding: 0;
+  }
+  .launch .hub-title {
+    margin-bottom: 20px;
+  }
+  .launch .hub-title h1 {
+    font-size: 26px;
+  }
+  .launch .hero-card {
+    min-height: 176px;
+    padding-block: 19px;
+    gap: 14px;
+  }
+  .launch .hero-icon {
+    width: 47px;
+    height: 47px;
+  }
+  .launch .stream {
+    height: 49px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  .stream .beam {
+    display: none;
+  }
+  .launch .hero-card:hover,
+  .launch button.hero-card:active,
+  .launch .hero-card:hover .hero-icon,
+  .launch .hero-card:hover .hero-card-title svg {
+    transform: none;
+  }
+  #sky,
+  #cyberCanvas {
+    display: none !important;
+  }
+}
+header.pvBar,
+body.is-admin .ops header.opsBar,
+body.is-admin .ops .railTop {
+  background: transparent !important;
+  box-shadow: none;
+  border: 0;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  position: relative;
+  top: auto;
+}
+.pvBarInner {
+  position: relative;
+  min-width: 0;
+  height: 80px;
+}
+.pvBarInner:after,
+body.is-admin .ops .opsBar:after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 1px;
+  background: #ffffff10;
+  pointer-events: none;
+}
+body.is-admin .ops .opsBar:after {
+  margin-inline: var(--inset);
+}
+.pvBar .pvNav {
+  gap: 7px;
+  isolation: isolate;
+  align-items: center;
+}
+.pvBar .pvNav button {
+  height: 42px;
+  padding-inline: 16px;
+  gap: 8px;
+  isolation: isolate;
+  min-width: 0;
+  border-radius: 13px;
+  font-size: 14px;
+  transition:
+    color 0.25s,
+    background 0.2s,
+    transform 0.15s;
+}
+.pvBar .pvNav button[aria-current]:after {
+  display: none;
+}
+.pvBar .pvNav button:not([aria-current]):hover {
+  background: #ffffff08;
+}
+.pvBar .pvNav button[aria-current] {
+  color: #fff3f4;
+}
+.pvBar .pvNav button svg {
+  transition:
+    transform 0.32s var(--pvMove),
+    color 0.3s;
+}
+.pvBar .pvNav button:hover svg {
+  transform: translateY(-1px);
+}
+.pvBar .pvNav button:active {
+  transform: scale(0.966);
+}
+.pvBar .pvNav button[aria-current] svg {
+  color: #ff0000;
+}
+.pvBar .pvNav button:focus-visible,
+.pvBar .pvAccount:focus-visible {
+  outline: 2px solid #ff0000;
+  outline-offset: 3px;
+}
+.pvBar .pvNav .navTrace {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  height: auto;
+  pointer-events: none;
+  transform-origin: left center;
+  border-radius: inherit;
+  border: 1px solid #ff000058;
+  background: linear-gradient(115deg, #c5000016, #ff000024);
+  box-shadow:
+    inset 0 1px 0 #ffddde0d,
+    0 6px 25px -12px #fb000038;
+}
+.pvBar .navTrace:after {
+  content: '';
+  position: absolute;
+  top: 0;
+  width: 54%;
+  height: 100%;
+  left: 0;
+  background: linear-gradient(108deg, transparent 15%, #ff00001f, transparent 85%);
+  transform: translateX(210%);
+  animation: navGloss 0.53s 0.075s ease-out backwards;
+}
+@keyframes navGloss {
+  from {
+    transform: translateX(-104%);
+  }
+}
+.pvBar .pvAccount {
+  font-size: 14px;
+  height: 40px;
+  padding-inline: 9px;
+  min-width: 0;
+  gap: 7px;
+}
+.pvAccount .memberName {
+  max-width: clamp(92px, 10.3vw, 175px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: isolate;
+}
+.pvBar .pvBarTools {
+  min-width: 0;
+  gap: 9px;
+}
+.pvBar .pvBarTools :is(.pvOut, .pvBell) {
+  flex-shrink: 0;
+}
+.pvBar .pvNav button[data-a='help'] {
+  color: #c6d1e6;
+  padding: 0 12px;
+}
+.guestBar .pvNav button[data-a='help'] svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+.pvBar .pvNav button[data-a='help']:hover {
+  color: white;
+}
+.pvPrivateNote {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border-top: 1px solid #ffffff0f;
+  color: #a6b4cb;
+  text-align: center;
+  margin-top: 24px;
+  padding-top: 20px;
+  font-size: 12px;
+  line-height: 1.75;
+}
+.pvPrivateNote svg {
+  color: #a7b3c9;
+  flex: none;
+}
+.authCard.reg .pvPrivateNote {
+  margin-top: 16px;
+  padding-top: 14px;
+}
+.pvAccessHelp {
+  display: grid;
+  gap: 10px;
+}
+.pvAccessHelp details p {
+  line-height: 2;
+  color: #b9c5db;
+}
+.pvAccessHelp summary {
+  cursor: pointer;
+}
+.silentPreview {
+  min-height: 210px;
+  padding: 24px;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 12px;
+  color: #99aac5;
+  line-height: 1.95;
+  text-align: center;
+}
+.silentPreview b {
+  font-size: 15px;
+  color: #e8eefb;
+}
+.silentPreview span {
+  font-size: 12.5px;
+  max-width: 30ch;
+}
+.authCard .segment {
+  position: relative;
+  isolation: isolate;
+}
+.authCard .segment .btn.bare {
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  z-index: 1;
+}
+.authCard .segment:before {
+  content: '';
+  position: absolute;
+  inset: 5px 5px 5px auto;
+  width: calc(50% - 7px);
+  border: 1px solid #ff00005e;
+  border-radius: 10px;
+  background: linear-gradient(105deg, #d0000017, #fa00001d);
+  box-sizing: border-box;
+}
+.authCard.reg .segment:before {
+  transform: translateX(calc(-100% - 4px));
+}
+.authCard .segment .btn.bare.selected {
+  color: #ff0000;
+}
+.authCard form {
+  animation: swapForm 0.3s var(--pvMove);
+}
+@keyframes swapForm {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@media (min-width: 1500px) {
+  .pvBar .pvNav button {
+    font-size: 15px;
+    height: 44px;
+    padding-inline: 19px;
+  }
+}
+@media (max-width: 1120px) {
+  .pvBar .pvNav button {
+    font-size: 13px;
+    padding-inline: 11px;
+    gap: 6px;
+  }
+  .pvBar .pvNav {
+    gap: 4px;
+  }
+  .pvBar .pvBarTools {
+    gap: 4px;
+  }
+  .pvBar .pvAccount {
+    font-size: 13px;
+    gap: 5px;
+    padding-inline: 5px;
+  }
+  .pvBarInner {
+    gap: 12px;
+  }
+}
+@media (min-width: 741px) and (max-width: 980px) {
+  .pvBarInner:has(.pvBarTools) {
+    display: flex;
+    height: 70px;
+    gap: 6px;
+  }
+  .pvBar .pvNav button {
+    padding-inline: 9px;
+    font-size: 12px;
+    gap: 4px;
+    height: 37px;
+  }
+  .pvBar .pvBarTools {
+    gap: 2px;
+  }
+  .pvBar .pvAccount .memberName {
+    max-width: 86px;
+  }
+  .pvBar .pvDivider {
+    display: none;
+  }
+  .pvBar .pvNav button > svg {
+    width: 15px;
+  }
+  .pvBar .pvBarTools .pvBell,
+  .pvBar .pvBarTools .pvOut {
+    width: 32px;
+    height: 36px;
+  }
+}
+@media (min-width: 741px) and (max-width: 852px) {
+  .pvBar .pvNav button > svg {
+    display: none;
+  }
+  .pvBar .pvNav button {
+    padding-inline: 8px;
+  }
+  .memberBar .pvLogo img {
+    width: 33px;
+    height: 33px;
+  }
+  .memberBar .pvLogo {
+    gap: 7px;
+  }
+  .memberBar .pvLogo strong {
+    font-size: 14px;
+  }
+}
+@media (max-width: 740px) {
+  .pvBar .pvBarInner {
+    height: 62px;
+  }
+  .pvBar .pvBarInner:has(.pvBarTools) {
+    display: flex;
+    gap: 0;
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 63px;
+  }
+  .pvBar .pvBarInner:has(.pvBarTools) .pvNav {
+    flex: 0 0 100%;
+    order: 3;
+    justify-content: space-between;
+    border-top: 0;
+    height: auto;
+    gap: 3px;
+    padding-bottom: 10px;
+  }
+  .pvBar .pvBarInner:has(.pvBarTools) .pvNav button {
+    height: 37px;
+    padding-inline: 10px;
+    gap: 5px;
+    font-size: 13px;
+    border-radius: 11px;
+  }
+  .pvBar .pvAccount .memberName {
+    max-width: min(26vw, 145px);
+  }
+  .pvBar .pvAccount > svg {
+    display: none;
+  }
+  .pvBar .pvBarTools {
+    gap: 3px;
+  }
+  .pvBar .pvBarTools .pvBell,
+  .pvBar .pvBarTools .pvOut {
+    width: 34px;
+  }
+  .pvBar .pvAccount {
+    padding: 0 5px;
+  }
+  .pvPrivateNote {
+    margin-top: 17px;
+    padding-top: 15px;
+  }
+}
+@media (max-width: 540px) {
+  .pvBar .pvBarInner:has(.pvBarTools) .pvNav button {
+    padding-inline: 8px;
+    gap: 0;
+    font-size: 12px;
+    color: #b8c5dd;
+  }
+  .pvBar .pvBarInner:has(.pvBarTools) .pvNav button[aria-current] {
+    color: #fff2f3;
+  }
+  .pvBar .pvBarInner:has(.pvBarTools) .pvNav button > svg {
+    display: none;
+  }
+  .pvBar .pvBarTools .pvAccount .memberName {
+    max-width: 24vw;
+  }
+  .pvBar .pvAccount {
+    font-size: 12.5px;
+  }
+}
+@media (max-width: 375px) {
+  .pvBar .pvBarInner:has(.pvBarTools) .pvNav button {
+    font-size: 11.5px;
+    padding-inline: 6px;
+  }
+  .pvBar .pvBarTools .pvAccount .memberName {
+    max-width: 22vw;
+  }
+  .pvBar .pvBarTools {
+    gap: 0;
+  }
+  .pvBar .pvAccount {
+    font-size: 12px;
+  }
+  .memberBar .pvLogo {
+    gap: 6px;
+  }
+  .memberBar .pvWord strong {
+    font-size: 13px;
+  }
+  .memberBar .pvLogo img {
+    width: 30px;
+    height: 30px;
+  }
+  .pvPrivateNote {
+    font-size: 11.5px;
+  }
+}
+@media (max-width: 340px) {
+  .pvBar .pvBarInner:has(.pvBarTools) .pvNav button {
+    font-size: 11px;
+    padding-inline: 4px;
+  }
+  .pvBar .pvBarTools .pvAccount .memberName {
+    max-width: 20vw;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pvBar .pvNav button:hover svg,
+  .pvBar .pvNav button:active {
+    transform: none;
+  }
+  .authCard form,
+  .pvBar .navTrace:after {
+    animation: none;
+  }
+}
+
+:root,
+body.is-admin,
+body:not(.is-admin):has(.pvBar) {
+  --pvAction: #ff0000;
+  --pvActive: #ff0000;
+  --ruby: #ff0000;
+  --red: #ff0000;
+  --pvRedFill: linear-gradient(112deg, #bb0000, #e70000);
+  --action-gradient: var(--pvRedFill);
+}
+.pvBar .pvNav .navTrace,
+.authCard .segment:before {
+  background: linear-gradient(112deg, #240707, #380707);
+  border-color: #be0000;
+  box-shadow:
+    inset 0 1px 0 #ff000019,
+    0 6px 25px -14px #ff000045;
+}
+.pvBar .pvNav button[aria-current],
+.authCard .segment .btn.bare.selected {
+  color: white;
+}
+.pvBar .pvNav button[aria-current] svg,
+.authCard .segment .btn.bare.selected svg,
+.pvWord small b,
+.showcase h1 span {
+  color: #ff0000;
+}
+.pvBar .pvBell em {
+  background: #de0000;
+}
+.launch [data-id='config'] .homeCount {
+  background: #310707;
+  border-color: #870000;
+  color: white;
+}
+.launch [data-id='config'] .hero-icon {
+  background: #270606;
+  border-color: #980000;
+  color: #ff0000;
+}
+.launch [data-id='config'] .hero-card-title svg {
+  color: #ff0000;
+}
+.authCard .btn.primary.submitAuth {
+  background: var(--pvRedFill);
+  border-color: #e70000;
+}
+.ordersWrap {
+  width: 100%;
+  margin-inline: auto;
+  min-width: 0;
+  color: var(--pvBright);
+}
+.orderHeading,
+.orderHeading h1,
+.orderTools,
+.orderTools button,
+.orderService,
+.orderNumber,
+.orderPrice,
+.orderStatus,
+.orderOpen {
+  display: flex;
+  align-items: center;
+}
+.orderHeading {
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: clamp(16px, 1.55vw, 26px);
+}
+.orderHeading h1 {
+  font-size: clamp(21px, 1.5vw, 27px);
+  font-weight: 820;
+  line-height: 1.55;
+  gap: 11px;
+  letter-spacing: -0.4px;
+}
+.orderHeading h1 bdi {
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 28px;
+  min-width: 29px;
+  padding-inline: 7px;
+  letter-spacing: 0;
+  border-radius: 9px;
+  color: #c7d7f0;
+  background: #17233a;
+  text-align: center;
+}
+.orderTools {
+  gap: 12px;
+}
+.orderTools button,
+.orderOpen {
+  font: inherit;
+  font-weight: 550;
+  font-size: 13px;
+  gap: 9px;
+  justify-content: center;
+  line-height: 1.6;
+  border: 1px solid #2a3953;
+  background: #111b30;
+  color: #e5edfc;
+  border-radius: 11px;
+  min-height: 40px;
+  padding: 8px 14px;
+  cursor: pointer;
+  transition:
+    background 0.22s,
+    border-color 0.2s,
+    transform 0.2s;
+}
+.orderTools .orderDensity {
+  background: none;
+  color: #b2bfd7;
+  border-color: transparent;
+}
+.orderTools .orderDensity[aria-pressed='true'] {
+  color: white;
+  border-color: #ff00005c;
+  background: #260000;
+}
+.orderDensity[aria-pressed='true'] svg {
+  color: #ff0000;
+}
+.orderTools button:hover,
+.orderOpen:hover {
+  border-color: #516480;
+  background: #1a2943;
+  color: white;
+}
+.orderTools button:active,
+.orderOpen:active {
+  transform: scale(0.97);
+}
+.orderTools button:focus-visible,
+.orderOpen:focus-visible {
+  outline: 2px solid #aebfe2;
+  outline-offset: 3px;
+}
+.orderSheet {
+  --xpad: clamp(20px, 1.9vw, 33px);
+  --payWidth: clamp(180px, 16vw, 256px);
+  --invoiceWidth: 140px;
+  border-radius: 18px;
+  border: 1px solid #253149;
+  overflow: hidden;
+  background: linear-gradient(112deg, #101a30f7, #0b1428fa 68%);
+  box-shadow: 0 10px 24px -16px #0006;
+}
+.orderLine {
+  display: grid;
+  grid-template-columns: minmax(0, 1.42fr) minmax(0, 1fr) minmax(0, 0.95fr) var(--payWidth) var(
+      --invoiceWidth
+    );
+  align-items: center;
+  gap: clamp(16px, 2.1vw, 38px);
+  padding-inline: var(--xpad);
+  text-align: right;
+  font-size: 14px;
+  transition: background 0.18s ease-out;
+}
+.orderLine > div {
+  min-width: 0;
+}
+.orderLine > :last-child {
+  text-align: center;
+}
+.orderLabels {
+  height: 52px;
+  color: #afbdd4;
+  font-size: 13px;
+  font-weight: 550;
+  background: #0a1224c9;
+  border-bottom: 1px solid #24304a;
+}
+.orderEntry {
+  position: relative;
+  min-height: clamp(90px, 9.3vh, 112px);
+  padding-block: 16px;
+  animation: orderReveal 0.3s var(--pvMove) calc(var(--seq) * 42ms) backwards;
+}
+.orderEntry + .orderEntry:before {
+  content: '';
+  position: absolute;
+  inset: 0 var(--xpad) auto;
+  height: 1px;
+  background: #233049;
+}
+.orderEntry:is(:hover, :focus-within) {
+  background: #5371a40f;
+}
+.orderEntry .pvSymbol {
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+}
+.orderService {
+  gap: 14px;
+}
+.orderService > div {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+.orderService strong {
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+  font-size: clamp(14.5px, 1.05vw, 17px);
+  font-weight: 700;
+}
+.orderService small,
+.orderWhen bdi,
+.orderPrice small {
+  font-size: 12.5px;
+  color: #a6b6d0;
+  line-height: 1.7;
+  font-weight: 450;
+}
+.orderNumber {
+  gap: 6px;
+  color: #d4dff2;
+  line-height: 1.5;
+}
+.orderNumber .mono {
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  color: #ccdaef;
+}
+.orderNumber .btn.mini {
+  width: 30px;
+  height: 32px;
+  min-height: 0;
+  border: 0;
+  padding: 0;
+  color: #93a6c5;
+  flex: none;
+  border-radius: 8px;
+}
+.orderNumber .btn.mini:hover {
+  background: #ffffff0b;
+  color: #fff;
+}
+.orderNumber .btn.mini .ico {
+  width: 15px;
+  height: 15px;
+}
+.orderWhen {
+  display: grid;
+  gap: 3px;
+  text-align: right;
+  font-size: 14px;
+  font-weight: 560;
+  color: #e5ecfb;
+  font-variant-numeric: tabular-nums;
+}
+.orderWhen bdi {
+  text-align: right;
+  letter-spacing: 0.3px;
+}
+.orderPayment {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 5px;
+}
+.orderPrice {
+  column-gap: 5px;
+  flex-wrap: wrap;
+  row-gap: 0;
+  min-width: 0;
+  line-height: 1.5;
+  align-items: baseline;
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.orderPrice small {
+  white-space: nowrap;
+}
+.orderPrice bdi {
+  min-width: 0;
+  font-size: clamp(15px, 1.14vw, 18px);
+  font-weight: 740;
+  overflow-wrap: anywhere;
+}
+.orderStatus {
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 8px;
+  line-height: 1.65;
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+  min-height: 24px;
+  justify-content: center;
+}
+.orderStatus:before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.orderStatus.paid {
+  background: #0e322f;
+  color: #45dfaf;
+}
+.orderStatus.review {
+  background: #352919;
+  color: #ffca77;
+}
+.orderStatus.denied {
+  background: #3b0000;
+  color: #fff;
+  border: 1px solid #ad0000;
+}
+.orderStatus.denied:before {
+  background: #ff0000;
+}
+.orderInvoice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.orderOpen {
+  width: 100%;
+  white-space: nowrap;
+  border-color: #314362;
+  background: #17243c;
+}
+.orderOpen svg {
+  color: #becde5;
+}
+.orderLabels .apart {
+  display: none;
+}
+@keyframes orderReveal {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+}
+@media (min-width: 1061px) {
+  .compactOrders .orderSheet {
+    --payWidth: clamp(274px, 24vw, 390px);
+  }
+  .compactOrders .orderLine {
+    gap: clamp(14px, 1.5vw, 33px);
+  }
+  .compactOrders .orderEntry {
+    min-height: 76px;
+    padding-block: 11px;
+  }
+  .compactOrders .orderLabels .together {
+    display: none;
+  }
+  .compactOrders .orderLabels .apart {
+    display: block;
+  }
+  .compactOrders .orderPayment,
+  .compactOrders .orderLabels > :nth-child(4) {
+    display: grid;
+    grid-template-columns: minmax(115px, 0.92fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 12px;
+  }
+  .compactOrders .orderPayment .orderPrice {
+    grid-area: 1/2;
+  }
+  .compactOrders .orderStatus {
+    grid-area: 1/1;
+  }
+}
+@media (max-width: 1060px) {
+  .orderSheet {
+    --payWidth: 146px;
+    --invoiceWidth: 116px;
+    --xpad: 18px;
+  }
+  .orderLine {
+    gap: 16px;
+  }
+  .orderService {
+    gap: 9px;
+  }
+  .orderService .pvSymbol {
+    width: 35px;
+    height: 35px;
+  }
+  .orderService .pvSymbol svg {
+    width: 18px;
+  }
+  .orderOpen {
+    padding-inline: 7px;
+    font-size: 12px;
+    gap: 5px;
+  }
+  .orderNumber {
+    gap: 1px;
+  }
+  .orderTools .orderDensity {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .orderSheet {
+    --payWidth: 142px;
+    --invoiceWidth: 99px;
+    --xpad: 15px;
+  }
+  .orderLine {
+    gap: 12px;
+  }
+  .orderInvoice .orderVerb {
+    display: none;
+  }
+  .orderService .pvSymbol {
+    display: none;
+  }
+  .orderLabels,
+  .orderWhen,
+  .orderNumber .mono {
+    font-size: 12.5px;
+  }
+}
+@media (max-width: 730px) {
+  .orderLine {
+    grid-template-columns: minmax(0, 1fr) minmax(128px, 36%);
+    gap: 11px 9px;
+    padding-block: 16px;
+  }
+  .orderHeading h1 {
+    font-size: 20px;
+    gap: 8px;
+  }
+  .orderHeading h1 bdi {
+    font-size: 12px;
+    line-height: 24px;
+    min-width: 24px;
+  }
+  .orderInvoice .orderVerb,
+  .orderHeading .orderVerb,
+  .orderLabels {
+    display: none;
+  }
+  .orderTools .orderHome {
+    width: 38px;
+    min-height: 38px;
+    padding: 0;
+  }
+  .orderService {
+    grid-area: 1/1;
+  }
+  .orderService strong {
+    font-size: 14px;
+  }
+  .orderService .pvSymbol {
+    display: inline-grid;
+  }
+  .orderNumber {
+    grid-area: 2/1;
+  }
+  .orderWhen {
+    grid-area: 3/1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: #aebdd4;
+  }
+  .orderWhen bdi {
+    font-size: 11.5px;
+  }
+  .orderWhen bdi {
+    border-right: 1px solid #48566f;
+    padding-right: 6px;
+    line-height: 1.15;
+  }
+  .orderPayment {
+    grid-area: 1/2;
+    align-self: start;
+    gap: 4px;
+  }
+  .orderPrice bdi {
+    font-size: 15px;
+  }
+  .orderPrice small,
+  .orderStatus,
+  .orderService small {
+    font-size: 11.5px;
+  }
+  .orderInvoice {
+    grid-area: 2/2/4/3;
+    align-self: end;
+  }
+  .orderInvoice .orderOpen {
+    min-height: 38px;
+    font-size: 12px;
+  }
+  .orderNumber .btn.mini {
+    height: 28px;
+  }
+  .orderNumber .mono {
+    font-size: 12.5px;
+  }
+  .orderWhen {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 445px) {
+  .orderService .pvSymbol {
+    display: none;
+  }
+  .orderSheet {
+    --xpad: 14px;
+  }
+  .orderLine {
+    gap: 6px 10px;
+  }
+}
+@media (max-width: 360px) {
+  .orderSheet {
+    --xpad: 11px;
+  }
+  .orderLine {
+    grid-template-columns: minmax(0, 1fr) 114px;
+    gap: 6px;
+  }
+  .orderPrice bdi {
+    font-size: 14px;
+  }
+  .orderPrice small {
+    font-size: 10px;
+  }
+  .orderService strong {
+    font-size: 13.5px;
+  }
+  .orderWhen,
+  .orderWhen bdi {
+    font-size: 10.5px;
+  }
+  .orderNumber .mono {
+    font-size: 11.5px;
+  }
+  .orderStatus {
+    font-size: 11px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .orderEntry {
+    animation: none;
+  }
+  .orderOpen:active,
+  .orderTools button:active {
+    transform: none;
+  }
+}

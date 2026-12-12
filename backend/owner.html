@@ -1,0 +1,1042 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#030612">
+<title>فونیکس وریفای | Phoenix Verify</title>
+<link rel="icon" type="image/png" href="/design/brand.png">
+<link rel="stylesheet" href="/design/fonts.css">
+<link rel="stylesheet" href="/design/app.css" id="appStyle">
+<link rel="stylesheet" href="/design/access.css" id="accessStyle" media="not all">
+<link rel="stylesheet" href="/design/theme.css" id="commonLook">
+<link rel="stylesheet" href="/design/patch.css"></head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="0" height="0" style="position:absolute;pointer-events:none">
+  <defs>
+    <filter id="badge-red" color-interpolation-filters="sRGB">
+      <feColorMatrix type="matrix" values="1 0 0 0 0   -0.22 1.22 0 0 0   -0.22 1.22 0 0 0  0 0 0 1 0"/>
+    </filter>
+  </defs>
+</svg>
+<canvas id="sky" aria-hidden="true" hidden></canvas>
+<canvas id="cyberCanvas" aria-hidden="true"></canvas>
+  <div class="aurora aurora-1" id="aurora1"></div>
+  <div class="aurora aurora-2" id="aurora2"></div>
+<div class="app-shell" id="app"></div>
+<dialog id="dialog" aria-labelledby="modalName"></dialog>
+<noscript>برای اجرای این فایل، جاوااسکریپت مرورگر را فعال کنید.</noscript>
+<script nonce="%%NONCE%%">"use strict";
+const MotionEngine = {
+  bindInteractive() {
+    const motion = matchMedia("(prefers-reduced-motion: reduce)"),
+      fine = matchMedia("(hover:hover) and (pointer:fine)");
+    document.querySelectorAll(".spotlight").forEach((el) => {
+      let frame = 0,
+        lastX = 0,
+        lastY = 0;
+      const hero = el.classList.contains("hero-card");
+      function paint() {
+        frame = 0;
+        if (!el.isConnected || motion.matches || !fine.matches) return;
+        const rect = el.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const x = lastX - rect.left,
+          y = lastY - rect.top;
+        el.style.setProperty("--mx", x + "px");
+        el.style.setProperty("--my", y + "px");
+        if (hero) {
+          el.style.setProperty(
+            "--pitch",
+            (0.5 - y / rect.height) * 3.2 + "deg",
+          );
+          el.style.setProperty("--yaw", (x / rect.width - 0.5) * 3.2 + "deg");
+        }
+      }
+      el.onpointermove = (e) => {
+        if (e.pointerType === "touch" || !fine.matches || motion.matches)
+          return;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        if (!frame) frame = requestAnimationFrame(paint);
+      };
+      el.onpointerleave = el.onpointercancel = () => {
+        if (frame) cancelAnimationFrame(frame);
+        frame = 0;
+        el.style.removeProperty("--pitch");
+        el.style.removeProperty("--yaw");
+      };
+    });
+  },
+};
+let navReturn = null;
+function navPosition() {
+  const item =
+    document.querySelector(".pvNav .navTrace") ||
+    document.querySelector(".pvNav [aria-current]");
+  if (!item || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const r = item.getBoundingClientRect();
+  return { left: r.left, width: r.width, top: r.top };
+}
+function moveNav(from) {
+  const item = document.querySelector(".pvNav [aria-current]");
+  document.querySelectorAll(".pvNav .navTrace").forEach((el) => el.remove());
+  if (!item) return;
+  const frame = document.createElement("i");
+  frame.className = "navTrace";
+  frame.setAttribute("aria-hidden", "true");
+  item.prepend(frame);
+  if (
+    !from ||
+    !frame.animate ||
+    matchMedia("(prefers-reduced-motion: reduce)").matches
+  )
+    return;
+  const to = frame.getBoundingClientRect();
+  if (
+    Math.abs(to.top - from.top) > 6 ||
+    !to.width ||
+    Math.abs(from.left - to.left) < 1
+  )
+    return;
+  frame.animate(
+    [
+      {
+        transform: `translateX(${from.left - to.left}px) scaleX(${from.width / to.width})`,
+      },
+      { transform: "translateX(0px) scaleX(1)" },
+    ],
+    { duration: 365, easing: "cubic-bezier(.18,.8,.24,1)" },
+  );
+  const glyph = item.querySelector("svg");
+  if (glyph)
+    glyph.animate(
+      [
+        { transform: "scale(.88)" },
+        { transform: "scale(1.09)" },
+        { transform: "scale(1)" },
+      ],
+      {
+        duration: 330,
+      },
+    );
+}
+function holdNav(title) {
+  const key =
+    title === "آموزش‌ها" ? "lessons" : title === "راهنمای ورود" ? "help" : "";
+  const next = key && document.querySelector('.pvNav [data-a="' + key + '"]');
+  if (!next) return;
+  const pos = navPosition(),
+    current = document.querySelector(".pvNav [aria-current]");
+  navReturn = { current, next };
+  current?.removeAttribute("aria-current");
+  next.setAttribute("aria-current", "true");
+  moveNav(pos);
+}
+function releaseNav() {
+  if (!navReturn) return;
+  const { current, next } = navReturn,
+    pos = navPosition();
+  navReturn = null;
+  next.removeAttribute("aria-current");
+  current?.setAttribute("aria-current", "page");
+  moveNav(pos);
+}
+
+%%ICONS%%
+// UI primitives. Dynamic strings are encoded at the HTML boundary.
+const $ = (s, root = document) => root.querySelector(s),
+  $$ = (s, root = document) => [...root.querySelectorAll(s)];
+const app = $("#app"),
+  modal = $("#dialog"),
+  badge = $('link[rel="icon"]').href;
+const esc = (v) =>
+  String(v ?? "").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
+const digits = (s) =>
+  String(s ?? "").replace(/[۰-۹٠-٩]/g, (x) => x.charCodeAt(0) & 15);
+const n = (v) => Number(v).toLocaleString("en-US"),
+  money = (v) => n(v) + " تومان",
+  date = (t) =>
+    new Date(t).toLocaleString("fa-IR-u-nu-latn", {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+const DAY = 86400000,
+  id = (prefix = "PV") =>
+    prefix +
+    "-" +
+    Array.from(crypto.getRandomValues(new Uint8Array(5)), (x) =>
+      x.toString(16).padStart(2, "0"),
+    )
+      .join("")
+      .toUpperCase();
+const icon = (name, size = 19) =>
+  name
+    ? `<svg class="ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || ""}</svg>`
+    : "";
+const btnTheme = (cl) => {
+  const keys = cl.split(" ");
+  if (keys.some((k) => k.startsWith("btn-") || k === "bare")) return cl;
+  return (
+    cl +
+    " " +
+    (keys.includes("primary")
+      ? "btn-primary"
+      : keys.includes("danger")
+        ? "btn-danger"
+        : keys.includes("good")
+          ? "btn-emerald"
+          : keys.includes("accent")
+            ? "btn-cyan"
+            : "btn-glass")
+  );
+};
+const btn = (a, label, i = "", cl = "", key = "", extra = "") =>
+  `<button type="button" class="btn ${btnTheme(cl)}" data-a="${a}" data-id="${esc(key)}" ${extra}>${icon(i)}${esc(label)}</button>`;
+const mini = (a, label, i, key = "", cl = "", extra = "") =>
+  btn(
+    a,
+    "",
+    i,
+    "mini " + cl,
+    key,
+    `title="${esc(label)}" aria-label="${esc(label)}" ${extra}`,
+  );
+const submit = (label, i = "check", cl = "primary") =>
+  `<button type="submit" class="btn ${btnTheme(cl)}">${icon(i)}${esc(label)}</button>`;
+const pill = (v, c = "cyan", i = "") =>
+  `<span class="pill pill-${c} ${c}">${icon(i, 15)}${esc(v)}</span>`;
+const row = (a, b) =>
+  `<div class="row"><span class="dim">${esc(a)}</span><strong>${b}</strong></div>`;
+const mono = (x) => `<bdi class="mono" dir="ltr">${esc(x)}</bdi>`;
+const copyBox = (x, display = x) =>
+  `<div class="copybox">${mono(display)}${mini("copy", "کپی", "copy", x)}</div>`;
+const check = (k, l, v = false, attr = "") =>
+  `<label class="check"><input type="checkbox" name="${k}" ${v ? "checked" : ""} ${attr}><span>${esc(l)}</span></label>`;
+const visualValue = (key, v) =>
+  [
+    "fullName",
+    "contact",
+    "title",
+    "name",
+    "number",
+    "label",
+    "note",
+    "description",
+    "message",
+    "notice",
+    "capacity",
+    "tag",
+    "location",
+    "q",
+    "a",
+    "rules",
+    "features",
+    "techNotes",
+  ].includes(key)
+    ? digits(v)
+    : v;
+const field = (key, label, v = "", attr = "", i = "", ph = "") =>
+  `<label class="field"><span>${esc(label)}</span><span class="input ${i ? "withIcon" : ""}">${icon(i)}<input name="${key}" value="${esc(visualValue(key, v))}" placeholder="${esc(digits(ph))}" ${attr.includes("maxlength=") ? "" : 'maxlength="240"'} ${attr}>${attr.includes("password") ? mini("eye", "نمایش رمز عبور", "eye", "", "bare") : ""}</span></label>`;
+const numField = (k, l, v, min = 0, max = 999999999) =>
+  field(
+    k,
+    l,
+    v,
+    `required type="number" dir="ltr" min="${min}" max="${max}" step="1"`,
+  );
+const area = (key, l, v = "", r = 3, attr = "") =>
+  `<label class="field"><span>${esc(l)}</span><textarea rows="${r}" name="${key}" maxlength="4200" ${attr}>${esc(visualValue(key, v))}</textarea></label>`;
+const select = (key, l, opts, v = "", attr = "") =>
+  `<label class="field">${l ? "<span>" + esc(l) + "</span>" : ""}<select name="${key}" aria-label="${esc(l || key)}" ${attr}>${opts.map(([a, b]) => `<option value="${esc(a)}" ${v === a ? "selected" : ""}>${esc(b)}</option>`).join("")}</select></label>`;
+const msg = (s, c = "amber", i = "info") =>
+  `<div class="notice ${c}">${icon(i)}<div>${esc(s)}</div></div>`;
+const empty = (title, html = "", i = "inbox") =>
+  `<div class="empty">${icon(i, 35)}<h3>${esc(title)}</h3>${html}</div>`;
+const faq = (arr) =>
+  arr
+    .map(
+      (x) =>
+        `<details><summary>${esc(x.q)}${icon("chevron-down")}</summary><p>${esc(x.a)}</p></details>`,
+    )
+    .join("");
+const assert = (ok, text) => {
+  if (!ok) throw new Error(text);
+};
+const actions = {},
+  forms = {},
+  Views = {};
+function toast(t, kind = "emerald") {
+  $$(".toast").forEach((t) => t.remove());
+  const div = document.createElement("div");
+  div.className = "toast toast-item " + kind;
+  div.innerHTML = "<span>" + esc(t) + '</span><span class="toast-bar"></span>';
+  (modal.open ? modal : document.body).append(div);
+  div.setAttribute("role", "status");
+  setTimeout(() => div.remove(), 3200);
+}
+function fail(err) {
+  toast(err.message || "عملیات انجام نشد. اطلاعات را بررسی کنید.", "crimson");
+}
+function show(title, html, large = false) {
+  if (!modal.open) holdNav(title);
+  modal.className = large ? "wide" : "";
+  modal.innerHTML = `<div class="dlgHead"><h2 id="modalName">${esc(title)}</h2>${mini("close", "بستن", "x", "", "bare")}</div><div class="dlgBody stack">${html}</div>`;
+  if (!modal.open) modal.showModal();
+  modal.scrollTop = 0;
+}
+function closeDlg() {
+  modal.close();
+  modal.innerHTML = "";
+  onConfirm = null;
+  pairTicket = null;
+  releaseNav();
+}
+modal.addEventListener("cancel", (e) => {
+  e.preventDefault();
+  closeDlg();
+});
+let onConfirm;
+function ask(l, t, fn, ok = "تأیید", warn = true) {
+  onConfirm = fn;
+  show(
+    l,
+    `<p>${esc(t)}</p><div class="actions">${btn("accept", ok, "check", warn ? "danger" : "primary")}${btn("close", "انصراف")}</div>`,
+  );
+}
+Object.assign(actions, {
+  close: closeDlg,
+  accept: () => onConfirm(),
+  eye: (_, el) => {
+    const f = el.previousElementSibling;
+    f.type = f.type === "password" ? "text" : "password";
+    el.innerHTML = icon(f.type === "password" ? "eye" : "eye-off");
+    el.setAttribute(
+      "aria-label",
+      f.type === "password" ? "نمایش رمز عبور" : "پنهان کردن رمز عبور",
+    );
+    el.title = el.getAttribute("aria-label");
+  },
+  async copy(v) {
+    try {
+      await navigator.clipboard.writeText(v);
+    } catch {
+      const t = document.createElement("textarea");
+      t.value = v;
+      (modal.open ? modal : app).append(t);
+      t.select();
+      const ok = document.execCommand("copy");
+      t.remove();
+      assert(ok, "متن را انتخاب و کپی کنید.");
+    }
+    toast("کپی شد");
+  },
+});
+function qr(v) {
+  const code = qrcode(0, "M");
+  qrcode.stringToBytes = qrcode.stringToBytesFuncs["UTF-8"];
+  code.addData(v);
+  code.make();
+  return `<div class="qr" dir="ltr">${code.createSvgTag({ cellSize: 6, margin: 24, scalable: true })}</div>`;
+}
+const trimForm = (f) =>
+  Object.fromEntries(
+    Array.from(new FormData(f), ([k, v]) => [
+      k,
+      typeof v === "string" &&
+      !["password", "phrase", "repeatPhrase"].includes(k)
+        ? v.trim()
+        : v,
+    ]),
+  );
+function mayUse(key, form = false) {
+  const u = me();
+  if (isAdmin() && !impersonated) return true;
+  if (u?.role === "user" && u.status === "approved" && !db.settings.maintenance)
+    return !form || !["login", "register"].includes(key);
+  if (form) return !u && ["login", "register"].includes(key);
+  return (
+    ["close", "help", "terms", "logout", "home"].includes(key) ||
+    (!u && ["authTab", "eye"].includes(key)) ||
+    (view === "pending" && u?.status === "pending" && key === "copy")
+  );
+}
+document.addEventListener("click", async (e) => {
+  const el = e.target.closest("button[data-a]");
+  if (!el || el.disabled) return;
+  e.preventDefault();
+  if (!mayUse(el.dataset.a)) return;
+  try {
+    await actions[el.dataset.a](el.dataset.id, el);
+  } catch (err) {
+    fail(err);
+  }
+});
+document.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  if (f.dataset.busy || !mayUse(f.id, true)) return;
+  const data = trimForm(f);
+  for (const x of f.querySelectorAll("[required]"))
+    if (typeof x.value === "string" && !x.value.trim()) {
+      x.focus();
+      toast("فیلدهای ضروری را کامل کنید.", "crimson");
+      return;
+    }
+  f.dataset.busy = "1";
+  try {
+    await forms[f.id](data, f);
+  } catch (err) {
+    fail(err);
+  } finally {
+    delete f.dataset.busy;
+  }
+});
+modal.addEventListener("click", (e) => {
+  if (e.target === modal) {
+    const r = modal.getBoundingClientRect();
+    if (
+      e.clientX < r.left ||
+      e.clientX > r.right ||
+      e.clientY < r.top ||
+      e.clientY > r.bottom
+    )
+      closeDlg();
+  }
+});
+
+
+const KEY = "phoenix.verify.private.preview.1",
+  SESSION = KEY + ".uid",
+  now = () => Date.now(),
+  clone = (o) => JSON.parse(JSON.stringify(o));
+const userStatus = {
+  pending: "در انتظار تأیید",
+  approved: "تأییدشده",
+  rejected: "مسدود",
+};
+const txStatus = {
+  pending_review: "منتظر بررسی",
+  approved: "تأییدشده",
+  revoked: "لغو تأیید",
+  rejected: "رد شده",
+};
+const methods = { card: "کارت‌به‌کارت", crypto: "رمزارز", wallet: "کیف پول" },
+  kinds = { config: "کانفیگ", panel: "پنل" };
+const colors = {
+  crimson: "قرمز",
+  cyan: "فیروزه‌ای",
+  amber: "نقره‌ای",
+  emerald: "زمردی",
+  violet: "بنفش",
+};
+const statusTag = (s, person = false) =>
+  pill(
+    (person ? userStatus[s] : txStatus[s]) || userStatus[s],
+    s === "approved"
+      ? "emerald"
+      : s.startsWith("pending")
+        ? "amber"
+        : "crimson",
+  );
+const by = (list, k) => list.find((x) => x.id === k),
+  dayLeft = (s) => Math.max(0, Math.ceil((s.end - now()) / DAY)),
+  active = (s) =>
+    s.status === "active" && dayLeft(s) > 0 && s.totalGb > s.usedGb;
+const account = (k) => by(db.users, k),
+  service = (k) => by(db.services, k),
+  transaction = (k) => by(db.tx, k);
+const planFor = (pid, d = db) => {
+  const t = d.types.find((t) => by(t.plans, pid));
+  return [t, t && by(t.plans, pid)];
+};
+const log = (s, txt) => {
+  s.logs.unshift({ at: now(), txt });
+  s.logs.length = Math.min(100, s.logs.length);
+};
+const order = (t, p, sid = "") => ({
+  kind: t.kind,
+  typeId: t.id,
+  typeTitle: t.title,
+  planId: p.id,
+  name: p.name,
+  price: p.price,
+  days: p.days,
+  totalGb: p.totalGb,
+  renew: sid,
+});
+const titleOf = (m) =>
+  (m.renew ? "تمدید " : "خرید ") +
+  (m.name.startsWith(kinds[m.kind] + " ") ? "" : kinds[m.kind] + " ") +
+  m.name;
+const mobileOf = (u) =>
+  u.phone ??
+  (/^\+?[0-9][0-9() -]{6,19}$/.test(digits(u.contact))
+    ? digits(u.contact)
+    : "");
+const tgHandleOf = (u) =>
+  u.handle ?? (/^@[a-zA-Z0-9_]{1,32}$/.test(u.contact) ? u.contact : "");
+const tgNumberOf = (u) => u.tg?.userId || "";
+function contactValues(d) {
+  const phone = digits(d.phone)
+      .replace(/[\s()-]/g, "")
+      .replace(/^00/, "+"),
+    raw = digits(d.handle || ""),
+    handle = raw ? "@" + raw.replace(/^@/, "") : "";
+  assert(phone || handle, "شماره تماس یا نام کاربری تلگرام را وارد کنید.");
+  assert(
+    !phone || (/^\+?[0-9]{7,15}$/.test(phone) && !/^\+?0+$/.test(phone)),
+    "شماره تماس باید بین 7 و 15 رقم باشد.",
+  );
+  assert(
+    !handle || /^@[A-Za-z][A-Za-z0-9_]{3,30}[A-Za-z0-9]$/.test(handle),
+    "نام کاربری تلگرام باید با حرف لاتین شروع شود و 5 تا 32 حرف، عدد یا زیرخط داشته باشد.",
+  );
+  return { phone, handle, contact: phone || handle };
+}
+const subject = %%ACCOUNT%%;
+const uid = subject?.id || "",
+  impersonated = "",
+  me = () => subject,
+  principal = me;
+const isAdmin = () =>
+  subject?.role === "admin" && subject.status === "approved";
+let pairTicket,
+  view = "",
+  volatile = false;
+const db = {
+  settings: { warn: 5, lock: false, auto: false },
+  services: [],
+  tx: [],
+  users: subject ? [subject] : [],
+  types: [],
+};
+if (subject) {
+  subject.wallet = 0;
+  subject.registered *= 1000;
+  subject.createdAt = new Date(subject.registered).toLocaleDateString(
+    "fa-IR-u-nu-latn",
+  );
+  if (subject.telegram)
+    subject.tg = {
+      userId: subject.telegram,
+      at: subject.at * 1000,
+      bot: "linked",
+      quiet: [],
+      alerts: [],
+    };
+}
+const pageTag = subject ? uid + ":" + subject.status : "guest";
+async function rpc(path, data) {
+  const opts =
+    data === undefined
+      ? {}
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-PV": "1" },
+          body: JSON.stringify(data),
+        };
+  const response = await fetch(path, {
+    ...opts,
+    cache: "no-store",
+    credentials: "same-origin",
+  });
+  if (response.status === 403) {
+    location.replace("/");
+    throw Error("دسترسی ندارید.");
+  }
+  const obj = await response.json();
+  if(response.status===428){await (await import("/ui/api.js")).ownerCheck(obj.otp);throw Error("هویت تأیید شد. دوباره عملیات را انتخاب کنید.");}
+  if (!response.ok)
+    throw Error(
+      typeof obj.detail === "string"
+        ? obj.detail
+        : "اطلاعات واردشده را بررسی کنید.",
+    );
+  return obj;
+}
+async function recheck(manual = false) {
+  if (!subject) return;
+  try {
+    const result = await rpc("/account/status");
+    if (result.tag !== pageTag) {
+      app.replaceChildren();
+      closeDlg();
+      location.replace("/");
+      return;
+    }
+    if (manual) toast("درخواست شما همچنان در صف تأیید است.", "amber");
+  } catch {
+    app.replaceChildren();
+    closeDlg();
+    location.replace("/");
+  }
+}
+if (subject) {
+  setInterval(() => {
+    if (!document.hidden) recheck();
+  }, 15000);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) recheck();
+  });
+  window.addEventListener("pageshow", (e) => {
+    if (e.persisted) location.reload();
+  });
+  window.addEventListener("pagehide", () => {
+    app.replaceChildren();
+    closeDlg();
+  });
+}
+async function signOut() {
+  await rpc("/account/logout", {});
+  app.replaceChildren();
+  closeDlg();
+  location.replace("/");
+}
+
+const pvMark = () =>
+  `<img data-badge width="42" height="42" alt=""><span class="pvWord"><strong>فونیکس وریفای</strong><small dir="ltr">PHOENIX <b>VERIFY</b></small></span>`;
+let people = [];
+let memberPage=1, memberSearch="", memberStatus="", memberQuery=0;
+async function ownerPanel() {
+  app.innerHTML = `<header class="pvBar"><div class="pvBarInner"><div class="pvLogo">${pvMark()}</div><div class="actions">${btn("logout", "خروج", "log-out", "sm")}</div></div></header>
+ <main class="main-wrap"><div class="pvHome"><div class="pvWelcome"><div><h1>مدیریت عضویت</h1><p><span id="memberCount"></span></p></div>
+ ${btn("refresh", "به‌روزرسانی", "refresh-cw", "sm")}</div>
+ <div class="pvBox"><div class="pvBoxHead"><h2>حساب‌های سایت</h2>${field("lookup", "جستجو", memberSearch, 'type="search"', "search", "نام یا شناسه")}</div>
+ <label>وضعیت <select id="memberStatus"><option value="">همه</option><option value="pending">در انتظار</option><option value="approved">تأییدشده</option><option value="rejected">رد یا مسدود</option></select></label>
+ <div id="memberRows"></div><div class="actions"><button id="memberPrev" class="btn">قبلی</button><span id="memberPage"></span><button id="memberNext" class="btn">بعدی</button><a id="memberExport">خروجی نتایج</a></div></div></div></main>`;
+  $("img[data-badge]").src = badge;
+  const search = $("[name=lookup]");
+  const filter=$("#memberStatus");
+  filter.value=memberStatus;
+  const rows=async()=>{
+    const ticket=++memberQuery;
+    const params=new URLSearchParams({q:memberSearch,status:memberStatus,page:String(memberPage)});
+    const result=await rpc("/api/v1/admin/people?"+params);
+    if(ticket!==memberQuery || !search.isConnected)return;
+    people=result.rows;
+    memberPage=result.page;
+    const pages=Math.max(1,Math.ceil(result.total/25));
+    $("#memberCount").textContent=result.total+" حساب در نتایج";
+    $("#memberPage").textContent=memberPage+" / "+pages;
+    $("#memberPrev").disabled=memberPage===1;
+    $("#memberNext").disabled=memberPage===pages;
+    $("#memberExport").href="/api/v1/admin/people?"+params+"&download=true";
+    $("#memberRows").innerHTML=people
+        .map(
+          (p) => `<div class="memberRow">
+ <div>${btn("person",p.fullName,"user","sm",p.id)}<small>${mono(p.username)} · ${mono(p.id)}</small></div>
+ <div>${mono(p.phone || "—")}<small>${mono(p.handle || "—")} · ${mono(p.telegram || "—")}</small></div>
+ <div>${statusTag(p.status, true)}<small>${date(p.registered * 1000)}</small></div>
+ <div class="actions">${p.status !== "approved" ? btn("allow", p.status === "pending" ? "تأیید" : "رفع مسدودی", "check", "good sm", p.id) : ""}${p.status !== "rejected" ? btn("deny", p.status === "approved" ? "مسدودسازی" : "رد درخواست", "ban", "danger sm", p.id) : ""}</div></div>`,
+        )
+        .join("") || empty("حسابی برای نمایش وجود ندارد.");
+  };
+  search.oninput=()=>{memberSearch=search.value;memberPage=1;rows().catch(fail)};
+  filter.onchange=()=>{memberStatus=filter.value;memberPage=1;rows().catch(fail)};
+  $("#memberPrev").onclick=()=>{if(memberPage>1)memberPage--;rows().catch(fail)};
+  $("#memberNext").onclick=()=>{memberPage++;rows().catch(fail)};
+  await rows();
+}
+function decision(uid, status) {
+  const u = people.find((p) => p.id === uid);
+  ask(
+    "تغییر وضعیت حساب",
+    u.fullName + " · " + u.username + " · " + userStatus[status],
+    async () => {
+      await rpc("/admin/decision", { uid, status, previous: u.status });
+      closeDlg();
+      await ownerPanel();
+    },
+    "تأیید تغییر",
+    status === "rejected",
+  );
+}
+Object.assign(actions, {
+  logout: signOut,
+  refresh: ownerPanel,
+  allow: (k) => decision(k, "approved"),
+  deny: (k) => decision(k, "rejected"),
+});
+ownerPanel().then(()=>import("/ui/owner.js")).then(m=>m.start({actions,show,esc,btn,app})).catch(fail);
+</script>
+<!-- Third-party notices
+Copyright 2015 The Vazirmatn Project Authors (https://github.com/rastikerdar/vazirmatn)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+
+Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono) JetBrainsMono-Italic[wght].ttf: Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+
+Copyright 2018 The Orbitron Project Authors (https://github.com/theleagueof/orbitron)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+http://scripts.sil.org/OFL
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+---
+
+The following Lucide icons are derived from the Feather project:
+
+airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
+
+The MIT License (MIT) (for the icons listed above)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+MIT License
+
+Copyright (c) 2025 Colin McDonnell
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+MIT License
+
+Copyright (c) 2009 Kazuhiko Arase
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-->
+</body></html>

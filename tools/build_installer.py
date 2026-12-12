@@ -39,7 +39,9 @@ if [[ ! -e "$dest" && ! -L "$dest" ]]; then
   echo 'DIGEST' > "$stage/project/.phoenix-package"
   mv -Tn -- "$stage/project" "$dest"
 fi
-if [[ -f "$dest/.phoenix-package" && ( $(cat "$dest/.phoenix-package") == '76eb86b4c8d96f085d0b6ecd8f5816036a0c6974c1abf9ccac362c72a31e87fa' || ( ! -e "$dest/.env" && $(cat "$dest/.phoenix-package") =~ ^(5e20e03af138033f300aff4db2070f6451306688ec0b77aeeba43f60c98b9085|c5c75009bde44f84ee005820deb484a333f249d0b4bf7be4f4d512091cea7947)$ ) ) ]]; then
+if [[ -f "$dest/.phoenix-package" && ( $(cat "$dest/.phoenix-package") =~ ^(76eb86b4c8d96f085d0b6ecd8f5816036a0c6974c1abf9ccac362c72a31e87fa|3596b8f2a70a78d6beec5e9ba6dc68b041e61b245e8d3afe548646b74dc779c5)$ || ( ! -e "$dest/.env" && $(cat "$dest/.phoenix-package") =~ ^(5e20e03af138033f300aff4db2070f6451306688ec0b77aeeba43f60c98b9085|c5c75009bde44f84ee005820deb484a333f249d0b4bf7be4f4d512091cea7947)$ ) ) ]]; then
+  tar -xOzf "$stage/package.tar.gz" backend/access.py > "$stage/access.py"
+  mv -fT -- "$stage/access.py" "$dest/backend/access.py"
   tar -xOzf "$stage/package.tar.gz" Dockerfile > "$stage/Dockerfile"
   mv -fT -- "$stage/Dockerfile" "$dest/Dockerfile"
   tar -xOzf "$stage/package.tar.gz" install.sh > "$stage/install.sh"

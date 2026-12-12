@@ -154,9 +154,12 @@ async def boundary(request: Request, call_next):
     return out
 
 
+USERNAME_PATTERN = r"^[A-Za-z0-9_.-]{3,48}$"
+
+
 class Credentials(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    username: str = Field(pattern=r"^[A-Za-z0-9_.-]{3,48}$")
+    username: str = Field(pattern=USERNAME_PATTERN)
     password: str = Field(min_length=12, max_length=128)
 
 
@@ -818,11 +821,25 @@ if __name__ == "__main__":
     from getpass import getpass
 
     english = os.getenv("PV_CLI_LANG") == "en"
-    d = Signup(
-        username=input("Owner username: " if english else "نام کاربری مالک ").strip(),
-        password=getpass("Owner password (12+ characters): " if english else "رمز مالک با حداقل 12 نویسه "),
-        fullName="مدیر فونیکس",
-    )
+    from pydantic import ValidationError
+
+    try:
+        while True:
+            username = input("Owner username: " if english else "نام کاربری مالک ").strip()
+            if re.fullmatch(USERNAME_PATTERN, username):
+                break
+            print("Use 3-48 ASCII letters, digits, dots, underscores or hyphens."
+                  if english else "نام کاربری باید شامل ۳ تا ۴۸ حرف انگلیسی، عدد، نقطه، خط تیره یا زیرخط باشد.")
+        while True:
+            password = getpass("Owner password (12-128 characters): " if english else "رمز مالک (۱۲ تا ۱۲۸ نویسه) ")
+            try:
+                d = Signup(username=username, password=password, fullName="مدیر فونیکس")
+                break
+            except ValidationError:
+                print("Enter a valid password of 12-128 characters."
+                      if english else "رمز معتبری با ۱۲ تا ۱۲۸ نویسه وارد کنید.")
+    except (EOFError, KeyboardInterrupt):
+        raise SystemExit("Cancelled." if english else "لغو شد.") from None
     salt = secrets.token_hex(16)
     with conn(True) as db:
         if db.execute("SELECT 1 FROM member WHERE role='admin'").fetchone():

@@ -1,5 +1,15 @@
 # Phoenix Verify
 
+## نصب تک‌خطی روی لینوکس
+
+روی سرور دارای Docker Compose و Python 3 اجرا کنید.
+
+```bash
+curl -fsSL https://github.com/AbolfazlTafakori/Phoenix-Panel/releases/latest/download/phoenix-verify.run.sh -o phoenix-verify.run.sh && bash phoenix-verify.run.sh
+```
+
+پس از نصب، منوی مدیریت با فرمان `phoenix-verify` باز می‌شود.
+
 [راهنمای راه‌اندازی محلی در Windows و Linux](docs/local-run.md) · [گزارش پذیرش نسخهٔ آنلاین](docs/online-status.md) · [پیشرفت](PROGRESS.md)
 
 # شروع پروژهٔ Phoenix Verify در Codex
@@ -77,3 +87,4 @@ python3.12 -m venv .venv
 ## نصب و منوی لینوکس
 
 در پوشه کامل پروژه، با Docker Compose و Python 3 نصب‌شده، دستور `bash install.sh` را اجرا کنید. پس از بررسی سلامت سرویس‌ها، منوی انگلیسی Phoenix Verify باز می‌شود. در دفعات بعد `phoenix-verify` را اجرا کنید. برای نصب غیرتعاملی `bash install.sh --no-menu` و برای دیدن فرمان‌ها `phoenix-verify help` در دسترس است. پوشه پروژه را در محل دائمی نگه دارید. برای کاربر عادی مسیر فرمان ~/.local/bin/phoenix-verify است.
+

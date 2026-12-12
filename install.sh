@@ -24,8 +24,15 @@ if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1; t
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
     apt-get --no-remove install -y ca-certificates curl python3
+    has_candidate() {
+      LC_ALL=C apt-cache policy "$1" | awk '$1 == "Candidate:" && $2 != "(none)" {found=1} END {exit !found}'
+    }
     if ! command -v docker >/dev/null; then
-      if ! apt-cache show docker-ce >/dev/null 2>&1; then
+      if [[ $ID == ubuntu ]] && has_candidate docker.io && has_candidate docker-compose-v2 && has_candidate docker-buildx; then
+        apt-get --no-remove install -y docker.io docker-compose-v2 docker-buildx
+        exit 0
+      fi
+      if ! has_candidate docker-ce; then
         install -d -m 0755 /etc/apt/keyrings
         key=/etc/apt/keyrings/phoenix-docker.asc
         curl -fsSL "https://download.docker.com/linux/$ID/gpg" -o "$key.tmp"
@@ -34,7 +41,7 @@ if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1; t
         apt-get update
       fi
       apt-get --no-remove install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
-    elif apt-cache show docker-compose-plugin >/dev/null 2>&1; then
+    elif has_candidate docker-compose-plugin; then
       apt-get --no-remove install -y docker-compose-plugin
     else
       apt-get --no-remove install -y docker-compose-v2

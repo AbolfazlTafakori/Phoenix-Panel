@@ -39,7 +39,7 @@ if [[ ! -e "$dest" && ! -L "$dest" ]]; then
   echo 'DIGEST' > "$stage/project/.phoenix-package"
   mv -Tn -- "$stage/project" "$dest"
 fi
-if [[ -f "$dest/.phoenix-package" && ! -e "$dest/.env" && $(cat "$dest/.phoenix-package") == '5e20e03af138033f300aff4db2070f6451306688ec0b77aeeba43f60c98b9085' ]]; then
+if [[ -f "$dest/.phoenix-package" && ! -e "$dest/.env" && $(cat "$dest/.phoenix-package") =~ ^(5e20e03af138033f300aff4db2070f6451306688ec0b77aeeba43f60c98b9085|c5c75009bde44f84ee005820deb484a333f249d0b4bf7be4f4d512091cea7947)$ ]]; then
   tar -xOzf "$stage/package.tar.gz" install.sh > "$stage/install.sh"
   mv -fT -- "$stage/install.sh" "$dest/install.sh"
   echo 'DIGEST' > "$dest/.phoenix-package"

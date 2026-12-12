@@ -6,7 +6,7 @@ fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 menu="$root/scripts/phoenix-verify"
 if [[ ${1:-} == --help ]]; then
-  printf '%s\n' 'Usage: bash install.sh [--no-menu]' 'Run from a complete Phoenix Verify checkout. Requires Docker Compose v2 and Python 3.' 'The dashboard binds to 127.0.0.1:8000. Existing data and keys are retained.'
+  printf '%s\n' 'Usage: bash install.sh [--no-menu]' 'Run from a complete Phoenix Verify checkout. Requires Docker Compose v2 and Python 3.' 'Set PHOENIX_DOMAIN for automatic HTTPS when port 443 is available. Existing data and keys are retained.'
   exit 0
 fi
 [[ $# == 0 || ( $# == 1 && $1 == --no-menu ) ]] || fail 'Unknown option. Use --help.'
@@ -26,6 +26,7 @@ fi
 if [[ ! -e .env ]]; then
   command -v python3 >/dev/null || fail 'Install Python 3 to generate the initial secrets.'
   python3 tools/local_env.py
+  if ! python3 tools/install_config.py; then rm -f -- .env; fail 'Initial configuration failed.'; fi
   printf 'Created private configuration. Keep a secure copy of .env.\n'
 fi
 [[ -f .env && ! -L .env ]] || fail 'Expected a regular .env file.'
@@ -35,5 +36,6 @@ docker compose config --quiet
 docker compose up --build --detach --wait --wait-timeout 180
 chmod +x "$menu"
 [[ -L "$launcher" ]] || ln -s -- "$menu" "$launcher"
-printf 'Phoenix Verify is ready at http://127.0.0.1:8000\nManagement command: %s\nSelect Create owner on a new installation.\n' "$launcher"
+origin=$(sed -n 's/^PV_ORIGIN=//p' .env)
+printf 'Application started. Configured address: %s\nInstallation directory: %s\nManagement command: %s\nSelect Create owner on a new installation.\n' "${origin:-http://127.0.0.1:8000}" "$root" "$launcher"
 if [[ $# == 0 && -t 0 && -t 1 ]]; then exec "$launcher"; fi

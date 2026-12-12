@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 ROOT = Path(__file__).resolve().parent
 DB = os.getenv("PV_DB", str(ROOT / "members.sqlite3"))
 ORIGIN = os.getenv("PV_ORIGIN", "http://127.0.0.1:8000")
-LOCAL = ORIGIN == "http://127.0.0.1:8000"
+LOCAL = bool(re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}", ORIGIN)) and 0 < urlsplit(ORIGIN).port <= 65535
 SECURE = not LOCAL
 URL = urlsplit(ORIGIN)
 if not LOCAL and (

@@ -31,3 +31,7 @@ stock.py و bots.py و scheduler.py و تفکیک منابع ظاهری در fro
 اجرای نهایی tools/check_all.py --browser روی migration 010 با PostgreSQL و Chrome با کد خروجی صفر پایان یافت.
 
 نصاب Bash و منوی انگلیسی مستقل اضافه شد. نصب و نصب مجدد، مجوز .env، حفظ کلیدها و مسیر فرمان وضعیت و بکاپ در کانتینر Linux با Docker آزمایشی بررسی شد.
+
+## 2026-12-12 — Linux installer networking and storage
+
+Fresh installs support a domain prompt, automatic HTTPS via Caddy, free-port selection, and a loopback upstream for an existing HTTPS proxy. Persistent database, backup and Caddy files use the installation directory. Four isolated Linux configuration scenarios passed (default domain, occupied HTTP, occupied HTTPS, occupied local port). Compose configuration and Caddyfile validation passed. Public certificate issuance was not exercised.

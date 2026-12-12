@@ -6,7 +6,7 @@ import tarfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-files = [root / n for n in ("install.sh", "compose.yaml", "Dockerfile", ".dockerignore", "requirements.lock", "scripts/phoenix-verify", "tools/local_env.py", "backend/alembic.ini")]
+files = [root / n for n in ("install.sh", "compose.yaml", "Dockerfile", ".dockerignore", "requirements.lock", "scripts/phoenix-verify", "tools/local_env.py", "tools/install_config.py", "backend/alembic.ini")]
 files += [p for p in (root / "backend").glob("*.py") if not p.name.startswith("test_") and p.name != "devbrowser.py"]
 files += list((root / "backend").glob("*.html"))
 files += list((root / "backend/migrations").rglob("*.py"))

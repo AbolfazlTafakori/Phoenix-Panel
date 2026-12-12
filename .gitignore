@@ -21,3 +21,7 @@ private-uploads/
 storage/
 backups/
 secrets/
+
+/state/
+/Caddyfile
+/compose.override.yaml

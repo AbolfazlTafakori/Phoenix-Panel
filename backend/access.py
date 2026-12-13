@@ -817,7 +817,38 @@ def assets(name: str, request: Request):
     )
 
 
+def manage_owner(reset=False):
+    from database import pg
+
+    with conn(True) as db:
+        if pg:
+            db.execute("SELECT pg_advisory_xact_lock(752314)").fetchone()
+        owner = db.execute("SELECT id, username FROM member WHERE role='admin'").fetchone()
+        if owner and not reset:
+            print("Owner username:", owner["username"])
+            return
+        if reset and not owner:
+            raise SystemExit("Create an owner first.")
+        username = owner["username"] if owner else "owner_" + secrets.token_hex(5)
+        password = secrets.token_urlsafe(24)
+        if reset:
+            db.execute("UPDATE member SET password=? WHERE id=?", (hasher.hash(password), owner["id"]))
+            db.execute("DELETE FROM session WHERE uid=?", (owner["id"],))
+        else:
+            data = Signup(username=username, password=password, fullName="مدیر فونیکس")
+            create(db, data, secrets.token_hex(16), hasher.hash(password), True)
+    print("Owner username:", username)
+    print("Owner password (save it now):", password)
+
+
 if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] in (["--generate"], ["--reset"]):
+        if not sys.stdout.isatty():
+            raise SystemExit("Open an interactive terminal to manage owner credentials.")
+        manage_owner(sys.argv[1] == "--reset")
+        raise SystemExit(0)
+
     from getpass import getpass
 
     english = os.getenv("PV_CLI_LANG") == "en"

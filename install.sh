@@ -75,5 +75,10 @@ docker compose up --build --detach --wait --wait-timeout 180
 chmod +x "$menu"
 [[ -L "$launcher" ]] || ln -s -- "$menu" "$launcher"
 origin=$(sed -n 's/^PV_ORIGIN=//p' .env)
-printf 'Application started. Configured address: %s\nInstallation directory: %s\nManagement command: %s\nSelect Create owner on a new installation.\n' "${origin:-http://127.0.0.1:8000}" "$root" "$launcher"
-if [[ $# == 0 && -t 0 && -t 1 ]]; then exec "$launcher"; fi
+printf 'Application started. Configured address: %s\nInstallation directory: %s\nManagement command: %s\n' "${origin:-http://127.0.0.1:8000}" "$root" "$launcher"
+if [[ -t 0 && -t 1 ]]; then
+  "$launcher" owner
+  if [[ $# == 0 ]]; then exec "$launcher"; fi
+else
+  printf 'Run phoenix-verify owner in a terminal to obtain owner credentials.\n'
+fi

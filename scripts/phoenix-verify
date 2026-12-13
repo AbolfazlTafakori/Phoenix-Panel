@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 set -u
+umask 077
 source_path=$(readlink -f -- "${BASH_SOURCE[0]}") || exit 1
 root=$(cd -- "$(dirname -- "$source_path")/.." && pwd -P) || exit 1
 cd "$root" || exit 1
 compose() { docker compose "$@"; }
 usage() {
-  printf '%s\n' 'Phoenix Verify | Server management' 'Usage: phoenix-verify [status|start|stop|restart|logs|owner|backup|rebuild|help]'
+  printf '%s\n' 'Phoenix Verify | Server management' 'Usage: phoenix-verify [status|start|stop|restart|logs|owner|reset-password|https|certificate|gateway-logs|backups|backup|rebuild|help]'
 }
 run_action() {
   case "$1" in
@@ -14,7 +15,40 @@ run_action() {
     stop) compose stop ;;
     restart) compose restart web worker && compose up -d --wait --wait-timeout 180 ;;
     logs) compose logs --tail 80 web worker migrate ;;
-    owner) compose exec -e PV_CLI_LANG=en web python access.py ;;
+    owner) compose exec web python access.py --generate ;;
+    reset-password)
+      read -r -p 'Generate a new owner password and end owner sessions? [y/N] ' answer || return 1
+      [[ $answer == y || $answer == Y ]] || return 0
+      compose exec web python access.py --reset ;;
+    https)
+      python3 tools/install_config.py --https && compose config -q &&
+        compose up -d --wait --wait-timeout 180 || return 1
+      if compose config --services | grep -qx gateway; then
+        compose exec -T gateway caddy reload --config /etc/caddy/Caddyfile || return 1
+      fi
+      printf 'Domain settings applied. Use Certificate status to check issuance.\n' ;;
+    certificate)
+      python3 - <<'PY'
+import socket, ssl
+from pathlib import Path
+from urllib.parse import urlsplit
+origin = next((s[10:] for s in Path(".env").read_text().splitlines() if s.startswith("PV_ORIGIN=")), "")
+url = urlsplit(origin)
+if url.scheme != "https":
+    raise SystemExit("Local HTTP mode. Choose Configure domain and HTTPS first.")
+try:
+    with socket.create_connection((url.hostname, url.port or 443), timeout=8) as tcp:
+        with ssl.create_default_context().wrap_socket(tcp, server_hostname=url.hostname) as tls:
+            cert = tls.getpeercert()
+            print("Verified HTTPS:", origin, "| Expires:", cert["notAfter"])
+except OSError as exc:
+    raise SystemExit(f"Certificate check failed: {exc}")
+PY
+      ;;
+    gateway-logs)
+      if compose config --services | grep -qx gateway; then compose logs --tail 80 gateway
+      else printf 'HTTPS is managed by an external proxy or has not been configured.\n'; fi ;;
+    backups) ls -lh -- state/backups ;;
     backup) compose exec -T worker python archive.py ;;
     rebuild) compose up --build -d --wait --wait-timeout 180 ;;
     help|--help|-h) usage ;;
@@ -24,11 +58,12 @@ run_action() {
 if (( $# )); then [[ $# == 1 ]] || { usage; exit 2; }; run_action "$1"; exit $?; fi
 if [[ ! -t 0 ]]; then usage; exit 0; fi
 while :; do
-  printf '\n%s\n' '=== Phoenix Verify ===' '1  Service status' '2  Start services' '3  Stop services' '4  Restart web and worker' '5  Recent logs' '6  Create owner' '7  Create encrypted backup' '8  Rebuild from this checkout' '0  Exit'
+  printf '\nPhoenix Panel  |  Server management\n%s\n%s\n' "$root" "$(sed -n 's/^PV_ORIGIN=//p' .env)"
+  printf '%s\n' 'Services' '  1  Status                  2  Start' '  3  Stop                    4  Restart web and worker' '  5  Application logs        8  Rebuild' 'Owner access' '  6  Show or generate owner  9  Generate new owner password' 'Domain and HTTPS' ' 10  Configure domain/HTTPS 11  Verify certificate and expiry' ' 12  Certificate logs' 'Backups' '  7  Create encrypted backup 13  List backups' '  0  Exit'
   read -r -p 'Choose an option: ' option || break
   case "$option" in
-    0) break ;; 1) action=status ;; 2) action=start ;; 3) action=stop ;; 4) action=restart ;; 5) action=logs ;; 6) action=owner ;; 7) action=backup ;; 8) action=rebuild ;;
-    *) printf 'Please enter a number from 0 to 8.\n'; continue ;;
+    0) break ;; 1) action=status ;; 2) action=start ;; 3) action=stop ;; 4) action=restart ;; 5) action=logs ;; 6) action=owner ;; 7) action=backup ;; 8) action=rebuild ;; 9) action=reset-password ;; 10) action=https ;; 11) action=certificate ;; 12) action=gateway-logs ;; 13) action=backups ;;
+    *) printf 'Please enter a number from 0 to 13.\n'; continue ;;
   esac
   run_action "$action" || printf 'Action failed. Check service status and logs.\n' >&2
 done

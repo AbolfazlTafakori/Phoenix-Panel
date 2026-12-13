@@ -25,7 +25,7 @@ def choose(first, alternate, reserved):
     raise SystemExit("No available port in the fallback range.")
 
 
-def configure():
+def configure(update=False):
     domain = os.environ.get("PHOENIX_DOMAIN")
     if domain is None and sys.stdin.isatty():
         domain = input("Panel domain (leave empty for local access): ")
@@ -33,20 +33,31 @@ def configure():
     label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
     if domain and (len(domain) > 253 or not re.fullmatch(rf"(?:{label}\.)+[a-z]{{2,63}}", domain)):
         raise SystemExit("Enter a DNS hostname without a scheme, port or path.")
+    if update and not domain:
+        raise SystemExit("Enter a domain to configure HTTPS.")
     root = Path.cwd()
     reserved = set()
-    app_port = choose(8000, 8001, reserved)
+    if update:
+        env = Path(".env").read_text().splitlines()
+        values = dict(line.split("=", 1) for line in env if "=" in line)
+        app_port = int(values["PV_PORT"])
+        reserved.add(app_port)
+    else:
+        app_port = choose(8000, 8001, reserved)
     origin = f"http://127.0.0.1:{app_port}"
     override = {"services": {}, "volumes": {}}
-    for name in ("database", "backups"):
+    if update:
+        override = json.loads(Path("compose.override.yaml").read_text())
+    for name in (() if update else ("database", "backups")):
         path = root / "state" / name
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
         override["volumes"][name] = {"driver": "local", "driver_opts": {
             "type": "none", "o": "bind", "device": str(path)}}
     if domain:
         origin = f"https://{domain}"
-        if available(443):
-            http = choose(80, 8080, reserved)
+        gateway = override["services"].get("gateway")
+        if gateway or available(443):
+            http = int(gateway["ports"][0].split(":")[0]) if gateway else choose(80, 8080, reserved)
             for name in ("data", "config"):
                 (root / "state" / "caddy" / name).mkdir(parents=True, exist_ok=True)
             (root / "Caddyfile").write_text(f"{domain} {{\n    reverse_proxy web:8000\n}}\n")
@@ -62,9 +73,13 @@ def configure():
                   "Certificate management belongs to that proxy.")
     project = hashlib.sha256(str(root).encode()).hexdigest()[:12]
     Path("compose.override.yaml").write_text(json.dumps(override, indent=2))
+    if update:
+        new_env = [f"PV_ORIGIN={origin}" if line.startswith("PV_ORIGIN=") else line for line in env]
+        Path(".env").write_text("\n".join(new_env) + "\n")
+        return
     with Path(".env").open("a") as env:
         env.write(f"\nCOMPOSE_PROJECT_NAME=phoenix_{project}\nPV_PORT={app_port}\nPV_ORIGIN={origin}\n")
 
 
 if __name__ == "__main__":
-    configure()
+    configure(update=sys.argv[1:] == ["--https"])

@@ -1,1 +1,22 @@
 .memberRow{display:grid;grid-template-columns:1.25fr 1fr 1fr 1fr;gap:12px;padding:18px 4px;align-items:center;border-bottom:1px solid #ffffff0f}.memberRow small{display:block;color:#9eb0ca}.memberRow>div{overflow-wrap:anywhere;min-width:0}.memberRow .actions{flex-wrap:wrap}@media(max-width:850px){.memberRow{grid-template-columns:1fr 1fr}}@media(max-width:480px){.memberRow{grid-template-columns:1fr}.pvBoxHead{flex-wrap:wrap}}
+/* Catalog editor and grouped plan cards */
+.ops .productGrid.catalogGrid {grid-template-columns:minmax(0,1fr)}
+.ops .catalogGrid .productPlans {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px}
+.ops .catalogGrid .productPlans > div {display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:16px;border:1px solid #293953;border-radius:12px;background:#0a1427}
+.ops .catalogGrid .productPlans > div > strong {margin:0}
+.ops .catalogGrid .productPlans small {display:block;margin-top:5px}
+#dialog:has(.catalogFields) {width:min(820px,94vw);max-height:92dvh;overflow:auto;scrollbar-width:none}
+#dialog:has(.catalogFields)::-webkit-scrollbar {display:none}
+.catalogFields .field {min-width:0;margin:0}
+.catalogFields textarea {height:58px;min-height:44px}
+.catalogFields input[name=id],.catalogFields input[name=color],.catalogFields input[name=type_id] {direction:ltr}
+.catalogFields label:has(input[type=checkbox]) {display:flex;align-items:center;gap:8px;align-self:center}
+.catalogFields {display:block}
+.catalogPane {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:end;gap:14px}
+.catalogPane[hidden] {display:none}
+.catalogSteps {display:flex;gap:6px;border-bottom:1px solid #293953;padding-bottom:10px}
+.catalogSteps button {font:inherit;color:#aab8cf;background:transparent;border:0;border-radius:8px;padding:8px 14px;cursor:pointer}
+.catalogSteps button[aria-pressed=true] {background:#202e47;color:white;box-shadow:inset 0 -2px #f32d3e}
+.catalogPane label:has(textarea) {grid-column:span 2}
+@media(max-width:680px){.catalogPane{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:420px){.catalogPane{gap:9px}.catalogPane label:has([name=title]){grid-column:1/-1}}

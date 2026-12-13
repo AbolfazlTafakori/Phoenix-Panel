@@ -206,14 +206,15 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
     show(
       title,
       form(
-        html +
+        (category ? '<div class="catalogFields">' : "") + html +
           (category
-            ? '<select name="category"><option value="config">کانفیگ</option><option value="panel" ' +
+            ? '<label class="field">دسته سرویس<select name="category"><option value="config">کانفیگ</option><option value="panel" ' +
               (category === "panel" ? "selected" : "") +
-              ">پنل</option></select>"
+              ">پنل</option></select></label></div>"
             : ""),
       ),
     );
+    if (category) arrangeCatalogEditor(extra.kind, defaults, category);
     bindModal(async (f) => {
       const body = { ...extra };
       for (const [k, v] of Object.entries(defaults))
@@ -227,6 +228,58 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       await api("admin/" + path, body);
       location.reload();
     });
+  }
+  function arrangeCatalogEditor(kind, defaults, category) {
+    const grid = document.querySelector("#pvOnline .catalogFields");
+    const control = name => grid.querySelector(`[name="${name}"]`);
+    const id = control("id");
+    if (!id.value) id.value = crypto.randomUUID();
+    id.readOnly = true;
+    const groups = kind === "plan" ? [
+      ["مشخصات پلن", ["title", "category", "type_id", "days", "gb", "price", "enabled"]],
+      ["نمایش و قوانین", ["old_price", "position", "tag", "section", "body", "faq", "rules", "id"]],
+    ] : [
+      ["مشخصات سرویس", ["title", "category", "tag", "body", "enabled"]],
+      ["تنظیمات نمایش", ["color", "position", "id"]],
+    ];
+    if (kind === "plan") {
+      const field = control("type_id").closest("label");
+      const select = document.createElement("select");
+      select.name = "type_id";
+      field.replaceChildren("نوع سرویس", select);
+      const populate = value => {
+        select.replaceChildren(new Option("بدون نوع", ""));
+        for (const t of data.products.filter(p => p.kind === "type" && p.category === value))
+          select.add(new Option(t.title, t.id));
+      };
+      populate(category);
+      select.value = defaults.type_id;
+      control("category").onchange = e => populate(e.target.value);
+    } else {
+      control("color").type = "color";
+    }
+    const nav = document.createElement("div");
+    nav.className = "catalogSteps";
+    grid.before(nav);
+    const panels = groups.map(([title, names]) => {
+      const pane = document.createElement("div");
+      pane.className = "catalogPane";
+      for (const name of names) pane.append(control(name).closest("label"));
+      grid.append(pane);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = title;
+      nav.append(button);
+      return {pane, button};
+    });
+    function activate(active) {
+      for (const item of panels) {
+        item.pane.hidden = item !== active;
+        item.button.setAttribute("aria-pressed", String(item === active));
+      }
+    }
+    for (const item of panels) item.button.onclick = () => activate(item);
+    activate(panels[0]);
   }
   actions.resource = (key) => {
     const [kind, id] = key.split("/");
@@ -393,12 +446,12 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
   function catalog() {
     const all = data.products.filter(p=>p.category===catalogTab);
     const types = all.filter(p=>p.kind==="type"), plans = all.filter(p=>p.kind==="plan");
-    const planRow = p => `<div><div><b>${esc(p.title)}</b><small>${Number(p.days)} روز • ${Number(p.gb)} GB</small></div>
+    const planRow = p => `<div><div><b>${esc(p.title)}</b><small>${Number(p.days)} روز · ${Number(p.gb)} GB · ${p.enabled ? "فعال" : "غیرفعال"}</small></div>
       <strong>${money(p.price)}</strong>${btn("resource","ویرایش","pencil","sm","plan/"+p.id)}</div>`;
     const orphan = plans.filter(p=>!types.some(t=>t.id===p.type_id));
     return tabs("catalogTab",[["config","انواع کانفیگ","network"],["panel","انواع پنل","server"]],catalogTab)+
       '<div class="actions">'+btn("resource","افزودن نوع","plus","primary sm","type")+btn("resource","پلن جدید","plus","sm","plan")+'</div>'+
-      '<div class="productGrid">'+types.map(t=>{
+      '<div class="productGrid catalogGrid">'+types.map(t=>{
         const rows=plans.filter(p=>p.type_id===t.id);
         return `<section class="sheet product"><div class="chartHead"><h2>${icon(catalogTab==="config"?"network":"server",19)}${esc(t.title)}</h2>
           <span class="pill">${t.enabled?"فعال":"مخفی"}</span></div><details class="planInfo"><summary>${rows.length} پلن · توضیحات سرویس ${icon("chevron-down",16)}</summary><p>${esc(t.body || "")}</p></details>

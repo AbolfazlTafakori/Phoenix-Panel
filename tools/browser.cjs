@@ -200,6 +200,35 @@ const server = spawn(
         await p.locator('dialog input[name=token][type=password]').waitFor();
         await p.keyboard.press("Escape");
         await click("ownerPage", "catalog");
+        for (const category of ["config", "panel"]) {
+          await click("catalogTab", category);
+          const samples = p.locator(".catalogGrid .product").filter({
+            has: p.getByText("استاندارد", {exact:true})
+          }).first();
+          if (await samples.locator(".productPlans > div").count() !== 3)
+            throw Error("سه نمونه برای دسته " + category);
+          await samples.locator(".productPlans button").first().click();
+          const editor = p.locator("#pvOnline");
+          await editor.locator("[name=price]").waitFor();
+          for (const width of [390, 1366]) {
+            await p.setViewportSize({width, height: 768});
+            const fits = await p.locator("dialog").evaluate(d =>
+              d.scrollWidth <= d.clientWidth + 1 && d.scrollHeight <= d.clientHeight + 1);
+            if (!fits) throw Error("ابعاد فرم پلن " + width);
+          }
+          if (await editor.locator("[name=enabled]").isChecked()) throw Error("نمونه فعال است");
+          await editor.getByText("نمایش و قوانین", {exact:true}).click();
+          await editor.locator("[name=faq]").waitFor();
+          await editor.locator("[name=faq]").fill("آزمون ویرایش");
+          await editor.locator("[type=submit]").click();
+          await p.locator("dialog").waitFor({state:"hidden"});
+          await click("catalogTab", category);
+          await samples.locator(".productPlans button").first().click();
+          await p.getByText("نمایش و قوانین", {exact:true}).click();
+          if (await editor.locator("[name=faq]").inputValue() !== "آزمون ویرایش")
+            throw Error("ویرایش نمونه ذخیره نشد");
+          await p.keyboard.press("Escape");
+        }
         await click("resource", "plan");
         await p.locator("#pvOnline").waitFor();
         await p.keyboard.press("Escape");

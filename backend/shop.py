@@ -307,6 +307,13 @@ def save(d: Resource, request: Request):
                      DO UPDATE SET body=excluded.body,enabled=excluded.enabled""",
             (d.kind, d.id, d.model_dump_json(), int(d.enabled)),
         )
+        if d.kind == "type" and previous is None:
+            from catalog_samples import starter_plans
+
+            for sample in starter_plans(d.id, d.category):
+                plan = Resource(**sample)
+                c.execute("INSERT INTO resource VALUES(?,?,?,?)",
+                          ("plan", plan.id, plan.model_dump_json(), 0))
         audit(c, uid, d.kind, d.id)
         return {"ok": True}
 

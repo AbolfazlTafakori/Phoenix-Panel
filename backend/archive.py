@@ -113,6 +113,7 @@ def restore_rows(rows, db):
             raise ValueError("مقصد باید کاملاً خالی باشد.")
     cfg = Config(str(Path(__file__).with_name("alembic.ini")))
     cfg.attributes["isolated"] = db
+    cfg.attributes["restoring_backup"] = True
     command.upgrade(cfg, "head")
     counts = {}
     with db.begin() as c:

@@ -121,7 +121,7 @@ def stats(request: Request, days: int = 7, download: bool = False):
         result["services"] = dict(
             c.execute(
                 """SELECT count(*) AS active,count(distinct uid) AS owners,
-            count(CASE WHEN ends<=? THEN 1 END) AS soon FROM service WHERE paused=0 AND ends>? AND capacity>used""",
+            count(CASE WHEN ends<=? THEN 1 END) AS soon FROM service WHERE archived=0 AND paused=0 AND ends>? AND capacity>used""",
                 (now() + 432000, now()),
             ).fetchone()
         )
@@ -139,12 +139,17 @@ def people(
     status: str = "",
     page: int = Query(default=1, ge=1),
     download: bool = False,
+    sort: Literal["new", "pending", "name", "wallet", "count"] = "new",
 ):
     with conn() as c:
         actor(c, request, True)
-        query = """SELECT id,username,fullName,status,registered,balance,phone,handle,peer AS telegram FROM member WHERE role='user'"""
-        values = []
-        if status:
+        query = """SELECT id,username,fullName,status,registered,balance,phone,handle,peer AS telegram, (SELECT count(*) FROM service WHERE uid=member.id AND archived=0 AND paused=0 AND ends>? AND capacity>used) AS active_services FROM member WHERE role='user'"""
+        values = [now()]
+        if status in ("hasService", "noService"):
+            op = "EXISTS" if status == "hasService" else "NOT EXISTS"
+            query += f" AND {op} (SELECT 1 FROM service WHERE uid=member.id AND archived=0 AND paused=0 AND ends>? AND capacity>used)"
+            values.append(now())
+        elif status:
             query += " AND status=?"
             values.append(status)
         if q.strip():
@@ -157,7 +162,8 @@ def people(
         total = c.execute(
             "SELECT count(*) FROM (" + query + ") AS filtered", values
         ).fetchone()[0]
-        query += " ORDER BY registered DESC,id"
+        ordering = {"new":"registered DESC","pending":"CASE WHEN status='pending' THEN 0 ELSE 1 END,registered DESC","name":"LOWER(fullName)","wallet":"balance DESC","count":"active_services DESC"}
+        query += " ORDER BY " + ordering[sort] + ",id"
         if download:
             return export(
                 [
@@ -173,7 +179,7 @@ def people(
                         "شناسه تلگرام",
                     ]
                 ]
-                + [r.values() for r in c.execute(query, values)]
+                + [[v for k,v in r.items() if k != "active_services"] for r in c.execute(query, values)]
             )
         page = min(page, max(1, (total + 24) // 25))
         return dict(

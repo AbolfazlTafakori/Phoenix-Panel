@@ -2,16 +2,9 @@ import { renderBots } from "./bots.js";
 import { renderReport } from "./reports.js";
 import { api, money, date, bindModal, fields, form } from "./api.js";
 const pages = {
-  admin: "گزارش",
-  users: "اعضا",
-  services: "سرویس‌ها",
-  catalog: "کاتالوگ",
-  finance: "مالی",
-  lessons: "آموزش‌ها",
-  telegram: "تلگرام",
-  automation: "خودکارسازی",
-  crisis: "بحران",
-  backup: "پشتیبان",
+  admin: "نمای کلی", users: "کاربران", services: "سرویس‌ها", catalog: "پلن‌ها و قوانین",
+  finance: "امور مالی", lessons: "آموزش‌ها", telegram: "ربات تلگرام",
+  automation: "اتوماسیون", crisis: "مدیریت بحران", backup: "پشتیبان‌گیری",
 };
 const types = {
   type: "نوع سرویس",
@@ -98,14 +91,51 @@ const defs = {
     maintenance: false,
   },
 };
-export async function start({ actions, show, esc, btn, app }) {
-  const nav = document.createElement("nav"),
-    main = document.createElement("section");
-  nav.className = "actions";
-  nav.style.cssText = "justify-content:center;flex-wrap:wrap;padding:16px";
-  main.className = "pvHome stack";
-  app.before(nav);
-  app.after(main);
+const modules = {
+  admin: ['داشبورد مدیریت', 'layout-dashboard'],
+  finance: ['مرکز مالی', 'wallet-cards'],
+  users: ['مدیریت کاربران', 'users-round'],
+  services: ['مدیریت سرویس‌ها', 'server'],
+  catalog: ['پلن‌ها و قوانین', 'layers'],
+  lessons: ['مدیریت آموزش‌ها', 'book-open'],
+  telegram: ['ربات تلگرام', 'send'],
+  automation: ['اتوماسیون', 'workflow'],
+  crisis: ['مدیریت بحران', 'siren'],
+  backup: ['پشتیبان‌گیری', 'database-backup'],
+};
+export async function start({ actions, show, esc, btn, app, icon, pvMark, badge, subject, table, ownerPanel, applyMemberFilter }) {
+  app.innerHTML = `<div class="ops">
+    <button class="navShade" data-a="drawer" aria-label="بستن فهرست" tabindex="-1"></button>
+    <aside class="rail" id="adminNav" aria-label="مدیریت">
+      <div class="railTop"><button class="brand" data-a="ownerPage" data-id="admin" aria-label="فونیکس وریفای">${pvMark()}</button>
+      <button class="toolIcon closeRail" data-a="drawer" aria-label="بستن فهرست">${icon("x",19)}</button></div>
+      <nav class="railNav" aria-label="بخش‌های مدیریت"></nav>
+      <div class="railBottom"><div class="profile"><span class="avatar">${icon("shield-check",20)}</span><div><strong>${esc(subject.fullName)}</strong><small>مدیر کل</small></div>
+      <button data-a="logout" class="toolIcon" aria-label="خروج از حساب">${icon("log-out",19)}</button></div></div>
+    </aside><div class="opsBody"><header class="opsBar"><div class="bread">
+      <button data-a="drawer" class="toolIcon" aria-label="فهرست مدیریت" aria-controls="adminNav">${icon("panel-right",19)}</button><i class="barSep"></i>
+      <button class="omni" data-a="findAny">${icon("search",19)}<span>جستجوی کاربر، سرویس یا سفارش</span><kbd dir="ltr">Ctrl K</kbd></button>
+      </div><div class="barTools"><time class="today">${icon("calendar-days",17)}${new Date().toLocaleDateString("fa-IR-u-nu-latn")}</time></div></header>
+      <main class="opsMain"><div class="pageTop"><div><h1></h1><p></p></div><div class="actions"></div></div><div id="memberHost" hidden></div><section id="ownerContent" style="display:contents"></section></main>
+    </div></div>`;
+  app.querySelector("[data-badge]").src = badge;
+  const nav = app.querySelector(".railNav"), main = app.querySelector("#ownerContent");
+  const mobile = matchMedia("(max-width:1000px)");
+  function closeDrawer() {
+    document.body.classList.remove("drawer-on");
+    app.querySelector(".opsBody").inert = false;
+  }
+  actions.drawer = () => {
+    if (mobile.matches) {
+      const open = document.body.classList.toggle("drawer-on");
+      app.querySelector(".opsBody").inert = open;
+      app.querySelector(open ? ".closeRail" : ".bread button").focus();
+    } else app.querySelector(".ops").classList.toggle("compact");
+  };
+  mobile.addEventListener("change", closeDrawer);
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && document.body.classList.contains("drawer-on")) actions.drawer();
+  });
   const button = (act, label, id) => btn(act, label, "", "sm", id);
   const card = (title, body) =>
     '<div class="pvBox stack" style="padding:18px;overflow-wrap:anywhere"><h3>' +
@@ -212,7 +242,7 @@ export async function start({ actions, show, esc, btn, app }) {
       item,
       "resources",
       { kind, version: old?.version || 0 },
-      ["type", "plan"].includes(kind) ? old?.category || "config" : "",
+      ["type", "plan"].includes(kind) ? old?.category || catalogTab : "",
     );
   };
   actions.credit = () =>
@@ -356,6 +386,50 @@ export async function start({ actions, show, esc, btn, app }) {
           esc(p.id) + " " + button("resource", "ویرایش", p.kind + "/" + p.id),
         ),
     );
+  let catalogTab = "config", financeTab = "tx";
+  const tabs = (action, items, selected) => `<div class="types">${items.map(([id,label,glyph]) =>
+    btn(action,label,glyph,id===selected?"selected":"",id,`aria-pressed="${id===selected}"`)).join("")}</div>`;
+  function catalog() {
+    const all = data.products.filter(p=>p.category===catalogTab);
+    const types = all.filter(p=>p.kind==="type"), plans = all.filter(p=>p.kind==="plan");
+    const planRow = p => `<div><div><b>${esc(p.title)}</b><small>${Number(p.days)} روز • ${Number(p.gb)} GB</small></div>
+      <strong>${money(p.price)}</strong>${btn("resource","ویرایش","pencil","sm","plan/"+p.id)}</div>`;
+    const orphan = plans.filter(p=>!types.some(t=>t.id===p.type_id));
+    return tabs("catalogTab",[["config","انواع کانفیگ","network"],["panel","انواع پنل","server"]],catalogTab)+
+      '<div class="actions">'+btn("resource","افزودن نوع","plus","primary sm","type")+btn("resource","پلن جدید","plus","sm","plan")+'</div>'+
+      '<div class="productGrid">'+types.map(t=>{
+        const rows=plans.filter(p=>p.type_id===t.id);
+        return `<section class="sheet product"><div class="chartHead"><h2>${icon(catalogTab==="config"?"network":"server",19)}${esc(t.title)}</h2>
+          <span class="pill">${t.enabled?"فعال":"مخفی"}</span></div><details class="planInfo"><summary>${rows.length} پلن · توضیحات سرویس ${icon("chevron-down",16)}</summary><p>${esc(t.body || "")}</p></details>
+          <div class="productPlans">${rows.map(planRow).join("") || "هنوز پلنی تعریف نشده است."}</div><div class="actions">${btn("addPlan","پلن جدید","plus","sm",t.id)}${btn("resource","ویرایش و قوانین","pencil","sm","type/"+t.id)}</div></section>`;
+      }).join("")+(orphan.length?'<section class="sheet product"><h2>پلن‌های بدون نوع</h2><div class="productPlans">'+orphan.map(planRow).join("")+'</div></section>':"")+(!plans.length&&!types.length?"هنوز نوعی ایجاد نشده است.":"")+"</div>";
+  }
+  actions.catalogTab = id => {catalogTab=id; main.innerHTML=catalog();};
+  actions.addPlan = id => {actions.resource("plan"); document.querySelector('#pvOnline [name="type_id"]').value=id;};
+  let orderStatus="", orderSearch="";
+  const orderStates={pending_review:"در انتظار بررسی",approved:"تأییدشده",rejected:"ردشده",revoked:"لغو تأیید",due:"آماده تحویل"};
+  function orderTable() {
+    const rows=data.orders.filter(o=>(!orderStatus || (orderStatus==="due"?o.state==="approved" && o.delivery==="pending":o.state===orderStatus)) &&
+      [o.id,o.uid,o.invoice.plan.title,o.tracking].some(v=>String(v||"").toLowerCase().includes(orderSearch.toLowerCase())));
+    return table(["سفارش","کاربر","زمان ثبت","مبلغ (تومان)","روش","وضعیت","عملیات"],rows.map(o=>[
+      `<strong>${esc(o.invoice.plan.title)}</strong><small>${esc(o.id)}</small>`,button("person",o.uid,o.uid),
+      date(o.created),Number(o.amount).toLocaleString("en-US"),({card:"کارت‌به‌کارت",crypto:"رمزارز",wallet:"کیف پول"})[o.method] || esc(o.method),
+      (orderStates[o.state] || esc(o.state))+(o.state==="approved" && o.delivery==="pending"?"<small>تحویل نشده</small>":""),
+      btn("orderDetails",o.state==="pending_review"?"بررسی رسید":o.state==="approved"&&o.delivery==="pending"?"تحویل":"جزئیات","scan-line","sm",o.id)
+    ]));
+  }
+  function financePage() {
+    return tabs("finTab",[["tx","تراکنش‌ها","receipt-text"],["card","کارت‌ها","credit-card"],["crypto","کیف پول ارزی","bitcoin"],["coupon","کد تخفیف","ticket-percent"]],financeTab)+
+      (financeTab==="tx"?`<section class="sheet adminList"><div class="filterBar"><label class="field">جستجو<input id="orderSearch" type="search" value="${esc(orderSearch)}" placeholder="نام کاربر، شناسه سفارش یا پیگیری"></label>
+      <label class="field">فیلتر وضعیت<select id="orderStatus"><option value="">همه وضعیت‌ها</option>${Object.entries(orderStates).map(([id,title])=>`<option value="${id}" ${orderStatus===id?"selected":""}>${title}</option>`).join("")}</select></label></div>
+      <div id="orderRows" aria-live="polite">${orderTable()}</div></section>`:resources([financeTab]));
+  }
+  main.addEventListener("input",e=>{
+    if(e.target.id!=="orderSearch" && e.target.id!=="orderStatus") return;
+    if(e.target.id==="orderSearch") orderSearch=e.target.value; else orderStatus=e.target.value;
+    main.querySelector("#orderRows").innerHTML=orderTable();
+  });
+  actions.finTab = id => {financeTab=id; main.innerHTML=financePage();};
   function finance(o) {
     const act = (action, title) =>
       button("financeAction", title, action + "/" + o.id);
@@ -506,52 +580,119 @@ export async function start({ actions, show, esc, btn, app }) {
       location.reload();
     });
   };
+  const widget = (title, body, buttons="") => `<section class="glass panel stack"><div class="row"><h3>${esc(title)}</h3><div class="actions">${buttons}</div></div>${body}</section>`;
+  function settingsPage(crisis) {
+    const settings = { ...defs.settings, ...data.products.find(p=>p.kind==="settings" && p.id==="main") };
+    const toggle = (id,title,sub,reverse=false) => `<label class="switchRow"><div><strong>${title}</strong><p>${sub}</p></div><input name="${id}" type="checkbox" role="switch" ${(reverse?!settings[id]:settings[id])?"checked":""}></label>`;
+    const content = crisis
+      ? widget("کنترل اضطراری",toggle("maintenance","تعمیرات سامانه","دسترسی کاربران تا پایان تعمیرات محدود می‌شود.")+
+          toggle("sales","توقف فروش و تمدید","دسترسی به سرویس‌های قبلی باز می‌ماند.",true)+toggle("registration","توقف ثبت‌نام","ثبت درخواست عضویت جدید متوقف می‌شود.",true))+
+        widget("اطلاعیه سراسری",`<label>سطح پیام<select name="priority">${["info","warning","critical"].map((k,i)=>`<option value="${k}" ${k===settings.priority?"selected":""}>${["اطلاع‌رسانی","هشدار","بحران فوری"][i]}</option>`).join("")}</select></label><label>متن اطلاعیه<textarea name="announcement" maxlength="500">${esc(settings.announcement)}</textarea></label>`)
+      : widget("پرداخت و تحویل",toggle("auto","تحویل خودکار","با خاموش شدن، مدیر سرویس را از بخش مالی تحویل می‌دهد.")+toggle("unique_price","مبلغ یکتای واریز","مبلغ یکتا برای پرداخت کارت‌به‌کارت.")+toggle("observe","بررسی پرداخت رمزارز","تأیید پرداخت از طریق ناظر پیکربندی‌شده انجام می‌شود."))+
+        widget("عضویت و اتصال",toggle("webhook","ارسال وب‌هوک","ارسال رویداد به مقصد مجاز سرور.")+`<label>آستانه هشدار انقضا (روز)<input name="warn" type="number" min="1" max="90" value="${Number(settings.warn)}"></label>`);
+    return `<form id="policyForm" class="stack">${content}<div class="actions">${btn("savePolicy","ذخیره تنظیمات","check","primary",crisis?"crisis":"automation")}</div></form>`;
+  }
+  actions.savePolicy = async mode => {
+    const form=document.querySelector("#policyForm");
+    if (!form.reportValidity()) return;
+    const record = data.products.find(p=>p.kind==="settings" && p.id==="main") || {kind:"settings",id:"main",title:"تنظیمات",version:0};
+    const update={...record};
+    for (const field of form.elements) {
+      if (!field.name) continue;
+      update[field.name] = field.type==="checkbox" ? (["sales","registration"].includes(field.name)?!field.checked:field.checked) :
+        field.type==="number" ? Number(field.value) : field.value;
+    }
+    await api("admin/resources",update);
+    await render();
+  };
+  function lessonManager() {
+    const lessons=data.products.filter(p=>p.kind==="lesson");
+    return `<section class="sheet pvManager"><div class="pvBoxHead"><h2>راهنماهای سایت</h2><small>${lessons.filter(x=>x.enabled).length} منتشرشده از ${lessons.length} آموزش</small>${btn("resource","آموزش جدید","plus","sm primary","lesson")}</div>${lessons.map(x=>
+      `<div class="pvGuideRow">${icon("book-open",24)}<div><b>${esc(x.title)}</b><small>${esc(x.section)} · ${(x.steps||"").split("\n").filter(Boolean).length} مرحله</small></div>
+      <button class="guideStatus ${x.enabled?"on":""}" data-a="lessonToggle" data-id="${esc(x.id)}">${icon(x.enabled?"eye":"eye-off",17)}${x.enabled?"منتشرشده":"پیش‌نویس"}</button>
+      <div class="actions">${btn("lessonView","مشاهده","book-open","sm",x.id)}${btn("resource","ویرایش آموزش","pencil","sm","lesson/"+x.id)}</div></div>`).join("") || "هنوز آموزشی وجود ندارد."}</section>`;
+  }
+  actions.lessonToggle=async id=>{const x=data.products.find(p=>p.kind==="lesson" && p.id===id); await api("admin/resources",{...x,enabled:!x.enabled});await render();};
+  actions.lessonView=id=>{const x=data.products.find(p=>p.kind==="lesson" && p.id===id);show(x.title,"<p>"+esc(x.body)+"</p><ol>"+(x.steps||"").split("\n").filter(Boolean).map(step=>"<li>"+esc(step)+"</li>").join("")+"</ol>");};
+  actions.findAny = () => {
+    show("جستجوی سراسری", '<input id="opsSearch" type="search" aria-label="جستجوی سراسری"><div class="selectionList" id="opsMatches"></div>');
+    const input=document.querySelector("#opsSearch"), results=document.querySelector("#opsMatches");
+    async function search() {
+      const q=input.value.trim();
+      const people=await api("admin/people?q="+encodeURIComponent(q));
+      if (!input.isConnected || input.value.trim()!==q) return;
+      const matches=[
+        ...Object.entries(pages).map(([id,title])=>["ownerPage",id,title]),
+        ...data.services.map(s=>["manage",s.id,s.title]),
+        ...data.orders.map(o=>["orderDetails",o.id,o.invoice.plan.title+" · "+o.id])
+      ].filter(([,id,title])=>(id+" "+title).toLowerCase().includes(q.toLowerCase()));
+      results.innerHTML=[...people.rows.map(p=>["person",p.id,p.fullName+" · "+p.username]),...matches].slice(0,40)
+        .map(([action,id,title])=>btn(action,title,"chevron-left","bare",id)).join("");
+    }
+    input.oninput=()=>search().catch(e=>{results.textContent=e.message;});
+    input.focus(); return search();
+  };
+  actions.orderDetails = id => {
+    const order=data.orders.find(o=>o.id===id);
+    if (order) show("جزئیات سفارش",finance(order));
+  };
+  document.addEventListener("keydown", e=>{
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==="k" && !document.querySelector("dialog[open]")) {
+      e.preventDefault(); app.querySelector("[data-a=findAny]").click();
+    }
+  });
+  let renderVersion = 0;
   async function render() {
+    const version = ++renderVersion;
     const page = Object.hasOwn(pages, location.hash.slice(1))
       ? location.hash.slice(1)
-      : "users";
-    nav.innerHTML = Object.entries(pages)
-      .map(([id, title]) =>
-        btn("ownerPage", title, "", page === id ? "primary sm" : "sm", id),
-      )
-      .join("");
-    const members = app.querySelector("main");
-    if (members) members.hidden = page !== "users";
-    data = await api("data");
+      : "admin";
+    const item = id => `<button data-a="ownerPage" data-id="${id}" title="${modules[id][0]}" ${id===page?'aria-current="page"':''}>${icon(modules[id][1],19)}<span>${pages[id]}</span></button>`;
+    nav.innerHTML = "<small>پیشخوان</small>"+item("admin")+"<small>مدیریت فروش</small>"+["users","services","finance","catalog"].map(item).join("")+"<small>تنظیمات سامانه</small>"+["telegram","lessons","automation","crisis","backup"].map(item).join("");
+    app.querySelector(".opsMain").dataset.section = page;
+    app.querySelector(".pageTop h1").textContent = modules[page][0];
+    const members = app.querySelector("#memberHost");
+    members.hidden = page !== "users";
+    if (page === "users") await ownerPanel();
+    const snapshot = await api("data");
+    if (version !== renderVersion) return;
+    data = snapshot;
+    const heading=app.querySelector(".pageTop");
+    const descriptions={users:"عضویت، دسترسی و اعتبار حساب‌های کاربری",services:"مصرف، انقضا و وضعیت سرویس‌های کاربران",catalog:"تعرفه‌ها، ظرفیت، قوانین و پرسش‌های متداول",finance:"بررسی سفارش‌ها، پرداخت‌ها و روش‌های تسویه",lessons:"ویرایش، ترتیب و وضعیت انتشار راهنماهای سایت",automation:"سیاست عضویت، پرداخت و تحویل سرویس",crisis:"کنترل دسترسی، اطلاع‌رسانی و جبران اختلال",backup:"خروجی داده‌ها و بازگردانی تغییرات",telegram:"تنظیمات اتصال و دسترسی ربات‌ها"};
+    const intro=heading.querySelector("p");
+    intro.className=page==="admin"?"phoneDate":"";
+    intro.textContent=descriptions[page] || new Date().toLocaleDateString("fa-IR-u-nu-latn");
+    heading.querySelector(".actions").innerHTML=page==="admin"?
+      btn("runBackup","ثبت نقطه بازیابی","database-backup","sm")+'<a class="btn primary sm" href="/api/v1/admin/report?download=true&days=7">'+icon("download",17)+'دریافت گزارش</a>':"";
+    if (page==="admin") {
+      const policy=data.products.find(p=>p.kind==="settings") || defs.settings;
+      const limited=policy.maintenance || !policy.sales || !policy.registration;
+      heading.querySelector("h1").insertAdjacentHTML("beforeend",`<button class="systemDot" data-a="ownerPage" data-id="${limited?"crisis":"automation"}"><i class="dot ${limited?"ruby":"mint"}"></i>${limited?"محدودیت فعال":policy.auto?"تحویل خودکار فعال":"تحویل دستی"}</button>`);
+    }
     if (page === "telegram")
-      return renderBots(main, actions, button, card, esc, show);
-    if (page === "admin") return renderReport(main, actions, button, card);
-    op = await api("admin/operations");
+      return renderBots(main, actions, button, icon, esc, show);
+    if (page === "admin") return renderReport(main, actions, icon, esc, show, data);
+    const operations = await api("admin/operations");
+    if (version !== renderVersion) return;
+    op = operations;
     main.innerHTML = {
       users: () =>
         button("credit", "تغییر موجودی", "") +
         button("pendingBatch", "بررسی گروهی 25 درخواست بعدی", "") +
         '<a href="/api/v1/admin/people?download=true">خروجی اعضا</a>',
-      services: () =>
-        list(data.services, (s) =>
-          card(
-            s.title,
-            esc(s.uid) +
-              " · " +
-              date(s.ends) +
-              " · " +
-              s.used / 1e9 +
-              " / " +
-              s.capacity / 1e9 +
-              " GB" +
-              button("manage", "مدیریت", s.id) +
-              button("transfer", "واگذاری", s.id) +
-              button("archiveService", "بایگانی", s.id),
-          ),
-        ),
-      catalog: () => resources(["type", "plan"]),
-      finance: () =>
-        resources(["card", "crypto", "coupon"]) + list(data.orders, finance),
-      lessons: () => resources(["lesson"]),
+      services: () => table(["سرویس","مالک","مصرف / ظرفیت (GB)","اعتبار","وضعیت","عملیات"],data.services.map(s=>[
+        `<strong>${esc(s.title)}</strong><small>${esc(s.id)}</small>`,button("person",s.uid,s.uid),
+        `<div class="traffic"><bdi>${Number(s.used)/1e9} / ${Number(s.capacity)/1e9}</bdi><progress max="${Number(s.capacity)}" value="${Number(s.used)}"></progress></div>`,
+        date(s.ends),s.paused?"تعلیق‌شده":s.ends<=Date.now()/1000?"منقضی":s.used>=s.capacity?"اتمام حجم":"فعال",
+        '<div class="actions tools">'+button("manage","مدیریت",s.id)+button("transfer","واگذاری",s.id)+button("archiveService","بایگانی",s.id)+"</div>"
+      ])),
+      catalog,
+      finance: financePage,
+      lessons: lessonManager,
       crisis: () =>
-        resources(["settings"]) + button("compensate", "جبران گروهی", ""),
+        settingsPage(true) + widget("جبران خسارت همگانی",button("compensate", "جبران گروهی", "")),
       automation: () =>
-        resources(["settings"]) +
+        settingsPage(false) +
         card(
           "تحویل از موجودی",
           button("addStock", "افزودن سرویس آماده", "") +
@@ -562,24 +703,24 @@ export async function start({ actions, show, esc, btn, app }) {
           "تأمین‌کننده و ناظر پرداخت خودکار پیکربندی نشده‌اند.",
         ),
       backup: () =>
-        button("receiptCleanup", "پاک‌سازی تصاویر", "") +
-        button("schedule", "زمان‌بندی", "") +
-        card(
-          "نسخهٔ رمزدار",
-          op.backup
-            ? button("runBackup", "ثبت در صف پشتیبان", "")
-            : "کلید تنظیم نشده است",
-        ) +
-        card("نوبت‌های آینده", op.slots.map(date).join(" · ")) +
-        list(op.jobs, (j) =>
-          card(
-            j.kind,
-            esc(j.state) + " · " + date(j.due) + " · " + esc(j.result || ""),
-          ),
-        ),
+        '<div class="two">'+widget("نسخهٔ رمزدار سرور",op.backup?"کلید پشتیبان تنظیم شده است.":"کلید پشتیبان تنظیم نشده است.")+
+        widget("انتقال داده‌ها",'<div class="actions"><a href="/api/v1/admin/people?download=true">کاربران CSV</a><a href="/api/v1/admin/report?download=true&days=30">گزارش فروش CSV</a></div>')+"</div>"+
+        widget("نقاط بازیابی",list(op.jobs.filter(j=>j.kind==="backup"),j=>card(j.state,date(j.due)+" · "+esc(j.result || ""))),op.backup?btn("runBackup","ساخت نقطه بازیابی","plus","sm accent"):"")+
+        widget("زمان‌بندی",op.slots.map(date).join(" · ") || "خاموش",btn("schedule","زمان‌بندی","calendar-clock","sm"))+
+        widget("نگهداری و پاک‌سازی",btn("receiptCleanup","پاک‌سازی رسیدهای قدیمی","trash-2","accent")),
+
     }[page]();
   }
+  actions.openList = async key => {
+    const [page, filter] = key.split(":");
+    if (page==="finance") { financeTab="tx";orderStatus=filter || "";orderSearch=""; }
+    actions.ownerPage(page);
+    if (page === "users" && ["","pending","approved","rejected","hasService","noService"].includes(filter))
+      await applyMemberFilter(filter);
+  };
   actions.ownerPage = (id) => {
+    document.querySelector("dialog[open]")?.close();
+    closeDrawer();
     location.hash = id;
   };
   addEventListener("hashchange", render);

@@ -9,7 +9,7 @@ export async function start({
   esc,
   show,
   btn,
-  channel,
+  channel, n, kinds, pill, empty, active, dayLeft, serviceStatus,
 }) {
   const data = await api("data");
   const plans = data.products.filter((p) => p.kind === "plan");
@@ -27,12 +27,19 @@ export async function start({
         "</div>"
       : "") + base();
   const groups = data.products.filter((p) => p.kind === "type");
-  db.types = Array.from(new Set(plans.map((p) => p.type_id || p.category))).map(
-    (id) => {
-      const members = plans.filter((p) => (p.type_id || p.category) === id);
-      return { kind: members[0].category, active: true, plans: members };
-    },
-  );
+  const catalog = groups.map(group => ({...group,items:plans.filter(p=>p.type_id===group.id)}));
+  for (const kind of ["config","panel"]) {
+    const items=plans.filter(p=>p.category===kind && !groups.some(g=>g.id===p.type_id));
+    if (items.length) catalog.push({id:"unassigned:"+kind,title:kinds[kind],category:kind,items,enabled:true});
+  }
+  db.types = catalog.map(g=>({
+    id:g.id,kind:g.category,title:g.title,active:g.enabled,description:g.body || "",badge:g.tag,
+    color:"crimson",hex:/^#[0-9a-f]{6}$/i.test(g.color)?g.color:"#ff0000",
+    rules:[...new Set(g.items.map(p=>p.rules).filter(Boolean))],
+    faqs:g.items.filter(p=>p.faq).map(p=>({q:p.title,a:p.faq})),
+    techNotes:g.items.filter(p=>p.body).map(p=>p.body),
+    plans:g.items.map(p=>({...p,name:p.title,oldPrice:p.old_price,capacity:p.gb+" GB"}))
+  }));
   db.services = data.services.map((s) => ({
     ...s,
     name: s.label || s.title,
@@ -68,71 +75,253 @@ export async function start({
     "</div>" +
     body +
     "</div>";
-  Views.plans = (kind, sid = "") =>
-    page(
-      sid ? "تمدید سرویس" : "انتخاب پلن",
-      (groups.some((g) => g.category === kind)
-        ? '<label class="field">نوع سرویس<select id="typeFilter"><option value="">همه</option>' +
-          groups
-            .filter((g) => g.category === kind)
-            .map(
-              (g) =>
-                '<option value="' +
-                esc(g.id) +
-                '">' +
-                esc(g.title) +
-                "</option>",
-            )
-            .join("") +
-          "</select></label>"
-        : "") +
-        list(
-          plans.filter((p) => p.category === kind),
-          (p) =>
-            card(
-              p.title,
-              esc(p.section || "") +
-                " · " +
-                esc(p.tag || "") +
-                "<p>" +
-                esc(p.body) +
-                "</p>" +
-                (p.faq
-                  ? "<details><summary>پرسش‌ها</summary>" +
-                    esc(p.faq) +
-                    "</details>"
-                  : "") +
-                (p.old_price ? "<del>" + money(p.old_price) + "</del>" : "") +
-                "<p>" +
-                p.gb +
-                " GB · " +
-                p.days +
-                " روز · " +
-                money(p.price) +
-                "</p>" +
-                btn(
-                  "checkout",
-                  "انتخاب پلن",
-                  "shopping-cart",
-                  "primary",
-                  p.id + "/" + sid,
-                ),
-            ),
-        ),
+  const picked = {};
+  let selection;
+  actions.pick = id => {
+    picked[selection.kind] = id;
+    document.querySelector("main section").innerHTML=Views.plans(selection.kind,selection.sid);
+  };
+Views.plans = (kind, sid='') => {
+  selection = {kind,sid};
+  const isCfg = kind === 'config',
+    types = db.types.filter((t) => t.kind === kind && t.active),
+    activeType = types.find(t=>t.id===picked[kind]) || types[0];
+  if (!activeType)
+    return (
+      `<div class="page-header"><h2>خرید ${kinds[kind]}</h2>${btn('home', 'بازگشت به صفحه اصلی')}</div>` +
+      empty('در حال حاضر نوع فعالی برای فروش وجود ندارد.')
     );
-  Views.renew = (kind) =>
-    page(
-      "انتخاب سرویس",
-      list(
-        db.services.filter((s) => s.kind === kind && !s.paused),
-        (s) =>
-          card(
-            s.name,
-            date(s.ends) +
-              btn("renewOnline", "تمدید", "repeat-2", "primary", s.id),
-          ),
-      ),
-    );
+  const accentHex = activeType.hex,
+    selId = activeType.id;
+  return `          <div class="page-header">
+            <div>
+              <h2 style="font-size:22px;font-weight:900;">${isCfg ? 'خرید کانفیگ اختصاصی' : 'خرید پنل نمایندگی و سازمانی'}</h2>
+              <p style="font-size:13px;color:var(--text-secondary);">ابتدا نوع سرویس مورد نظر را انتخاب کنید و توضیحات و پلن‌های آن را ببینید</p>
+            </div>
+            <button class="btn btn-glass" data-a="home">بازگشت به صفحه اصلی</button>
+          </div>
+
+          <!-- Step 1: Multi-Type Selector -->
+          <div class="type-selector-grid">
+            ${types
+              .map((t) => {
+                const hex = t.hex;
+                return `
+                <button type="button" class="glass type-tab-card ${t.id === selId ? 'active' : ''}" style="--type-color:${hex};" data-a="pick" data-id="${t.id}" aria-pressed="${t.id === selId}">
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                    ${t.badge ? pill(t.badge, t.color) : '<span></span>'}
+                    <span style="font-size:12px;color:var(--text-muted);" class="tabular">${n(t.plans.length)} پلن</span>
+                  </div>
+                  <div style="font-size:15.5px;font-weight:800;">${esc(t.title)}</div>
+                </button>
+              `;
+              })
+              .join('')}
+          </div>
+
+          <!-- Dedicated Category Showcase Banner (Full Description + Features) -->
+          <div class="glass category-banner" style="--type-color:${accentHex};">
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:8px;">
+              <h3 style="font-size:18px;font-weight:900;color:#fff;">${esc(activeType.title)}</h3>
+              ${activeType.badge ? pill(activeType.badge, activeType.color) : ''}
+            </div>
+            <p style="font-size:13.5px;color:var(--text-secondary);line-height:1.8;">${esc(activeType.description)}</p>
+            <div class="feature-pills">
+              ${(activeType.features || []).map((f) => `<span class="feature-pill"><span style="color:${accentHex};">✦</span> ${esc(f)}</span>`).join('')}
+            </div>
+          </div>
+
+          <!-- Step 2: Sub-Plans Grid -->
+          ${
+            !activeType.plans.length
+              ? empty('فعلاً پلنی برای این نوع نداریم.')
+              : `<div class="plans-grid stagger">
+            ${activeType.plans
+              .map(
+                (p) => `
+              <div class="glass neon-border-spin ${p.tag ? 'always-glow' : ''} spotlight plan-card" style="--card-accent:${accentHex};">
+                <div>
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+                    <strong style="font-size:17px;">${esc(p.name)}</strong>
+                    ${p.tag ? `<span class="pill pill-${activeType.color}">${esc(p.tag)}</span>` : ''}
+                  </div>
+                  <div class="price-wrap">
+                    <span class="price-now tabular">${n(p.price)}</span>
+                    <span class="price-unit">تومان</span>
+                    ${p.oldPrice ? `<span class="price-old tabular">${n(p.oldPrice)}</span>` : ''}
+                  </div>
+                  <ul class="spec-list">
+                    <li><span>مدت اعتبار</span><strong class="tabular">${n(p.days)} روز</strong></li>
+                    <li><span>ظرفیت / حجم</span><strong class="tabular">${esc(p.capacity)}</strong></li>
+                    <li><span>تحویل سرویس</span><strong style="color:var(--neon-emerald);">${db.settings.auto ? 'پس از تأیید مالی' : 'توسط مدیر'}</strong></li>
+                  </ul>
+                </div>
+                <button class="btn ${p.tag ? 'btn-primary' : 'btn-glass'} btn-full" data-a="checkout" data-id="${esc(p.id)}/${esc(sid)}" ${db.settings.freeze ? 'disabled' : ''}>انتخاب و پرداخت</button>
+              </div>
+            `,
+              )
+              .join('')}
+          </div>`
+          }
+
+          <!-- Step 3: Dedicated Usage Rules, Technical Specs, Important Notice & FAQ -->
+          <div class="policy-section">
+            <div class="policy-header">
+              <div>
+                <h3 style="font-size:18.5px;font-weight:900;">توضیحات تکمیلی، قوانین استفاده و شرایط سرویس</h3>
+                <p style="font-size:12.5px;color:var(--text-secondary);margin-top:2px;">لطفاً پیش از نهایی کردن خرید، قوانین و نکات فنی مربوط به این دسته‌بندی را مطالعه فرمایید</p>
+              </div>
+              <span class="pill pill-${activeType.color}">${esc(activeType.title)}</span>
+            </div>
+
+            <div class="policy-grid">
+              <!-- Usage Rules & Policy -->
+              <div class="glass policy-card">
+                <div class="policy-card-title">
+                  <div class="policy-icon" style="background:var(--neon-crimson-soft);color:var(--neon-crimson);border:1px solid rgba(255,0,0,0.35);">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                  </div>
+                  <span>قوانین و شرایط استفاده</span>
+                </div>
+                <ul class="policy-list">
+                  ${(activeType.rules || [])
+                    .map(
+                      (r, i) => `
+                    <li>
+                      <span class="policy-bullet" style="background:var(--neon-crimson-soft);color:var(--neon-crimson);">${n(i + 1)}</span>
+                      <span>${esc(r)}</span>
+                    </li>
+                  `,
+                    )
+                    .join('')}
+                </ul>
+              </div>
+
+              <!-- Technical Specs, Delivery & Support -->
+              <div class="glass policy-card">
+                <div class="policy-card-title">
+                  <div class="policy-icon" style="background:var(--neon-cyan-soft);color:var(--neon-cyan);border:1px solid rgba(0,229,255,0.35);">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                  </div>
+                  <span>توضیحات فنی، تحویل و پشتیبانی</span>
+                </div>
+                <ul class="policy-list">
+                  ${(activeType.techNotes || [])
+                    .map(
+                      (n) => `
+                    <li>
+                      <span class="policy-bullet" style="background:var(--neon-cyan-soft);color:var(--neon-cyan);">✓</span>
+                      <span>${esc(n)}</span>
+                    </li>
+                  `,
+                    )
+                    .join('')}
+                </ul>
+              </div>
+            </div>
+
+            ${
+              activeType.importantNotice
+                ? `
+              <div class="notice-callout">
+                <div style="color:var(--neon-amber);flex-shrink:0;margin-top:2px;">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                </div>
+                <div style="font-size:13px;color:var(--text-primary);line-height:1.8;">${esc(activeType.importantNotice)}</div>
+              </div>
+            `
+                : ''
+            }
+
+            ${
+              activeType.faqs && activeType.faqs.length
+                ? `
+              <div class="glass faq-box">
+                <div style="font-size:14.5px;font-weight:800;margin-bottom:8px;color:var(--text-primary);">پاسخ به سوالات متداول این سرویس</div>
+                ${activeType.faqs
+                  .map(
+                    (f, idx) => `
+                  <div class="faq-item ${idx === 0 ? 'open' : ''}">
+                    <button class="faq-q" data-a="faqToggle" aria-expanded="${idx === 0}">
+                      <span>${esc(f.q)}</span>
+                      <span class="faq-arrow">▼</span>
+                    </button>
+                    <div class="faq-a">${esc(f.a)}</div>
+                  </div>
+                `,
+                  )
+                  .join('')}
+              </div>
+            `
+                : ''
+            }
+          </div>`;
+};
+actions.faqToggle = (_, el) => el.setAttribute('aria-expanded', el.parentElement.classList.toggle('open'));
+Views.renew = (kind) => {
+  const isCfg = kind === 'config',
+    list = db.services.filter((s) => s.kind === kind),
+    alertDays = db.settings.warn;
+  return `          <div class="page-header">
+            <div>
+              <h2 style="font-size:22px;font-weight:900;">${isCfg ? 'تمدید کانفیگ‌های من' : 'تمدید پنل‌های من'}</h2>
+              <p style="font-size:13px;color:var(--text-secondary);">فقط سرویس‌هایی که قبلاً در حساب شما خریداری شده‌اند نمایش داده می‌شوند</p>
+            </div>
+            <button class="btn btn-glass" data-a="home">بازگشت به صفحه اصلی</button>
+          </div>
+
+          ${
+            !list.length
+              ? `
+            <div class="glass" style="padding:48px 24px;text-align:center;max-width:480px;margin:24px auto;">
+              <h3 style="margin-bottom:8px;">هنوز ${isCfg ? 'کانفیگی' : 'پنلی'} خریداری نکرده‌اید</h3>
+              <p style="font-size:13px;color:var(--text-secondary);margin-bottom:20px;">برای شروع، اولین سرویس خود را از بخش خرید انتخاب کنید.</p>
+              <button class="btn btn-primary" data-a="go" data-id="${kind}">رفتن به بخش خرید</button>
+            </div>
+          `
+              : `
+            <div class="owned-grid stagger">
+              ${list
+                .map((s) => {
+                  const daysLeft = dayLeft(s),
+                    isExp = daysLeft <= alertDays,
+                    type = db.types.find(t=>t.kind===s.kind && t.plans.length), plan = type?.plans.find(p=>p.id===s.planId);
+                  const usedPct = Math.min(100, Math.round((s.usedGb / s.totalGb) * 100));
+                  const remGb = Math.max(0, s.totalGb - s.usedGb);
+                  return `
+                  <div class="glass spotlight" style="padding:22px;display:flex;flex-direction:column;justify-content:space-between;">
+                    <div>
+                      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                        <strong style="font-size:16.5px;overflow-wrap:anywhere">${esc(s.label || s.title)}</strong>
+                        ${active(s) && isExp ? pill('نزدیک انقضا', 'amber') : serviceStatus(s)}
+                      </div>
+                      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;font-size:11.5px;color:var(--text-secondary);">
+                        ${s.label ? `<span>${esc(s.name)}</span>` : ''}<span class="pill pill-cyan">${esc(kinds[s.kind])}</span>
+                        <span class="mono" style="padding:4px 8px;background:var(--bg-input);border-radius:6px;">${esc(s.id)}</span><span class="service-location">${esc(s.location || "")}</span>
+                        ${btn('pvService', 'نام دلخواه', 'pencil', 'sm', s.id)}
+                      </div>
+                      <div style="margin-bottom:12px;font-size:12.5px;">
+                        <div style="display:flex;justify-content:space-between;"><span>ترافیک باقی‌مانده</span><strong class="tabular">${n(remGb)} از ${n(s.totalGb)} GB</strong></div>
+                        <div class="prog-track"><div class="prog-fill" style="width:${100 - usedPct}%;background:${usedPct > 80 ? 'var(--neon-amber)' : 'var(--neon-cyan)'};"></div></div>
+                      </div>
+                      <div style="margin-bottom:18px;font-size:12.5px;">
+                        <div style="display:flex;justify-content:space-between;"><span>زمان باقی‌مانده</span><strong class="tabular" style="color:${isExp ? 'var(--neon-amber)' : '#fff'};">${n(daysLeft)} روز</strong></div>
+                        <div class="prog-track"><div class="prog-fill" style="width:${Math.min(100, (daysLeft * 100) / (plan?.days || 30))}%;background:${isExp ? 'var(--neon-amber)' : 'var(--neon-emerald)'};"></div></div>
+                      </div>
+                    </div>
+                    <div style="display:flex;gap:8px;">
+                      <button class="btn btn-primary btn-sm" style="flex:1;" data-a="renewOnline" data-id="${s.id}" ${db.settings.freeze || s.status === 'suspended' || !type?.active ? 'disabled' : ''}>${type?.active ? 'تمدید سرویس' : 'پلن غیرفعال'}</button>
+                      <button class="btn btn-glass btn-sm" data-a="reveal" data-id="${s.id}" ${active(s) ? '' : 'disabled'}>اطلاعات / QR</button>
+                    </div>
+                  </div>
+                `;
+                })
+                .join('')}
+            </div>
+          `
+          }`;
+};
+
   actions.renewOnline = (id) => {
     document.querySelector("main section").innerHTML = Views.plans(
       db.services.find((s) => s.id === id).kind,
@@ -174,17 +363,6 @@ export async function start({
     Router.go(id);
   };
   document.addEventListener("input", (e) => {
-    if (e.target.id === "typeFilter") {
-      for (const button of document.querySelectorAll(
-        "article [data-a=checkout]",
-      )) {
-        const plan = plans.find(
-          (p) => p.id === button.dataset.id.split("/")[0],
-        );
-        button.closest("article").hidden =
-          !!e.target.value && plan.type_id !== e.target.value;
-      }
-    }
     if (e.target.id === "findGuideOnline")
       document
         .querySelectorAll("dialog article")
@@ -329,35 +507,31 @@ export async function start({
     const [plan, service] = key.split("/");
     const p = plans.find((x) => x.id === plan);
     const idem = crypto.randomUUID();
-    const options = data.products
-      .filter((x) => ["card", "crypto"].includes(x.kind))
-      .map(
-        (x) =>
-          '<option value="' +
-          x.kind +
-          "/" +
-          x.id +
-          '">' +
-          esc(x.title) +
-          "</option>",
-      )
-      .join("");
-    show(
-      p.title,
-      form(
-        "<p>" +
-          money(p.price) +
-          '</p><select name="method"><option value="wallet/">کیف پول</option>' +
-          options +
-          "</select>" +
-          fields([["coupon", "کد تخفیف"]], esc) +
-          '<label><input type="checkbox" required> پذیرش قوانین ' +
-          esc(p.rules) +
-          "</label>",
-      ),
-    );
-    bindModal(async (f) => {
-      const [method, destination] = f.get("method").split("/");
+    const destinations = data.products.filter(x=>x.kind==="card" || x.kind==="crypto");
+    const methods = [["card","کارت‌به‌کارت","credit-card"],["crypto","رمزارز","bitcoin"],["wallet","کیف پول","wallet"]];
+    let method=destinations.some(x=>x.kind==="card")?"card":destinations.some(x=>x.kind==="crypto")?"crypto":"wallet";
+    show(service?"تمدید سرویس":"تکمیل سفارش",form(
+      `<div class="row"><h3>${esc(p.title)}</h3>${pill(n(p.days)+" روز · "+n(p.gb)+" گیگ","cyan")}</div>
+      <div class="row"><span>قیمت پلن</span><strong>${money(p.price)}</strong></div>
+      <div class="actions coupon">${fields([["coupon","کد تخفیف"]],esc)}</div>
+      <div class="types payTabs">${methods.map(([id,label,glyph])=>btn("paymentMethod",label,glyph,"",id,id!=="wallet"&&!destinations.some(x=>x.kind===id)?"disabled":"")).join("")}</div>
+      <div class="bill stack"></div><div class="method stack"></div>
+      <details><summary>قوانین این سرویس</summary><p>${esc(p.rules)}</p></details>
+      <label><input type="checkbox" required> قوانین و شرایط استفاده را مطالعه کرده و می‌پذیرم.</label>`),true);
+    actions.paymentMethod = id => {
+      method=id;
+      const host=document.querySelector("#pvOnline");
+      host.querySelectorAll(".payTabs button").forEach(el=>{
+        const on=el.dataset.id===id;
+        el.classList.toggle("selected",on);el.setAttribute("aria-pressed",on);
+      });
+      host.querySelector(".method").innerHTML=id==="wallet"?'<p>موجودی کیف پول · '+money(subject.wallet)+'</p>':
+        '<label class="field">مقصد پرداخت<select name="destination">'+destinations.filter(x=>x.kind===id)
+          .map(x=>`<option value="${esc(x.id)}">${esc(x.title)}</option>`).join("")+"</select></label>";
+    };
+    actions.paymentMethod(method);
+    bindModal(async f => {
+      const destination=f.get("destination") || "";
       const o = await api("quotes", {
         plan,
         service: service || null,

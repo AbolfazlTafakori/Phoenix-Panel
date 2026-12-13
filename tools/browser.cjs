@@ -65,6 +65,7 @@ const server = spawn(
       await p.click("form button[type=submit]");
     };
     await login(owner, "owner");
+    await owner.locator(".railNav [data-id=users]").click();
     await owner.locator("#memberRows").waitFor();
     for (const username of ["member", "owner"]) {
       const p = username === "owner" ? owner : await browser.newPage();
@@ -121,8 +122,10 @@ const server = spawn(
         await p.locator(".ordersWrap").waitFor();
         await click("home");
         await click("go", "config");
-        await click("checkout");
-        await p.selectOption("#pvOnline select", "card/card");
+        await p.locator(".type-tab-card.active").waitFor();
+        await p.locator(".plan-card [data-a=checkout]").first().click();
+        await click("paymentMethod","card");
+        await p.selectOption("#pvOnline select","card");
         await p.check("#pvOnline input[type=checkbox]");
         await p.click("#pvOnline button[type=submit]");
         await p.locator("input[name=tracking]").waitFor();
@@ -178,20 +181,27 @@ const server = spawn(
         await widths(p, "owner");
         await click("ownerPage", "telegram");
         await p.locator("[data-a=botTab]").first().waitFor();
+        await click("botTab","sales");
         await widths(p, "salesBot");
         await click("botTab", "backup");
         await widths(p, "backupBot");
         await click("ownerPage", "admin");
-        await p.locator("section svg:has(polyline) circle").first().waitFor();
-        await click("plotStyle");
-        await p.locator("section svg rect:has(title)").first().waitFor();
-        await click("metric");
+        await p.locator("#chartCard .dataLine").waitFor();
+        await require("./compare-owner.cjs")(browser,p);
+        await click("plotStyle", "bar");
+        await p.locator("#chartCard .salesBar:not([height='0'])").first().waitFor();
+        await p.locator("#chartKind").selectOption("count");
+        for (const [section,selector] of [["services",".opsMain[data-section=services] #ownerContent > :first-child"],["lessons",".pvManager"],["automation","#policyForm"],["crisis","#policyForm"],["backup","#ownerContent .glass"]]) {
+          await click("ownerPage",section);
+          await p.locator(selector).first().waitFor();
+        }
         await click("ownerPage", "catalog");
         await click("resource", "plan");
         await p.locator("#pvOnline").waitFor();
         await p.keyboard.press("Escape");
         await click("ownerPage", "finance");
         for (const phase of ["approve", "deliver"]) {
+          await click("orderDetails", global.cardOrder);
           await p
             .locator('[data-id="' + phase + "/" + global.cardOrder + '"]')
             .first()
@@ -217,6 +227,6 @@ const server = spawn(
     server.kill();
   }
 })().catch((e) => {
-  console.error(e.message.slice(0, 500));
+  console.error(e.message.slice(0, 2000));
   process.exitCode = 1;
 });

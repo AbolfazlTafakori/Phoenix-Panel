@@ -39,8 +39,8 @@ if [[ ! -e "$dest" && ! -L "$dest" ]]; then
   echo 'DIGEST' > "$stage/project/.phoenix-package"
   mv -Tn -- "$stage/project" "$dest"
 fi
-if [[ -f "$dest/.phoenix-package" && ( $(cat "$dest/.phoenix-package") =~ ^(8afbe85a1e9ff376890f648a66667c2c59a7b901a11a5ab9c6aa93eb25e974d1|76eb86b4c8d96f085d0b6ecd8f5816036a0c6974c1abf9ccac362c72a31e87fa|3596b8f2a70a78d6beec5e9ba6dc68b041e61b245e8d3afe548646b74dc779c5)$ || ( ! -e "$dest/.env" && $(cat "$dest/.phoenix-package") =~ ^(5e20e03af138033f300aff4db2070f6451306688ec0b77aeeba43f60c98b9085|c5c75009bde44f84ee005820deb484a333f249d0b4bf7be4f4d512091cea7947)$ ) ) ]]; then
-  for item in scripts/phoenix-verify tools/install_config.py; do
+if [[ -f "$dest/.phoenix-package" && ( $(cat "$dest/.phoenix-package") =~ ^(01908f30841c8b13cd55c2ed3dd12b133f8632a3b9f9308ac58c713fa339f77a|8afbe85a1e9ff376890f648a66667c2c59a7b901a11a5ab9c6aa93eb25e974d1|76eb86b4c8d96f085d0b6ecd8f5816036a0c6974c1abf9ccac362c72a31e87fa|3596b8f2a70a78d6beec5e9ba6dc68b041e61b245e8d3afe548646b74dc779c5)$ || ( ! -e "$dest/.env" && $(cat "$dest/.phoenix-package") =~ ^(5e20e03af138033f300aff4db2070f6451306688ec0b77aeeba43f60c98b9085|c5c75009bde44f84ee005820deb484a333f249d0b4bf7be4f4d512091cea7947)$ ) ) ]]; then
+  for item in scripts/phoenix-verify tools/install_config.py backend/management.py backend/owner.html frontend/owner.js frontend/reports.js frontend/bots.js frontend/member.js backend/private.html; do
     tar -xOzf "$stage/package.tar.gz" "$item" > "$stage/update"
     mv -fT -- "$stage/update" "$dest/$item"
   done

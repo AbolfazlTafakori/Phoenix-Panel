@@ -39,7 +39,8 @@ const labels = {observe:"بررسی با ناظر رمزارز",asset:"شناس�
   id: "شناسه",
   title: "عنوان",
   price: "قیمت یا نرخ تومان",
-  days: "مدت روز",
+  days: "مدت (روز؛ 0 برای پنل نامحدود)",
+  user_limit: "سقف کاربر پنل (0 نامحدود)",
   gb: "حجم GB",
   percent: "درصد",
   limit: "حد مصرف",
@@ -72,6 +73,7 @@ const defs = {
     price: 0,
     days: 30,
     gb: 1,
+    user_limit: 0,
     body: "",
     rules: "1",
   },
@@ -236,7 +238,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
     if (!id.value) id.value = crypto.randomUUID();
     id.readOnly = true;
     const groups = kind === "plan" ? [
-      ["مشخصات پلن", ["title", "category", "type_id", "days", "gb", "price", "enabled"]],
+      ["مشخصات پلن", ["title", "category", "type_id", "days", "gb", "user_limit", "price", "enabled"]],
       ["نمایش و قوانین", ["old_price", "position", "tag", "section", "body", "faq", "rules", "id"]],
     ] : [
       ["مشخصات سرویس", ["title", "category", "tag", "body", "enabled"]],
@@ -254,7 +256,12 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       };
       populate(category);
       select.value = defaults.type_id;
-      control("category").onchange = e => populate(e.target.value);
+      const limitField = control("user_limit").closest("label");
+      limitField.hidden = category !== "panel";
+      control("category").onchange = e => {
+        populate(e.target.value);
+        limitField.hidden = e.target.value !== "panel";
+      };
     } else {
       control("color").type = "color";
     }
@@ -290,6 +297,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       enabled: true,
       ...defs[kind],
     };
+    if (kind === "plan" && catalogTab === "panel") item.days = 0;
     if (old) for (const k in item) item[k] = old[k] ?? item[k];
     edit(
       types[kind],
@@ -372,7 +380,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
         list(orders, (o) =>
           card(o.invoice.plan.title, money(o.amount) + " · " + date(o.created)),
         ) +
-        list(services, (s) => card(s.title, date(s.ends))) +
+        list(services, (s) => card(s.title, (s.ends ? date(s.ends) : "نامحدود"))) +
         list(p.ledger, (l) => card(l.reason, money(l.delta))) +
         button("editMember", "ویرایش حساب", id),
     );
@@ -446,7 +454,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
   function catalog() {
     const all = data.products.filter(p=>p.category===catalogTab);
     const types = all.filter(p=>p.kind==="type"), plans = all.filter(p=>p.kind==="plan");
-    const planRow = p => `<div><div><b>${esc(p.title)}</b><small>${Number(p.days)} روز · ${Number(p.gb)} GB · ${p.enabled ? "فعال" : "غیرفعال"}</small></div>
+    const planRow = p => `<div><div><b>${esc(p.title)}</b><small>${p.days ? Number(p.days)+" روز" : "زمان نامحدود"}${p.category==="panel" ? " · "+(p.user_limit || "نامحدود")+" کاربر" : ""} · ${Number(p.gb)} GB · ${p.enabled ? "فعال" : "غیرفعال"}</small></div>
       <p class="planDescription">${esc(p.body || "")}</p><strong>${money(p.price)}</strong>${btn("resource","ویرایش","pencil","sm","plan/"+p.id)}</div>`;
     const orphan = plans.filter(p=>!types.some(t=>t.id===p.type_id));
     return tabs("catalogTab",[["config","انواع کانفیگ","network"],["panel","انواع پنل","server"]],catalogTab)+
@@ -699,12 +707,16 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
     show("افزودن پنل ادمین W-UI",form(fields([["title","نام پنل"],["url","آدرس HTTPS پنل ادمین با مسیر اختصاصی","url"],["token","توکن اپراتور (wuo_)","password"]],esc)));
     bindModal(async f=>{await api("admin/panels",Object.fromEntries(f));location.reload();});
   };
+  actions.resellerAccess = panel => {
+    show("دسترسی نمایندگان W-UI",form(fields([["username","نام کاربری ادمین W-UI"],["password","رمز ادمین W-UI","password"]],esc)));
+    bindModal(async f=>{await api("admin/panels/"+encodeURIComponent(panel)+"/reseller-access",Object.fromEntries(f));location.reload();});
+  };
   actions.bindWui = async panel => {
     const servers=await api("admin/panels/"+encodeURIComponent(panel)+"/servers");
     const plans=data.products.filter(p=>p.kind==="plan" && p.enabled);
     if (!servers.length || !plans.length) return show("اتصال پلن","یک پلن فعال در کاتالوگ و یک سرور اختصاص‌یافته به اپراتور لازم است.");
     const select=(key,label,rows)=>`<label class="field">${label}<select name="${key}">${rows.map(([id,text])=>`<option value="${esc(String(id))}">${esc(text)}</option>`).join("")}</select></label>`;
-    show("اتصال پلن به سرور",form(select("plan","پلن فروش",plans.map(p=>[p.id,p.title]))+select("tunnel","سرور اپراتور",servers.map(r=>[r.id,r.name+" · "+r.status]))));
+    show("اتصال پلن به سرور",form(select("plan","پلن فروش",plans.map(p=>[p.id,(data.products.find(t=>t.kind==="type" && t.id===p.type_id)?.title || "")+" · "+p.title]))+select("tunnel","سرور اپراتور",servers.map(r=>[r.id,r.name+" · "+r.status]))));
     bindModal(async f=>{await api("admin/panel-binding",{panel,plan:f.get("plan"),tunnel:Number(f.get("tunnel"))});location.reload();});
   };
   let renderVersion = 0;
@@ -747,7 +759,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       const plans=data.products.filter(p=>p.kind==="plan");
       main.innerHTML=widget("اتصال پنل ادمین W-UI",btn("addWui","افزودن پنل","plus","sm primary"))+
         connections.panels.map(panel=>widget(panel.title,connections.bindings.filter(b=>b.panel===panel.id).map(b=>esc(plans.find(p=>p.id===b.plan)?.title || b.plan)+" · سرور "+Number(b.tunnel)).join("<br>"),
-        btn("bindWui","اتصال پلن به سرور","server","sm",panel.id))).join("");
+        btn("resellerAccess","دسترسی نمایندگان","key","sm",panel.id)+btn("bindWui","اتصال پلن به سرور","server","sm",panel.id))).join("");
       return;
     }
     main.innerHTML = {
@@ -757,8 +769,8 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
         '<a href="/api/v1/admin/people?download=true">خروجی اعضا</a>',
       services: () => table(["سرویس","مالک","مصرف / ظرفیت (GB)","اعتبار","وضعیت","عملیات"],data.services.map(s=>[
         `<strong>${esc(s.title)}</strong><small>${esc(s.id)}</small>`,button("person",s.uid,s.uid),
-        `<div class="traffic"><bdi>${Number(s.used)/1e9} / ${Number(s.capacity)/1e9}</bdi><progress max="${Number(s.capacity)}" value="${Number(s.used)}"></progress></div>`,
-        date(s.ends),s.paused?"تعلیق‌شده":s.ends<=Date.now()/1000?"منقضی":s.used>=s.capacity?"اتمام حجم":"فعال",
+        `<div class="traffic"><bdi>${Number(s.used)/(s.bytes_per_gb || 1e9)} / ${Number(s.capacity)/(s.bytes_per_gb || 1e9)}</bdi><progress max="${Number(s.capacity)}" value="${Number(s.used)}"></progress></div>`,
+        (s.ends ? date(s.ends) : "نامحدود"),s.paused?"تعلیق‌شده":s.ends>0 && s.ends<=Date.now()/1000?"منقضی":s.used>=s.capacity?"اتمام حجم":"فعال",
         '<div class="actions tools">'+button("manage","مدیریت",s.id)+button("transfer","واگذاری",s.id)+button("archiveService","بایگانی",s.id)+"</div>"
       ])),
       catalog,

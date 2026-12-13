@@ -131,7 +131,8 @@ class Resource(Input):
     enabled: bool = True
     category: Literal["config", "panel"] = "config"
     price: int = Field(default=0, ge=0, le=10**14)
-    days: int = Field(default=30, gt=0, le=3650)
+    user_limit: int = Field(default=0, ge=0, le=1000000)
+    days: int = Field(default=30, ge=0, le=3650)
     gb: int = Field(default=1, gt=0, le=10**6)
     percent: int = Field(default=0, ge=0, le=100)
     limit: int = Field(default=1, gt=0, le=10**7)
@@ -268,6 +269,8 @@ def save(d: Resource, request: Request):
             (json.loads(previous[0]).get("version", 0) if previous else 0) == d.version,
             "نسخه تغییر کرده است. صفحه را تازه کنید.",
         )
+        check(d.kind != "plan" or d.category == "panel" or d.days > 0,
+              "مدت کانفیگ باید مثبت باشد.")
         d.version += 1
         if d.kind == "plan" and d.type_id:
             parent = c.execute(
@@ -311,6 +314,11 @@ def save(d: Resource, request: Request):
             from catalog_samples import starter_plans
 
             for sample in starter_plans(d.id, d.category):
+                if d.category == "panel":
+                    sample.update(days=0, user_limit=0, section=d.title,
+                                  body=f"{sample['gb']} گیگابایت برای پنل {d.title}",
+                                  rules="تمدید فقط سهمیه حجم را افزایش می‌دهد.",
+                                  faq="زمان و تعداد کاربر این پلن نامحدود است.")
                 plan = Resource(**sample)
                 c.execute("INSERT INTO resource VALUES(?,?,?,?)",
                           ("plan", plan.id, plan.model_dump_json(), 0))
@@ -350,16 +358,26 @@ def quote(d: Quote, request: Request):
         check(settings(c).get("sales", True), "فروش متوقف است.")
         plan = resource(c, "plan", d.plan)
         binding = c.execute("SELECT panel,tunnel FROM wui_plan WHERE plan=?", (d.plan,)).fetchone()
+        if plan["category"] == "panel":
+            check(binding, "ابتدا پلن پنل را به ادمین W-UI و سرور نماینده متصل کنید.")
         if binding:
+            if plan["category"] == "panel":
+                from wui import client_for
+                check(client_for(c, binding["panel"]).admin, "دسترسی ساخت نماینده برای این پنل تنظیم نشده است.")
+                plan.update(wui_reseller=True, buyer_name=c.execute(
+                    "SELECT username FROM member WHERE id=?", (uid,)).fetchone()[0])
             plan.update(wui_panel=binding["panel"], wui_tunnel=binding["tunnel"])
             check(settings(c).get("auto"), "تحویل خودکار این پلن فعال نیست.")
         check(d.rules == plan["rules"])
         if d.service:
             compatible(c, uid, d.service, plan)
-            previous_panel = c.execute("SELECT provider FROM provider_service WHERE service_id=?", (d.service,)).fetchone()
+            previous_panel = c.execute("SELECT provider,external_id FROM provider_service WHERE service_id=?", (d.service,)).fetchone()
             if binding or (previous_panel and previous_panel[0].startswith("wui:")):
                 check(binding and previous_panel and previous_panel[0] == "wui:" + binding["panel"],
                       "پلن تمدید باید از همان پنل سرویس باشد.")
+                if plan.get("wui_reseller"):
+                    check(previous_panel["external_id"].startswith("reseller:"),
+                          "سرویس قدیمی به مشتری W-UI وصل است؛ پیش از شارژ، اتصال نماینده را بررسی کنید.")
                 check(not c.execute("SELECT 1 FROM sale WHERE requested=? AND (state IN ('quoted','pending_review') OR (state='approved' AND delivery!='delivered'))",
                                     (d.service,)).fetchone(), "درخواست تمدید قبلی هنوز نهایی نشده است.")
         discount = 0
@@ -607,6 +625,8 @@ def decide(id: str, d: Decision, request: Request):
             message = "تأیید پرداخت لغو شد."
         else:
             check(r["state"] == "approved" and r["delivery"] == "pending")
+            check(not json.loads(r["snapshot"])["plan"].get("wui_panel"),
+                  "این سفارش باید با تأیید W-UI تحویل شود.")
             deliver(c, r, d.credential)
             message = "سرویس تحویل شد."
         audit(c, admin, d.action, id)
@@ -624,13 +644,15 @@ def deliver(c, r, credential):
     )
     plan = json.loads(r["snapshot"])["plan"]
     days = plan["days"] * 86400
-    capacity = plan["gb"] * 10**9
+    unit = 1024**3 if plan.get("wui_reseller") else 10**9
+    capacity = plan["gb"] * unit
     sid = r["requested"]
     if sid:
         s = compatible(c, uid, sid, plan)
         c.execute(
             "UPDATE service SET ends=?,capacity=capacity+? WHERE id=?",
-            (max(now(), s["ends"]) + days, capacity, sid),
+            (s["ends"] if plan["category"] == "panel" else max(now(), s["ends"]) + days,
+             plan["gb"] * s["bytes_per_gb"], sid),
         )
     else:
         check(
@@ -639,15 +661,15 @@ def deliver(c, r, credential):
         )
         sid = key()
         c.execute(
-            "INSERT INTO service(id,uid,kind,title,credential,ends,capacity) VALUES(?,?,?,?,?,?,?)",
+            "INSERT INTO service(id,uid,kind,title,credential,ends,capacity,bytes_per_gb) VALUES(?,?,?,?,?,?,?,?)",
             (
                 sid,
                 uid,
                 plan["category"],
                 plan["title"],
                 cipher().encrypt(credential.encode()).decode(),
-                now() + days,
-                capacity,
+                now() + days if days else 0,
+                capacity, unit,
             ),
         )
     c.execute(
@@ -693,7 +715,7 @@ def payment_qr(id: str, request: Request):
 def secret(id: str, request: Request, qr: bool = False):
     with conn() as c:
         s = service(c, actor(c, request), id)
-        check(not s["paused"] and s["ends"] > now() and s["used"] < s["capacity"])
+        check(not s["paused"] and (s["ends"] == 0 or s["ends"] > now()) and s["used"] < s["capacity"])
         value = cipher().decrypt(s["credential"].encode()).decode()
     if qr:
         buf = io.BytesIO()
@@ -721,8 +743,8 @@ def manage(id: str, d: Manage, request: Request):
         admin = actor(c, request, True, True)
         check(
             c.execute(
-                "UPDATE service SET paused=?,ends=ends+?,capacity=capacity+?,used=? WHERE id=? AND archived=0",
-                (int(d.paused), d.days * 86400, d.gb * 10**9, d.used, id),
+                "UPDATE service SET paused=?,ends=CASE WHEN ends=0 THEN 0 ELSE ends+? END,capacity=capacity+?*bytes_per_gb,used=? WHERE id=? AND archived=0",
+                (int(d.paused), d.days * 86400, d.gb, d.used, id),
             ).rowcount
         )
         audit(c, admin, "service", id)
@@ -778,7 +800,7 @@ def data(request: Request):
             )
         services = list(
             c.execute(
-                "SELECT id,uid,title,kind,ends,capacity,used,label,paused,mute FROM service WHERE archived=0"
+                "SELECT id,uid,title,kind,ends,capacity,used,bytes_per_gb,label,paused,mute FROM service WHERE archived=0"
                 + (" AND uid=?" if not admin else ""),
                 args,
             )

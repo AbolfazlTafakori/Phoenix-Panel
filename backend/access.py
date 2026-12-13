@@ -657,10 +657,11 @@ def sales_update(c, update):
         for r in c.execute(
             "SELECT * FROM service WHERE uid=? ORDER BY ends DESC LIMIT 10", (uid,)
         ):
-            left = max(0, r["capacity"] - r["used"]) / 10**9
+            left = max(0, r["capacity"] - r["used"]) / r["bytes_per_gb"]
             days = max(0, (r["ends"] - now() + 86399) // 86400)
+            term = f"{days} روز" if r["ends"] else "نامحدود"
             lines.append(
-                f"{r['label'] or r['title']} · {left:g} GB · {days} روز · {r['id']}"
+                f"{r['label'] or r['title']} · {left:g} GB · {term} · {r['id']}"
             )
         lines.append(
             "/orders  /plans  /mute  /unmute\n/renew SERVICE PLAN\n/label SERVICE NAME"

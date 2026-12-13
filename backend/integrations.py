@@ -1,5 +1,6 @@
 """Workers for deployment-supplied providers, loaded through Python package entry points."""
 
+import httpx
 import json, os
 from decimal import Decimal
 from importlib.metadata import entry_points
@@ -137,6 +138,12 @@ def fulfill(job):
             from wui import client_for
             with conn() as c:
                 client = client_for(c, plan["wui_panel"])
+            if plan["category"] == "panel" and not external:
+                check(plan.get("wui_reseller"), "سفارش قدیمی پنل به بررسی نیاز دارد.")
+            if plan.get("wui_reseller") and (not external or external.startswith("reseller:")):
+                from resellers import Resellers
+                check(client.admin, "دسترسی نمایندگان تنظیم نشده است.")
+                client = Resellers(client.base.removesuffix("/api/"), client.admin, plan, external, client.transport)
             client.external = external
         else:
             client = adapter("provider", name)
@@ -149,7 +156,7 @@ def fulfill(job):
                     if external
                     else client.provision(id, plan)
                 )
-            except TimeoutError:
+            except (TimeoutError, httpx.TimeoutException):
                 result = client.reconcile(id)
         check(
             isinstance(result, dict)
@@ -178,6 +185,11 @@ def fulfill(job):
                 return "review"
             check(provider_name(plan) == name and settings(c).get("auto"))
             sid = deliver(c, r, result.get("credential", ""))
+            if remote.startswith("reseller:") and name.startswith("wui:"):
+                c.execute("UPDATE service SET capacity=?,used=?,ends=? WHERE id=?",
+                          (result["capacity"], result["used"], result["ends"], sid))
+                c.execute("UPDATE entitlement SET after_capacity=?,after_end=? WHERE sale_id=?",
+                          (result["capacity"], result["ends"], id))
             if not external:
                 c.execute(
                     "INSERT INTO provider_service VALUES(?,?,?)", (sid, name, remote)

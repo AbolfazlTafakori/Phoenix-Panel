@@ -46,8 +46,8 @@ export async function start({
     personal: s.label,
     status: s.paused ? "suspended" : "active",
     end: s.ends * 1000,
-    totalGb: s.capacity / 1e9,
-    usedGb: s.used / 1e9,
+    totalGb: s.capacity / (s.bytes_per_gb || 1e9),
+    usedGb: s.used / (s.bytes_per_gb || 1e9),
   }));
   db.tx = data.orders.map((o) => ({
     ...o,
@@ -151,7 +151,10 @@ Views.plans = (kind, sid='') => {
                     ${p.oldPrice ? `<span class="price-old tabular">${n(p.oldPrice)}</span>` : ''}
                   </div>
                   <ul class="spec-list">
-                    <li><span>مدت اعتبار</span><strong class="tabular">${n(p.days)} روز</strong></li>
+                    ${p.category === "panel" && sid
+                      ? '<li><span>نوع تمدید</span><strong>افزایش سهمیه حجم</strong></li>'
+                      : `<li><span>مدت اعتبار</span><strong class="tabular">${p.days ? n(p.days)+" روز" : "نامحدود"}</strong></li>`}
+                    ${p.category === "panel" && !sid ? `<li><span>سقف کاربر</span><strong>${p.user_limit ? n(p.user_limit) : "نامحدود"}</strong></li>` : ""}
                     <li><span>ظرفیت / حجم</span><strong class="tabular">${esc(p.capacity)}</strong></li>
                     <li><span>تحویل سرویس</span><strong style="color:var(--neon-emerald);">${db.settings.auto ? 'پس از تأیید مالی' : 'توسط مدیر'}</strong></li>
                   </ul>
@@ -305,7 +308,7 @@ Views.renew = (kind) => {
                         <div class="prog-track"><div class="prog-fill" style="width:${100 - usedPct}%;background:${usedPct > 80 ? 'var(--neon-amber)' : 'var(--neon-cyan)'};"></div></div>
                       </div>
                       <div style="margin-bottom:18px;font-size:12.5px;">
-                        <div style="display:flex;justify-content:space-between;"><span>زمان باقی‌مانده</span><strong class="tabular" style="color:${isExp ? 'var(--neon-amber)' : '#fff'};">${n(daysLeft)} روز</strong></div>
+                        <div style="display:flex;justify-content:space-between;"><span>زمان باقی‌مانده</span><strong class="tabular" style="color:${isExp ? 'var(--neon-amber)' : '#fff'};">${s.ends ? n(daysLeft)+" روز" : "نامحدود"}</strong></div>
                         <div class="prog-track"><div class="prog-fill" style="width:${Math.min(100, (daysLeft * 100) / (plan?.days || 30))}%;background:${isExp ? 'var(--neon-amber)' : 'var(--neon-emerald)'};"></div></div>
                       </div>
                     </div>
@@ -468,7 +471,7 @@ Views.renew = (kind) => {
     const s = db.services.find((s) => s.id === id);
     show(
       s.name,
-      date(s.ends) +
+      (s.ends ? date(s.ends) : "زمان نامحدود") +
         " · " +
         s.usedGb +
         " / " +
@@ -511,7 +514,7 @@ Views.renew = (kind) => {
     const methods = [["card","کارت‌به‌کارت","credit-card"],["crypto","رمزارز","bitcoin"],["wallet","کیف پول","wallet"]];
     let method=destinations.some(x=>x.kind==="card")?"card":destinations.some(x=>x.kind==="crypto")?"crypto":"wallet";
     show(service?"تمدید سرویس":"تکمیل سفارش",form(
-      `<div class="row"><h3>${esc(p.title)}</h3>${pill(n(p.days)+" روز · "+n(p.gb)+" گیگ","cyan")}</div>
+      `<div class="row"><h3>${esc(p.title)}</h3>${pill((service && p.category==="panel" ? "شارژ حجم" : p.days ? n(p.days)+" روز" : "زمان نامحدود")+" · "+n(p.gb)+" گیگ","cyan")}</div>
       <div class="row"><span>قیمت پلن</span><strong>${money(p.price)}</strong></div>
       <div class="actions coupon">${fields([["coupon","کد تخفیف"]],esc)}</div>
       <div class="types payTabs">${methods.map(([id,label,glyph])=>btn("paymentMethod",label,glyph,"",id,id!=="wallet"&&!destinations.some(x=>x.kind===id)?"disabled":"")).join("")}</div>

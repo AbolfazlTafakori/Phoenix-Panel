@@ -1056,6 +1056,23 @@
               "default": false,
               "title": "Download"
             }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "new",
+                "pending",
+                "name",
+                "wallet",
+                "count"
+              ],
+              "type": "string",
+              "default": "new",
+              "title": "Sort"
+            }
           }
         ],
         "responses": {
@@ -1471,6 +1488,176 @@
         }
       }
     },
+    "/api/v1/admin/panels/{id}/reseller-access": {
+      "post": {
+        "summary": "Reseller Access",
+        "operationId": "reseller_access_api_v1_admin_panels__id__reseller_access_post",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminLogin"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/panels": {
+      "get": {
+        "summary": "Panels",
+        "operationId": "panels_api_v1_admin_panels_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Add Panel",
+        "operationId": "add_panel_api_v1_admin_panels_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Connection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/panels/{id}/servers": {
+      "get": {
+        "summary": "Servers",
+        "operationId": "servers_api_v1_admin_panels__id__servers_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/panel-binding": {
+      "post": {
+        "summary": "Bind Plan",
+        "operationId": "bind_plan_api_v1_admin_panel_binding_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Binding"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/receipts/preview": {
       "post": {
         "summary": "Preview",
@@ -1666,6 +1853,30 @@
         ],
         "title": "Adjustment"
       },
+      "AdminLogin": {
+        "properties": {
+          "username": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Username"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 4000,
+            "format": "password",
+            "title": "Password",
+            "writeOnly": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "title": "AdminLogin"
+      },
       "Batch": {
         "properties": {
           "ids": {
@@ -1694,6 +1905,33 @@
           "status"
         ],
         "title": "Batch"
+      },
+      "Binding": {
+        "properties": {
+          "panel": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Panel"
+          },
+          "plan": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Plan"
+          },
+          "tunnel": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Tunnel"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "panel",
+          "plan",
+          "tunnel"
+        ],
+        "title": "Binding"
       },
       "Body_proof_api_v1_proof_post": {
         "properties": {
@@ -1840,6 +2078,36 @@
           "password"
         ],
         "title": "Confirm"
+      },
+      "Connection": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Url"
+          },
+          "token": {
+            "type": "string",
+            "maxLength": 4000,
+            "format": "password",
+            "title": "Token",
+            "writeOnly": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title",
+          "url",
+          "token"
+        ],
+        "title": "Connection"
       },
       "Contact": {
         "properties": {
@@ -2230,10 +2498,17 @@
             "title": "Price",
             "default": 0
           },
+          "user_limit": {
+            "type": "integer",
+            "maximum": 1000000.0,
+            "minimum": 0.0,
+            "title": "User Limit",
+            "default": 0
+          },
           "days": {
             "type": "integer",
             "maximum": 3650.0,
-            "exclusiveMinimum": 0.0,
+            "minimum": 0.0,
             "title": "Days",
             "default": 30
           },

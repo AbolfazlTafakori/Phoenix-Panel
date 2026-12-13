@@ -18,7 +18,7 @@ def check():
         cfg.attributes["isolated"] = db
         command.upgrade(cfg, "012")
         with db.begin() as c:
-            bodies = c.execute(text("SELECT body FROM resource WHERE kind='type'")).scalars()
+            bodies = c.execute(text("SELECT body FROM resource WHERE kind='type'")).scalars().all()
             edited = next(p for p in map(json.loads, bodies) if p["category"] == "config")
             edited.update(title="عنوان سفارشی", version=2)
             c.execute(text("UPDATE resource SET body=:body WHERE kind='type' AND id=:id"),
@@ -33,8 +33,8 @@ def check():
                 plans = [p for p in rows if p.get("type_id") == parent["id"]]
                 assert len(plans) == 3 and len({p["gb"] for p in plans}) == 3
                 for p in plans:
-                    assert not p["enabled"]
-                    assert all(p[k] for k in ("body", "faq", "rules", "price", "days", "section", "tag"))
+                    assert not p["enabled"] and p["days"] == 0 and p["user_limit"] == 0
+                    assert all(p[k] for k in ("body", "faq", "rules", "price", "section", "tag"))
         db.dispose()
     print("PASS catalog upgrade, repeat upgrade and 3 x 3 editable configurations")
 

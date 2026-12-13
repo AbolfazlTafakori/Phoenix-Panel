@@ -80,7 +80,7 @@ def allocate(c, id):
             plan["category"],
             plan["title"],
             item["credential"],
-            now() + 86400 * plan["days"],
+            now() + 86400 * plan["days"] if plan["days"] else 0,
             plan["gb"] * 10**9,
         ),
     )

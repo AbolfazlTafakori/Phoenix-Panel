@@ -1,0 +1,118 @@
+"""W-UI reseller accounts use an admin login on the operator panel."""
+import hashlib
+import hmac
+import os
+import re
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+
+import httpx
+
+
+class Resellers:
+    def __init__(self, base, credentials, plan, external=None, transport=None):
+        self.base = base.rstrip("/") + "/"
+        self.credentials = credentials
+        self.plan = plan
+        self.external = external
+        self.transport = transport
+
+    @contextmanager
+    def session(self):
+        with httpx.Client(base_url=self.base + "api/", timeout=15, trust_env=False,
+                          follow_redirects=False, transport=self.transport) as client:
+            response = client.post("auth/login", json=self.credentials)
+            response.raise_for_status()
+            login = response.json()
+            admin = login.get("admin") or {}
+            if not (admin.get("role") == "admin" and admin.get("managesResellers")
+                    and login.get("token")):
+                raise ValueError("ورود ادمین W-UI با دسترسی نمایندگان لازم است.")
+            client.headers["Authorization"] = "Bearer " + login["token"]
+            yield client, admin
+
+    def validate(self, limit=None, tunnel=None):
+        with self.session() as (client, admin):
+            client.get("admins").raise_for_status()
+            if tunnel is not None:
+                rows = client.get("operator/servers").raise_for_status().json()
+                if not any(row["id"] == tunnel for row in rows):
+                    raise ValueError("این سرور در دسترسی ادمین نمایندگان نیست.")
+            if limit == 0 and admin.get("users") is not None:
+                raise ValueError("ادمین بالادست برای تعداد کاربر سقف دارد.")
+
+    def account(self, order):
+        # The order suffix separates multiple purchases by the same member.
+        prefix = re.sub("[^a-z0-9]", "", self.plan.get("buyer_name", "").lower())[:12] or "member"
+        return f"pv-{prefix}-{order[:12]}"
+
+    def password(self, order):
+        return hmac.new(os.environ["PV_KEY"].encode(), ("wui-password/" + order).encode(),
+                        hashlib.sha256).hexdigest()[:32]
+
+    def result(self, row, order):
+        if row.get("role") != "reseller" or row.get("note") != "phoenix:" + order:
+            return {}
+        remote = "reseller:" + str(int(row["id"]))
+        if self.external and remote != self.external:
+            return {}
+        credential = ""
+        if not self.external:
+            name = self.account(order)
+            if row.get("username") != name or row.get("groupName") != "reseller:" + name:
+                return {}
+            credential = self.base + "login\n" + name + "\n" + self.password(order)
+        end = row.get("expiresAt")
+        return dict(confirmed=True, order_id=order, external_id=remote, credential=credential,
+                    capacity=int(row["quotaBytes"]), used=int(row["usedBytes"]),
+                    ends=int(datetime.fromisoformat(end.replace("Z", "+00:00")).timestamp()) if end else 0)
+
+    def provision(self, order, plan):
+        name = self.account(order)
+        days = plan["days"]
+        expiry = datetime.now(timezone.utc) + timedelta(days=days) if days else None
+        payload = dict(role="reseller", username=name, password=self.password(order),
+                       groupName="reseller:" + name, note="phoenix:" + order, enabled=True,
+                       quotaBytes=plan["gb"] * 1024**3, clientLimit=plan.get("user_limit", 0),
+                       interfaceIds=[plan["wui_tunnel"]], expiresAt=expiry.isoformat() if expiry else None)
+        with self.session() as (client, admin):
+            if payload["clientLimit"] == 0 and admin.get("users") is not None:
+                raise ValueError("ادمین بالادست برای تعداد کاربر سقف دارد.")
+            response = client.post("admins", json=payload)
+            response.raise_for_status()
+            row = response.json()
+            if (any(row.get(k) != payload[k] for k in ("clientLimit", "quotaBytes", "interfaceIds"))
+                    or bool(row.get("expiresAt")) != bool(expiry)):
+                raise ValueError("سقف‌های نماینده تطبیق ندارند.")
+            return self.result(row, order)
+
+    def path(self):
+        prefix, _, value = (self.external or "").partition(":")
+        if prefix != "reseller" or not value.isdigit():
+            raise ValueError("شناسه نماینده معتبر نیست.")
+        return "admins/" + value
+
+    def renew(self, order, external, plan):
+        self.external = external
+        with self.session() as (client, _):
+            path = self.path()
+            row = client.get(path).raise_for_status().json()
+            if row.get("role") != "reseller" or not row.get("quotaBytes"):
+                raise ValueError("نماینده با سهمیه حجمی لازم است.")
+            if row.get("note") == "phoenix:" + order:
+                return self.result(row, order)
+            quota = int(row["quotaBytes"]) + plan["gb"] * 1024**3
+            row = client.patch(path, json=dict(quotaBytes=quota, note="phoenix:" + order)
+                               ).raise_for_status().json()
+            if row.get("quotaBytes") != quota:
+                raise ValueError("سقف جدید تأیید نشد.")
+            return self.result(row, order)
+
+    def reconcile(self, order):
+        with self.session() as (client, _):
+            if self.external:
+                row = client.get(self.path()).raise_for_status().json()
+                return self.result(row, order)
+            rows = client.get("admins").raise_for_status().json()["items"]
+            found = [r for r in rows if r.get("username") == self.account(order)]
+            return self.result(found[0], order) if len(found) == 1 else {}

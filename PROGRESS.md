@@ -49,3 +49,6 @@ Grouped plan cards and responsive, two-part editors. Migration 012 adds three ed
 
 ## Panel families and terminal menu
 Migration 013 adds personal, team and reseller panel families with three editable configurations each. Starter prices and capacities are examples. Existing customized resources are preserved. The English terminal menu now groups service, owner, TLS and backup commands. Verified the 012-to-head upgrade, repeated migration, SQLite acceptance suite, browser editing and navigation through all four terminal submenus under a Linux pseudo-terminal.
+
+## Volume-based W-UI resellers
+Reviewed upstream W-UI a08b2b3 (admin sessions, reseller routes, group and quota fields, user ceilings and binary traffic units). Added separate encrypted admin credentials, role and server checks, stable reseller identity, mapped quota-only renewals, unlimited duration and user limits, migration 014 and draft sample updates. The mock provider integration test covers login plus binding cookie, resale under admin, initial 2 TB delivery, same-account top-up to 4 TB, preserved consumption, repeated delivery and finite time/user limits. Existing config provisioning still uses the operator token. The live provider and PostgreSQL were not exercised in this run.

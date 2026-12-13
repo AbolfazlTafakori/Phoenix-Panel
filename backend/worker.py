@@ -55,13 +55,13 @@ def scan():
         usage = preferences.get("usage", 80)
         for s in c.execute(
             """SELECT s.*,m.peer,m.bot,m.alerts,m.linkedAt FROM service s JOIN member m ON m.id=s.uid
-            WHERE m.status='approved' AND paused=0 AND (ends<=? OR used>=capacity*?)""",
+            WHERE m.status='approved' AND paused=0 AND ((ends>0 AND ends<=?) OR used>=capacity*?)""",
             (at + warn * 86400, usage / 100),
         ):
             for event, condition, body in [
                 (
                     "expiry",
-                    s["ends"] <= at + warn * 86400,
+                    0 < s["ends"] <= at + warn * 86400,
                     "اعتبار سرویس رو به پایان است.",
                 ),
                 (

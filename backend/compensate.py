@@ -19,7 +19,7 @@ def preview(d: Adjustment, request: Request):
         rows = list(
             c.execute(
                 """SELECT s.id,s.uid FROM service s JOIN member m ON m.id=s.uid
-            WHERE s.paused=0 AND m.status='approved' AND s.ends>? AND s.capacity>s.used ORDER BY s.id""",
+            WHERE s.paused=0 AND m.status='approved' AND (s.ends=0 OR s.ends>?) AND s.capacity>s.used ORDER BY s.id""",
                 (now(),),
             )
         )
@@ -47,11 +47,11 @@ def apply(id: str, request: Request):
         result = {}
         for s in payload["rows"]:
             changed = c.execute(
-                """UPDATE service SET ends=ends+?,capacity=capacity+? WHERE id=? AND uid=? AND paused=0
-                AND ends>? AND capacity>used AND uid IN (SELECT id FROM member WHERE status='approved')""",
+                """UPDATE service SET ends=CASE WHEN ends=0 THEN 0 ELSE ends+? END,capacity=capacity+?*bytes_per_gb WHERE id=? AND uid=? AND paused=0
+                AND (ends=0 OR ends>?) AND capacity>used AND uid IN (SELECT id FROM member WHERE status='approved')""",
                 (
                     payload["days"] * 86400,
-                    payload["gb"] * 10**9,
+                    payload["gb"],
                     s["id"],
                     s["uid"],
                     now(),

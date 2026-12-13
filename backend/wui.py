@@ -1,4 +1,6 @@
 """W-UI operator API for customer provisioning. Network calls require an explicit panel."""
+import json
+from resellers import Resellers
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
@@ -66,6 +68,10 @@ class WUI:
     def renew(self, order, external, plan):
         path = f"clients/{int(external)}"
         customer = self.request("GET", path)
+        if plan["category"] == "panel":
+            self.request("PATCH", path, json={"note": "phoenix:" + order,
+                         "quotaBytes": int(customer["quotaBytes"]) + plan["gb"] * 10**9})
+            return self.reconcile(order)
         end = datetime.fromisoformat(customer["expiresAt"].replace("Z", "+00:00"))
         expiry = max(datetime.now(timezone.utc), end) + timedelta(days=plan["days"])
         self.request("PATCH", path, json={"note": "phoenix:" + order,
@@ -86,7 +92,34 @@ class WUI:
 def client_for(c, id):
     row = c.execute("SELECT * FROM wui_panel WHERE id=?", (id,)).fetchone()
     check(row, "پنل پیدا نشد.", 404)
-    return WUI(row["base_url"], cipher().decrypt(row["token"].encode()).decode())
+    raw = cipher().decrypt(row["token"].encode()).decode()
+    auth = json.loads(raw) if raw.startswith("{") else {"token": raw}
+    client = WUI(row["base_url"], auth["token"])
+    client.admin = auth.get("admin")
+    return client
+
+
+class AdminLogin(Input):
+    username: str = Field(min_length=1, max_length=100)
+    password: SecretStr
+
+
+@router.post("/admin/panels/{id}/reseller-access")
+def reseller_access(id: str, d: AdminLogin, request: Request):
+    with conn(True) as c:
+        uid = actor(c, request, True, True)
+        client = client_for(c, id)
+    auth = dict(username=d.username, password=d.password.get_secret_value())
+    try:
+        Resellers(client.base.removesuffix("/api/"), auth, {}, transport=client.transport).validate()
+    except (httpx.HTTPError, ValueError, KeyError):
+        check(False, "ورود ادمین یا دسترسی به بخش نمایندگان تأیید نشد.", 422)
+    with conn(True) as c:
+        actor(c, request, True, True)
+        blob = cipher().encrypt(json.dumps(dict(token=client.token, admin=auth)).encode()).decode()
+        c.execute("UPDATE wui_panel SET token=? WHERE id=?", (blob, id))
+        audit(c, uid, "wui-reseller-access", id)
+    return {"ok": True}
 
 
 def discover(client):
@@ -140,7 +173,13 @@ def bind_plan(d: Binding, request: Request):
     check(any(r["id"] == d.tunnel for r in discover(client)), "این سرور در دسترسی اپراتور نیست.")
     with conn(True) as c:
         uid = actor(c, request, True, True)
-        resource(c, "plan", d.plan)
+        plan = resource(c, "plan", d.plan)
+        if plan["category"] == "panel":
+            check(client.admin, "ابتدا دسترسی نمایندگان را تنظیم کنید.")
+            try:
+                Resellers(client.base.removesuffix("/api/"), client.admin, plan, transport=client.transport).validate(plan.get("user_limit", 0), d.tunnel)
+            except (ValueError, httpx.HTTPError):
+                check(False, "دسترسی نمایندگان، سرور انتخابی یا سقف کاربر ادمین با این پلن سازگار نیست.")
         c.execute("""INSERT INTO wui_plan VALUES(?,?,?) ON CONFLICT(plan) DO UPDATE SET
                   panel=excluded.panel,tunnel=excluded.tunnel""", (d.plan,d.panel,d.tunnel))
         audit(c, uid, "wui-bind", d.plan)

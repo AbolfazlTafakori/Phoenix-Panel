@@ -190,7 +190,7 @@ class Sale(unittest.TestCase):
             kind="plan",
             id="panel",
             title="panel",
-            category="panel",
+            category="config",
             price=0,
         )
         free = dict(
@@ -204,17 +204,9 @@ class Sale(unittest.TestCase):
             action="deliver",
             credential="test-panel",
         )
-        panelid = next(
-            s["id"]
-            for s in user.get("/api/v1/data").json()["services"]
-            if s["kind"] == "panel"
-        )
-        post(
-            user,
-            "/api/v1/quotes",
-            409,
-            **dict(body, service=panelid, idem=secrets.token_hex(16)),
-        )
+        post(admin,"/api/v1/admin/resources",kind="plan",id="volume",title="2 TB",category="panel",
+             price=0,gb=2048,days=0,user_limit=0)
+        post(user,"/api/v1/quotes",409,**dict(free,plan="volume",idem=secrets.token_hex(16)))
         post(user, "/api/v1/quotes", 409, **dict(free, plan="cp-32"))
         post(
             admin,
@@ -432,7 +424,31 @@ class Sale(unittest.TestCase):
         import httpx
         remote = {}
         requests = []
+        reseller = {}
         def respond(req):
+            import json
+            route = req.url.path.split("/api/")[1]
+            if route == "auth/login":
+                return httpx.Response(200, json={"token":"test-session","admin":{
+                    "role":"admin","managesResellers":True}},headers={"set-cookie":"binding=test; Path=/"})
+            if route == "operator/servers" and req.headers.get("Authorization") == "Bearer test-session":
+                return httpx.Response(200, json=[{"id":7}])
+            if route.startswith("admins"):
+                self.assertEqual(req.headers["Authorization"], "Bearer test-session")
+                self.assertIn("binding=test", req.headers["cookie"])
+                if req.method == "POST":
+                    reseller.update(json.loads(req.content), id=31, usedBytes=0)
+                    self.assertEqual(reseller["role"], "reseller")
+                    self.assertEqual(reseller["interfaceIds"], [7])
+                    self.assertEqual(reseller["clientLimit"], 0)
+                    self.assertIsNone(reseller["expiresAt"])
+                    self.assertEqual(reseller["groupName"], "reseller:"+reseller["username"])
+                if req.method == "PATCH":
+                    update = json.loads(req.content)
+                    self.assertEqual(set(update), {"note","quotaBytes"})
+                    reseller.update(update)
+                value = {"items": [reseller] if reseller else []} if route == "admins" and req.method == "GET" else reseller
+                return httpx.Response(200, json=value)
             self.assertEqual(req.headers["Authorization"], "Bearer wuo_local_test")
             self.assertTrue(req.url.path.startswith("/admin-path/api/"))
             path = req.url.path.split("/api/")[1]
@@ -460,7 +476,45 @@ class Sale(unittest.TestCase):
             post(user,endpoint,403,title="test",url=url,token="wuo_local_test")
             post(admin,endpoint,409,title="test",url=url,token="wui_owner")
             panel=post(admin,endpoint,title="test",url=url,token="wuo_local_test")
-            post(admin,"/api/v1/admin/panel-binding",panel=panel["id"],plan="panel",tunnel=7)
+            bind_url = "/api/v1/admin/panel-binding"
+            post(admin, bind_url, 409, panel=panel["id"], plan="volume", tunnel=7)
+            post(admin,endpoint+"/"+panel["id"]+"/reseller-access",username="test-admin",password="test-only")
+            post(admin,bind_url,panel=panel["id"],plan="volume",tunnel=7)
+            purchase=dict(free,plan="volume",idem=secrets.token_hex(16))
+            placed=post(user,"/api/v1/quotes",**purchase)
+            worker.run(worker.claim())
+            def delivered_service(order_id):
+                data=user.get("/api/v1/data").json()
+                order=next(o for o in data["orders"] if o["id"]==order_id)
+                self.assertEqual(order["delivery"],"delivered")
+                return next(s for s in data["services"] if s["id"]==order["service_id"])
+            first=delivered_service(placed["id"])
+            self.assertEqual((first["ends"],first["capacity"]),(0,2*1024**4))
+            post(user,"/api/v1/quotes",409,**dict(free,service=first["id"],idem=secrets.token_hex(16)))
+            secret=user.get("/api/v1/services/"+first["id"]+"/secret").json()["value"]
+            self.assertEqual(secret.splitlines(),[url+"login",reseller["username"],reseller["password"]])
+            reseller["usedBytes"]=1024**3
+            original=dict(reseller)
+            again=post(user,"/api/v1/quotes",**dict(purchase,service=first["id"],idem=secrets.token_hex(16)))
+            worker.run(worker.claim())
+            second=delivered_service(again["id"])
+            self.assertEqual(second["id"],first["id"])
+            self.assertEqual((second["ends"],second["capacity"],second["used"]),(0,4*1024**4,1024**3))
+            self.assertEqual(reseller,dict(original,quotaBytes=4*1024**4,note="phoenix:"+again["id"]))
+            from resellers import Resellers
+            adapter = Resellers(url, {"username":"test-admin","password":"test-only"}, purchase,
+                                "reseller:31", transport)
+            # A repeated worker call only confirms the previous quota change.
+            self.assertTrue(adapter.renew(again["id"], "reseller:31", {"gb":2048})["confirmed"])
+            self.assertEqual(reseller["quotaBytes"],4*1024**4)
+            reseller.update(expiresAt="2030-07-01T10:00:00Z", clientLimit=25)
+            finite = dict(reseller)
+            adapter.renew("finite-test", "reseller:31", {"gb":1})
+            self.assertEqual(reseller,dict(finite,quotaBytes=finite["quotaBytes"]+1024**3,
+                                           note="phoenix:finite-test"))
+            post(admin,"/api/v1/admin/resources",kind="plan",id="wg",title="WG",price=0)
+            post(admin,bind_url,panel=panel["id"],plan="wg",tunnel=7)
+            free=dict(free,plan="wg")
             self.assertNotIn("wuo_local_test",admin.get(endpoint).text)
             order=post(user,"/api/v1/quotes",**dict(free,idem=secrets.token_hex(16)))
             worker.run(worker.claim())

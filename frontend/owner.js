@@ -447,7 +447,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
     const all = data.products.filter(p=>p.category===catalogTab);
     const types = all.filter(p=>p.kind==="type"), plans = all.filter(p=>p.kind==="plan");
     const planRow = p => `<div><div><b>${esc(p.title)}</b><small>${Number(p.days)} روز · ${Number(p.gb)} GB · ${p.enabled ? "فعال" : "غیرفعال"}</small></div>
-      <strong>${money(p.price)}</strong>${btn("resource","ویرایش","pencil","sm","plan/"+p.id)}</div>`;
+      <p class="planDescription">${esc(p.body || "")}</p><strong>${money(p.price)}</strong>${btn("resource","ویرایش","pencil","sm","plan/"+p.id)}</div>`;
     const orphan = plans.filter(p=>!types.some(t=>t.id===p.type_id));
     return tabs("catalogTab",[["config","انواع کانفیگ","network"],["panel","انواع پنل","server"]],catalogTab)+
       '<div class="actions">'+btn("resource","افزودن نوع","plus","primary sm","type")+btn("resource","پلن جدید","plus","sm","plan")+'</div>'+

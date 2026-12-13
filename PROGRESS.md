@@ -46,3 +46,6 @@ Redline UI preview 0.4.0-rc.1 restores the reference owner rail, dashboard chart
 ## Catalog editor and starter plans
 
 Grouped plan cards and responsive, two-part editors. Migration 012 adds three editable disabled plans per existing service type, and creates a disabled type for either missing category. New service types receive their examples in the same transaction. Backup restoration preserves the captured catalog. SQLite acceptance and Chromium browser checks passed, including editing and reopening samples in both categories and form fit at 390 and 1366 pixels. PostgreSQL concurrency was not exercised in this run.
+
+## Panel families and terminal menu
+Migration 013 adds personal, team and reseller panel families with three editable configurations each. Starter prices and capacities are examples. Existing customized resources are preserved. The English terminal menu now groups service, owner, TLS and backup commands. Verified the 012-to-head upgrade, repeated migration, SQLite acceptance suite, browser editing and navigation through all four terminal submenus under a Linux pseudo-terminal.

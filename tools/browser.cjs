@@ -203,7 +203,7 @@ const server = spawn(
         for (const category of ["config", "panel"]) {
           await click("catalogTab", category);
           const samples = p.locator(".catalogGrid .product").filter({
-            has: p.getByText("استاندارد", {exact:true})
+            has: p.getByText(category === "panel" ? "کانفیگ استاندارد" : "استاندارد", {exact:true})
           }).first();
           if (await samples.locator(".productPlans > div").count() !== 3)
             throw Error("سه نمونه برای دسته " + category);

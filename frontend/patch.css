@@ -20,3 +20,6 @@
 .catalogPane label:has(textarea) {grid-column:span 2}
 @media(max-width:680px){.catalogPane{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:420px){.catalogPane{gap:9px}.catalogPane label:has([name=title]){grid-column:1/-1}}
+
+.ops .catalogGrid .planDescription {color:#b4c1d8;line-height:1.75;margin:0;font-size:13px}
+.ops .catalogGrid .planDescription:empty {display:none}

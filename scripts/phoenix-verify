@@ -57,13 +57,50 @@ PY
 }
 if (( $# )); then [[ $# == 1 ]] || { usage; exit 2; }; run_action "$1"; exit $?; fi
 if [[ ! -t 0 ]]; then usage; exit 0; fi
+heading() {
+  if [[ -t 1 && ${TERM:-dumb} != dumb ]]; then printf '\033[2J\033[H'; fi
+  printf '\n%sPhoenix Panel%s  /  %s\n' "$accent" "$plain" "$1"
+  printf '%s\n' '----------------------------------------'
+}
+accent='' plain=''
+if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR:-} ]]; then
+  accent=$'\033[1;36m'
+  plain=$'\033[0m'
+fi
+submenu() {
+  local section=$1 choice label command i
+  shift
+  local entries=("$@")
+  while :; do
+    heading "$section"
+    for i in "${!entries[@]}"; do
+      label=${entries[i]#*|}
+      printf '  %2d   %s\n' "$((i + 1))" "$label"
+    done
+    printf '\n   0   Back\n'
+    read -r -p 'Select > ' choice || return 1
+    [[ $choice != 0 ]] || return 0
+    if [[ ! $choice =~ ^[1-9]$ ]] || (( choice > ${#entries[@]} )); then
+      printf 'Choose a listed number.\n'; continue
+    fi
+    command=${entries[choice-1]%%|*}
+    if ! run_action "$command"; then
+      printf 'Command failed: %s. Review the output above.\n' "$command" >&2
+    fi
+    read -r -p 'Press Enter to return... ' _ || return 1
+  done
+}
 while :; do
-  printf '\nPhoenix Panel  |  Server management\n%s\n%s\n' "$root" "$(sed -n 's/^PV_ORIGIN=//p' .env)"
-  printf '%s\n' 'Services' '  1  Status                  2  Start' '  3  Stop                    4  Restart web and worker' '  5  Application logs        8  Rebuild' 'Owner access' '  6  Show or generate owner  9  Generate new owner password' 'Domain and HTTPS' ' 10  Configure domain/HTTPS 11  Verify certificate and expiry' ' 12  Certificate logs' 'Backups' '  7  Create encrypted backup 13  List backups' '  0  Exit'
-  read -r -p 'Choose an option: ' option || break
-  case "$option" in
-    0) break ;; 1) action=status ;; 2) action=start ;; 3) action=stop ;; 4) action=restart ;; 5) action=logs ;; 6) action=owner ;; 7) action=backup ;; 8) action=rebuild ;; 9) action=reset-password ;; 10) action=https ;; 11) action=certificate ;; 12) action=gateway-logs ;; 13) action=backups ;;
-    *) printf 'Please enter a number from 0 to 13.\n'; continue ;;
+  heading 'Server management'
+  printf '  Site       %s\n  Directory  %s\n\n' "$(sed -n 's/^PV_ORIGIN=//p' .env 2>/dev/null)" "$root"
+  printf '%s\n' '   1   Application services' '   2   Owner access' '   3   Domain and TLS' '   4   Encrypted backups' '' '   0   Exit'
+  read -r -p 'Select > ' choice || break
+  case "$choice" in
+    1) submenu 'Application services' 'status|Service status' 'logs|Recent logs' 'start|Start services' 'restart|Restart web and worker' 'stop|Stop services' 'rebuild|Rebuild and start' || break ;;
+    2) submenu 'Owner access' 'owner|Show or generate owner credentials' 'reset-password|Reset owner password' || break ;;
+    3) submenu 'Domain and TLS' 'https|Configure domain and HTTPS' 'certificate|Verify certificate and expiry' 'gateway-logs|Gateway logs' || break ;;
+    4) submenu 'Encrypted backups' 'backup|Create backup' 'backups|List backups' || break ;;
+    0) break ;;
+    *) printf 'Choose a listed number.\n' ;;
   esac
-  run_action "$action" || printf 'Action failed. Check service status and logs.\n' >&2
 done

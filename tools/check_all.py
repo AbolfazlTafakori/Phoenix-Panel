@@ -13,6 +13,7 @@ for script in (
     "backend/test_extra.py",
     "backend/test_ops.py",
     "backend/test_shop.py",
+    "backend/test_panel_catalog.py",
 ):
     subprocess.run([sys.executable, script], cwd=root, check=True)
 if not os.getenv("PV_TEST_URL"):

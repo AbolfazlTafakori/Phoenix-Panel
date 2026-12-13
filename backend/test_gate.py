@@ -150,6 +150,7 @@ class TestGate(unittest.TestCase):
                 PV_BOT_KEY=Fernet.generate_key().decode(),
                 PV_VERIFY_BOTS="yes",
             ),
+            patch("bots.Bot.call", return_value=True) as calls,
             patch(
                 "bots.Bot.identify", return_value={"id": 123, "username": "ExampleBot"}
             ),
@@ -160,6 +161,7 @@ class TestGate(unittest.TestCase):
             self.assertEqual(
                 self.admin.post("/api/v1/admin/bots", json=data).status_code, 200
             )
+            calls.assert_called_once_with("setWebhook", url="https://testserver/bot/sales", secret_token=hook, allowed_updates='["message"]')
             result = self.admin.get("/api/v1/admin/bots")
             self.assertNotIn(raw, result.text)
             self.assertNotIn(hook, result.text)
@@ -359,7 +361,7 @@ class TestGate(unittest.TestCase):
             b"",
         )
         self.silent("/admin", peer=901, kind="group")
-        self.silent("/start", peer=901)
+        self.assertEqual(self.send(self.update("/start", peer=901)).json()["chat_id"], 901)
         self.assertEqual(
             self.send(self.update("/admin", peer=901)).json()["chat_id"], 901
         )

@@ -15,12 +15,19 @@ def configured(kind):
 def adapter(kind, name):
     entries = list(entry_points(group="phoenix_verify." + kind, name=name))
     if len(entries) != 1:
-        raise RuntimeError("اتصال تنظیم نشده است.")
+        raise RuntimeError("Ø§ØªØµØ§Ù„ ØªÙ†Ø¸ÛŒÙ… Ù†Ø´Ø¯Ù‡ Ø§Ø³Øª.")
     return entries[0].load()()
+
+
+def provider_name(plan):
+    return "wui:" + plan["wui_panel"] if plan.get("wui_panel") else configured("provider")
 
 
 def queue(c, kind, id):
     name = configured(kind)
+    if kind == "provider":
+        row = c.execute("SELECT snapshot FROM sale WHERE id=?", (id,)).fetchone()
+        name = provider_name(json.loads(row[0])["plan"])
     if not name:
         return False
     if kind == "observer" and not settings(c).get("observe"):
@@ -87,7 +94,7 @@ def payment(job):
             return "review"
         c.execute("UPDATE sale SET state='approved',paid=? WHERE id=?", (now(), id))
         audit(c, None, "approve", id)
-        notify(c, r["uid"], "پرداخت پس از تطبیق تراکنش تأیید شد.")
+        notify(c, r["uid"], "Ù¾Ø±Ø¯Ø§Ø®Øª Ù¾Ø³ Ø§Ø² ØªØ·Ø¨ÛŒÙ‚ ØªØ±Ø§Ú©Ù†Ø´ ØªØ£ÛŒÛŒØ¯ Ø´Ø¯.")
         from stock import allocate
 
         allocate(c, id)
@@ -105,9 +112,9 @@ def fulfill(job):
             or r["delivery"] not in ("pending", "processing", "needs_review")
         ):
             return "cancelled"
-        if name != configured("provider") or not settings(c).get("auto"):
-            return "review"
         plan = json.loads(r["snapshot"])["plan"]
+        if name != provider_name(plan) or not settings(c).get("auto"):
+            return "review"
         uid = r["uid"]
         if not c.execute(
             "SELECT id FROM member WHERE id=? AND status='approved'" + lock, (uid,)
@@ -126,7 +133,13 @@ def fulfill(job):
         recovery = r["delivery"] != "pending"
         c.execute("UPDATE sale SET delivery='processing' WHERE id=?", (id,))
     try:
-        client = adapter("provider", name)
+        if name.startswith("wui:"):
+            from wui import client_for
+            with conn() as c:
+                client = client_for(c, plan["wui_panel"])
+            client.external = external
+        else:
+            client = adapter("provider", name)
         if recovery:
             result = client.reconcile(id)
         else:
@@ -163,13 +176,13 @@ def fulfill(job):
                 or r["delivery"] != "processing"
             ):
                 return "review"
-            check(configured("provider") == name and settings(c).get("auto"))
+            check(provider_name(plan) == name and settings(c).get("auto"))
             sid = deliver(c, r, result.get("credential", ""))
             if not external:
                 c.execute(
                     "INSERT INTO provider_service VALUES(?,?,?)", (sid, name, remote)
                 )
-            notify(c, uid, "سرویس پس از تأیید تأمین‌کننده تحویل شد.")
+            notify(c, uid, "Ø³Ø±ÙˆÛŒØ³ Ù¾Ø³ Ø§Ø² ØªØ£ÛŒÛŒØ¯ ØªØ£Ù…ÛŒÙ†â€ŒÚ©Ù†Ù†Ø¯Ù‡ ØªØ­ÙˆÛŒÙ„ Ø´Ø¯.")
             audit(c, None, "deliver", id)
         return "done"
     except Exception:

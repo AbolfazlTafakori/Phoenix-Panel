@@ -121,6 +121,15 @@ def configure(d: Config, request: Request):
                 "ابتدا ربات فروش را ثبت کنید.",
             )
         if d.kind == "sales":
+            if not d.disconnect:
+                origin = os.getenv("PV_ORIGIN", "")
+                check(origin.startswith("https://"), "برای وب‌هوک دامنهٔ HTTPS تنظیم کنید.")
+                try:
+                    registered = bot.call("setWebhook", url=origin + "/bot/sales",
+                                          secret_token=hook, allowed_updates='["message"]')
+                except Unavailable:
+                    registered = False
+                check(registered is True, "ثبت وب‌هوک فروش در تلگرام موفق نبود.", 502)
             if not old or old["identity"] != identity or old["owner_id"] != d.owner_id:
                 c.execute("DELETE FROM pairing")
                 c.execute(

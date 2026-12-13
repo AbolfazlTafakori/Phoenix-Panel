@@ -3,7 +3,7 @@ import { renderReport } from "./reports.js";
 import { api, money, date, bindModal, fields, form } from "./api.js";
 const pages = {
   admin: "نمای کلی", users: "کاربران", services: "سرویس‌ها", catalog: "پلن‌ها و قوانین",
-  finance: "امور مالی", lessons: "آموزش‌ها", telegram: "ربات تلگرام",
+  panels:"پنل‌های تأمین‌کننده", finance: "امور مالی", lessons: "آموزش‌ها", telegram: "ربات تلگرام",
   automation: "اتوماسیون", crisis: "مدیریت بحران", backup: "پشتیبان‌گیری",
 };
 const types = {
@@ -92,6 +92,7 @@ const defs = {
   },
 };
 const modules = {
+  panels:["پنل‌های تأمین‌کننده","server"],
   admin: ['داشبورد مدیریت', 'layout-dashboard'],
   finance: ['مرکز مالی', 'wallet-cards'],
   users: ['مدیریت کاربران', 'users-round'],
@@ -641,6 +642,18 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       e.preventDefault(); app.querySelector("[data-a=findAny]").click();
     }
   });
+  actions.addWui = () => {
+    show("افزودن پنل ادمین W-UI",form(fields([["title","نام پنل"],["url","آدرس HTTPS پنل ادمین با مسیر اختصاصی","url"],["token","توکن اپراتور (wuo_)","password"]],esc)));
+    bindModal(async f=>{await api("admin/panels",Object.fromEntries(f));location.reload();});
+  };
+  actions.bindWui = async panel => {
+    const servers=await api("admin/panels/"+encodeURIComponent(panel)+"/servers");
+    const plans=data.products.filter(p=>p.kind==="plan" && p.enabled);
+    if (!servers.length || !plans.length) return show("اتصال پلن","یک پلن فعال در کاتالوگ و یک سرور اختصاص‌یافته به اپراتور لازم است.");
+    const select=(key,label,rows)=>`<label class="field">${label}<select name="${key}">${rows.map(([id,text])=>`<option value="${esc(String(id))}">${esc(text)}</option>`).join("")}</select></label>`;
+    show("اتصال پلن به سرور",form(select("plan","پلن فروش",plans.map(p=>[p.id,p.title]))+select("tunnel","سرور اپراتور",servers.map(r=>[r.id,r.name+" · "+r.status]))));
+    bindModal(async f=>{await api("admin/panel-binding",{panel,plan:f.get("plan"),tunnel:Number(f.get("tunnel"))});location.reload();});
+  };
   let renderVersion = 0;
   async function render() {
     const version = ++renderVersion;
@@ -648,7 +661,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       ? location.hash.slice(1)
       : "admin";
     const item = id => `<button data-a="ownerPage" data-id="${id}" title="${modules[id][0]}" ${id===page?'aria-current="page"':''}>${icon(modules[id][1],19)}<span>${pages[id]}</span></button>`;
-    nav.innerHTML = "<small>پیشخوان</small>"+item("admin")+"<small>مدیریت فروش</small>"+["users","services","finance","catalog"].map(item).join("")+"<small>تنظیمات سامانه</small>"+["telegram","lessons","automation","crisis","backup"].map(item).join("");
+    nav.innerHTML = "<small>پیشخوان</small>"+item("admin")+"<small>مدیریت فروش</small>"+["users","services","finance","catalog","panels"].map(item).join("")+"<small>تنظیمات سامانه</small>"+["telegram","lessons","automation","crisis","backup"].map(item).join("");
     app.querySelector(".opsMain").dataset.section = page;
     app.querySelector(".pageTop h1").textContent = modules[page][0];
     const members = app.querySelector("#memberHost");
@@ -675,6 +688,15 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
     const operations = await api("admin/operations");
     if (version !== renderVersion) return;
     op = operations;
+    if (page==="panels") {
+      const connections=await api("admin/panels");
+      if (version!==renderVersion) return;
+      const plans=data.products.filter(p=>p.kind==="plan");
+      main.innerHTML=widget("اتصال پنل ادمین W-UI",btn("addWui","افزودن پنل","plus","sm primary"))+
+        connections.panels.map(panel=>widget(panel.title,connections.bindings.filter(b=>b.panel===panel.id).map(b=>esc(plans.find(p=>p.id===b.plan)?.title || b.plan)+" · سرور "+Number(b.tunnel)).join("<br>"),
+        btn("bindWui","اتصال پلن به سرور","server","sm",panel.id))).join("");
+      return;
+    }
     main.innerHTML = {
       users: () =>
         button("credit", "تغییر موجودی", "") +
@@ -700,7 +722,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
         ) +
         card(
           "اتصال بیرونی",
-          "تأمین‌کننده و ناظر پرداخت خودکار پیکربندی نشده‌اند.",
+          btn("ownerPage","مدیریت پنل‌های تأمین‌کننده","server","sm","panels"),
         ),
       backup: () =>
         '<div class="two">'+widget("نسخهٔ رمزدار سرور",op.backup?"کلید پشتیبان تنظیم شده است.":"کلید پشتیبان تنظیم نشده است.")+

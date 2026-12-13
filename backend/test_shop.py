@@ -428,6 +428,53 @@ class Sale(unittest.TestCase):
             order=next(r for r in user.get("/api/v1/data").json()["orders"] if r["id"]==unknown["id"])
             self.assertEqual(order["delivery"],"needs_review")
             self.assertIsNone(order["service_id"])
+        import wui
+        import httpx
+        remote = {}
+        requests = []
+        def respond(req):
+            self.assertEqual(req.headers["Authorization"], "Bearer wuo_local_test")
+            self.assertTrue(req.url.path.startswith("/admin-path/api/"))
+            path = req.url.path.split("/api/")[1]
+            requests.append((req.method, path))
+            if path == "operator/servers":
+                value = [{"id": 7, "name": "local", "status": "up"}]
+            elif path == "clients" and req.method == "POST":
+                remote.update(__import__("json").loads(req.content), id=17)
+                self.assertEqual(remote["interfaceIds"], [7])
+                value = remote
+            elif path == "clients/17/subscription":
+                value = {"enabled": True, "link": "https://example.invalid/subscribe/test"}
+            elif path == "clients/17":
+                if req.method == "PATCH":
+                    remote.update(__import__("json").loads(req.content))
+                value = remote
+            else:
+                self.fail(path)
+            return httpx.Response(200, json=value)
+        cls = wui.WUI
+        transport = httpx.MockTransport(respond)
+        with patch("wui.WUI", side_effect=lambda url, token:cls(url, token, transport)):
+            url="https://example.invalid/admin-path/"
+            endpoint="/api/v1/admin/panels"
+            post(user,endpoint,403,title="test",url=url,token="wuo_local_test")
+            post(admin,endpoint,409,title="test",url=url,token="wui_owner")
+            panel=post(admin,endpoint,title="test",url=url,token="wuo_local_test")
+            post(admin,"/api/v1/admin/panel-binding",panel=panel["id"],plan="panel",tunnel=7)
+            self.assertNotIn("wuo_local_test",admin.get(endpoint).text)
+            order=post(user,"/api/v1/quotes",**dict(free,idem=secrets.token_hex(16)))
+            worker.run(worker.claim())
+            sale=next(o for o in user.get("/api/v1/data").json()["orders"] if o["id"]==order["id"])
+            self.assertEqual(sale["delivery"],"delivered")
+            sid=sale["service_id"]
+            self.assertEqual(user.get("/api/v1/services/"+sid+"/secret").json()["value"],"https://example.invalid/subscribe/test")
+            quota=remote["quotaBytes"]
+            renewal=post(user,"/api/v1/quotes",**dict(free,service=sid,idem=secrets.token_hex(16)))
+            worker.run(worker.claim())
+            self.assertEqual(remote["quotaBytes"],2*quota)
+            self.assertEqual(requests.count(("POST","clients")),1)
+            self.assertEqual(requests.count(("PATCH","clients/17")),1)
+            self.assertEqual(remote["note"],"phoenix:"+renewal["id"])
         self.assertAlmostEqual(service["ends"] - shop.now(), 40 * 86400, delta=15)
 
 

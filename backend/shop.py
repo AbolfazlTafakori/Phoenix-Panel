@@ -342,9 +342,19 @@ def quote(d: Quote, request: Request):
             return output(previous)
         check(settings(c).get("sales", True), "فروش متوقف است.")
         plan = resource(c, "plan", d.plan)
+        binding = c.execute("SELECT panel,tunnel FROM wui_plan WHERE plan=?", (d.plan,)).fetchone()
+        if binding:
+            plan.update(wui_panel=binding["panel"], wui_tunnel=binding["tunnel"])
+            check(settings(c).get("auto"), "تحویل خودکار این پلن فعال نیست.")
         check(d.rules == plan["rules"])
         if d.service:
             compatible(c, uid, d.service, plan)
+            previous_panel = c.execute("SELECT provider FROM provider_service WHERE service_id=?", (d.service,)).fetchone()
+            if binding or (previous_panel and previous_panel[0].startswith("wui:")):
+                check(binding and previous_panel and previous_panel[0] == "wui:" + binding["panel"],
+                      "پلن تمدید باید از همان پنل سرویس باشد.")
+                check(not c.execute("SELECT 1 FROM sale WHERE requested=? AND (state IN ('quoted','pending_review') OR (state='approved' AND delivery!='delivered'))",
+                                    (d.service,)).fetchone(), "درخواست تمدید قبلی هنوز نهایی نشده است.")
         discount = 0
         if d.coupon:
             c.execute(

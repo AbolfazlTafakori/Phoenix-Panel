@@ -614,7 +614,7 @@ def sales_update(c, update):
         return
     if sender == OWNER:
         if (
-            text != "/admin"
+            text not in ("/start", "/admin")
             or not c.execute(
                 "SELECT 1 FROM member WHERE role='admin' AND status='approved'"
             ).fetchone()
@@ -626,7 +626,7 @@ def sales_update(c, update):
         return {
             "method": "sendMessage",
             "chat_id": recipient,
-            "text": f"در انتظار تأیید · {count}",
+            "text": f"به پنل مدیریت فونیکس خوش آمدید.\nدر انتظار تأیید · {count}\n{ORIGIN}",
         }
     if shop.settings(c).get("maintenance"):
         return
@@ -718,7 +718,7 @@ def webhook(request: Request, update: dict):
         return JSONResponse(result)
 
 
-import management, compensate, stock, scheduler  # noqa: F401
+import management, compensate, stock, scheduler, wui  # noqa: F401
 
 
 def confirm_owner_password(request, password):

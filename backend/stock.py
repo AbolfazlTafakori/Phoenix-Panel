@@ -60,6 +60,8 @@ def allocate(c, id):
     ).fetchone():
         return False
     plan = shop.json.loads(r["snapshot"])["plan"]
+    if plan.get("wui_panel"):
+        return queue(c, "provider", id)
     item = c.execute(
         "SELECT * FROM stock WHERE plan=? AND allocated IS NULL ORDER BY created,id LIMIT 1"
         + (" FOR UPDATE SKIP LOCKED" if pg else ""),

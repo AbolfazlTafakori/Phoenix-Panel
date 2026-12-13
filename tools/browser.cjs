@@ -195,6 +195,10 @@ const server = spawn(
           await click("ownerPage",section);
           await p.locator(selector).first().waitFor();
         }
+        await click("ownerPage","panels");
+        await click("addWui");
+        await p.locator('dialog input[name=token][type=password]').waitFor();
+        await p.keyboard.press("Escape");
         await click("ownerPage", "catalog");
         await click("resource", "plan");
         await p.locator("#pvOnline").waitFor();

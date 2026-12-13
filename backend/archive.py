@@ -19,6 +19,8 @@ tables = (
     "stock",
     "entitlement",
     "provider_service",
+    "wui_panel",
+    "wui_plan",
 )
 
 
@@ -50,20 +52,22 @@ def dump():
                     item["image"] = base64.b64encode(item["image"]).decode()
                 rows.append(item)
     payload = json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
-    return codec().encrypt(b"PV010" + hashlib.sha256(payload).digest() + payload)
+    return codec().encrypt(b"PV011" + hashlib.sha256(payload).digest() + payload)
 
 
 def read(blob):
     if len(blob) > 256 * 1024**2:
         raise ValueError("اندازه غیرمجاز")
     raw = codec().decrypt(blob)
-    if raw[:5] not in (b"PV008", b"PV010") or not hmac.compare_digest(
+    if raw[:5] not in (b"PV008", b"PV010", b"PV011") or not hmac.compare_digest(
         raw[5:37], hashlib.sha256(raw[37:]).digest()
     ):
         raise ValueError("نسخه نامعتبر")
     data = json.loads(raw[37:])
     if raw[:5] == b"PV008" and "provider_service" not in data:
         data["provider_service"] = []
+    if raw[:5] in (b"PV008", b"PV010"):
+        data.update(wui_panel=[], wui_plan=[])
     if set(data) != set(tables):
         raise ValueError("جدول نامعتبر")
     for item in data["proof"]:

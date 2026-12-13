@@ -1,0 +1,147 @@
+"""W-UI operator API for customer provisioning. Network calls require an explicit panel."""
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
+
+import httpx
+from fastapi import Request
+from pydantic import Field, SecretStr
+
+from database import conn
+from shop import Input, actor, audit, check, cipher, key, resource, router
+
+
+class Connection(Input):
+    title: str = Field(min_length=1, max_length=100)
+    url: str = Field(max_length=500)
+    token: SecretStr
+
+
+class Binding(Input):
+    panel: str
+    plan: str
+    tunnel: int = Field(gt=0)
+
+
+class WUI:
+    def __init__(self, base, token, transport=None):
+        self.base = base.rstrip("/") + "/api/"
+        self.token = token
+        self.transport = transport
+        self.external = None
+
+    def request(self, method, path, **kwargs):
+        try:
+            with httpx.Client(timeout=15, follow_redirects=False, trust_env=False,
+                              transport=self.transport) as client:
+                response = client.request(method, self.base + path, headers={
+                    "Authorization": "Bearer " + self.token}, **kwargs)
+                response.raise_for_status()
+                return response.json()
+        except httpx.TimeoutException:
+            raise TimeoutError("مهلت پاسخ پنل تمام شد.") from None
+        except (httpx.HTTPError, ValueError):
+            raise ValueError("درخواست از پنل W-UI موفق نبود. آدرس و مجوز اپراتور را بررسی کنید.") from None
+
+    def tunnels(self):
+        rows = self.request("GET", "operator/servers")
+        if not isinstance(rows, list):
+            raise ValueError("پاسخ سرورهای اپراتور معتبر نیست.")
+        return [{"id": int(r["id"]), "name": r["name"], "status": r["status"]} for r in rows]
+
+    def result(self, order, customer):
+        cid = int(customer["id"])
+        link = self.request("GET", f"clients/{cid}/subscription")
+        if not link.get("enabled") or urlsplit(link["link"]).scheme != "https":
+            raise ValueError("لینک اشتراک HTTPS فعال نیست.")
+        return dict(confirmed=True, order_id=order, external_id=str(cid), credential=link["link"])
+
+    def provision(self, order, plan):
+        expiry = datetime.now(timezone.utc) + timedelta(days=plan["days"])
+        customer = self.request("POST", "clients", json={
+            "name": "pv-" + order, "note": "phoenix:" + order,
+            "interfaceIds": [plan["wui_tunnel"]], "quotaBytes": plan["gb"] * 10**9,
+            "expiresAt": expiry.isoformat(), "deviceLimit": 1})
+        return self.result(order, customer)
+
+    def renew(self, order, external, plan):
+        path = f"clients/{int(external)}"
+        customer = self.request("GET", path)
+        end = datetime.fromisoformat(customer["expiresAt"].replace("Z", "+00:00"))
+        expiry = max(datetime.now(timezone.utc), end) + timedelta(days=plan["days"])
+        self.request("PATCH", path, json={"note": "phoenix:" + order,
+                     "expiresAt": expiry.isoformat(),
+                     "quotaBytes": int(customer["quotaBytes"]) + plan["gb"] * 10**9})
+        return self.reconcile(order)
+
+    def reconcile(self, order):
+        if self.external:
+            rows = [self.request("GET", f"clients/{int(self.external)}")]
+        else:
+            rows = self.request("GET", "clients", params={"search": "pv-" + order})["items"]
+        matches = [r for r in rows if r.get("note") == "phoenix:" + order and
+                   (self.external or r.get("name") == "pv-" + order)]
+        return self.result(order, matches[0]) if len(matches) == 1 else {}
+
+
+def client_for(c, id):
+    row = c.execute("SELECT * FROM wui_panel WHERE id=?", (id,)).fetchone()
+    check(row, "پنل پیدا نشد.", 404)
+    return WUI(row["base_url"], cipher().decrypt(row["token"].encode()).decode())
+
+
+def discover(client):
+    try:
+        return client.tunnels()
+    except (ValueError, KeyError, TypeError, TimeoutError):
+        check(False, "فهرست سرورهای اپراتور قابل دریافت نیست. آدرس پنل ادمین، توکن و اجازهٔ Customers را بررسی کنید.", 422)
+
+
+@router.get("/admin/panels")
+def panels(request: Request):
+    with conn() as c:
+        actor(c, request, True)
+        return {"panels": list(c.execute("SELECT id,title FROM wui_panel ORDER BY title,id")),
+                "bindings": list(c.execute("SELECT * FROM wui_plan ORDER BY plan"))}
+
+
+@router.post("/admin/panels")
+def add_panel(d: Connection, request: Request):
+    with conn() as c:
+        actor(c, request, True)
+    url = urlsplit(d.url.strip())
+    check(url.scheme == "https" and url.hostname and not url.username and not url.password
+          and not url.query and not url.fragment, "آدرس کامل HTTPS پنل ادمین را وارد کنید.")
+    token = d.token.get_secret_value().strip()
+    check(token.startswith("wuo_"), "توکن اپراتور W-UI با پیشوند wuo_ لازم است.")
+    base = url.geturl().rstrip("/")
+    tunnels = discover(WUI(base, token))
+    with conn(True) as c:
+        uid = actor(c, request, True, True)
+        id = key()
+        c.execute("INSERT INTO wui_panel VALUES(?,?,?,?)",
+                  (id, d.title, base, cipher().encrypt(token.encode()).decode()))
+        audit(c, uid, "wui-connect", id)
+        return {"id": id, "tunnels": tunnels}
+
+
+@router.get("/admin/panels/{id}/servers")
+def servers(id: str, request: Request):
+    with conn() as c:
+        actor(c, request, True)
+        client = client_for(c, id)
+    return discover(client)
+
+
+@router.post("/admin/panel-binding")
+def bind_plan(d: Binding, request: Request):
+    with conn() as c:
+        actor(c, request, True)
+        client = client_for(c, d.panel)
+    check(any(r["id"] == d.tunnel for r in discover(client)), "این سرور در دسترسی اپراتور نیست.")
+    with conn(True) as c:
+        uid = actor(c, request, True, True)
+        resource(c, "plan", d.plan)
+        c.execute("""INSERT INTO wui_plan VALUES(?,?,?) ON CONFLICT(plan) DO UPDATE SET
+                  panel=excluded.panel,tunnel=excluded.tunnel""", (d.plan,d.panel,d.tunnel))
+        audit(c, uid, "wui-bind", d.plan)
+    return {"ok": True}

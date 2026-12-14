@@ -58,6 +58,7 @@ const labels = {observe:"بررسی با ناظر رمزارز",asset:"شناس�
   username_template: "قالب نام کاربری (اختیاری؛ {buyer} و {order})",
   video: "ویدیو (لینک آپارات/یوتیوب یا mp4)",
   reseller_meter: "متر پنل نمایندگی",
+  user_mode: "شیوهٔ شمارش کاربر",
   sale_max_days: "سقف مدت هر کاربر نماینده (روز، ۰=بدون سقف)",
   registration: "ثبت نام",
   sales: "فروش",
@@ -82,6 +83,7 @@ const defs = {
     rules: "1",
     username_template: "",
     reseller_meter: "traffic",
+    user_mode: "open",
     sale_max_days: 0,
   },
   lesson: { steps: "", target: "", section: "", position: 0, body: "", video: "" },
@@ -181,7 +183,28 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
                 '<select name="reseller_meter">' +
                 [
                   ["traffic", "حجمی (ترافیک/TB)"],
-                  ["users", "تعداد کاربر"],
+                  ["users", "تعداد کاربر (مصرفی/unit spent)"],
+                  ["time", "تعداد کاربر ماهانه (صندلی/seats)"],
+                ]
+                  .map(
+                    ([val, txt]) =>
+                      '<option value="' +
+                      val +
+                      '"' +
+                      (val === v ? " selected" : "") +
+                      ">" +
+                      txt +
+                      "</option>",
+                  )
+                  .join("") +
+                "</select></label>"
+            : k === "user_mode"
+              ? '<label class="field">' +
+                labels[k] +
+                '<select name="user_mode">' +
+                [
+                  ["open", "صندلی هم‌زمان (seats at once)"],
+                  ["consumable", "واحد مصرفی (units spent)"],
                 ]
                   .map(
                     ([val, txt]) =>
@@ -314,7 +337,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
     if (!id.value) id.value = crypto.randomUUID();
     id.readOnly = true;
     const groups = kind === "plan" ? [
-      ["مشخصات پلن", ["title", "category", "type_id", "days", "gb", "user_limit", "reseller_meter", "sale_max_days", "price", "enabled"]],
+      ["مشخصات پلن", ["title", "category", "type_id", "days", "gb", "user_limit", "reseller_meter", "user_mode", "sale_max_days", "price", "enabled"]],
       ["نمایش و قوانین", ["old_price", "position", "tag", "section", "body", "faq", "rules", "username_template", "id"]],
     ] : [
       ["مشخصات سرویس", ["title", "category", "tag", "body", "enabled"]],

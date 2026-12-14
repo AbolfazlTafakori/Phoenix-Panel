@@ -133,9 +133,12 @@ class Resource(Input):
     video: str = Field(default="", max_length=500)
     category: Literal["config", "panel"] = "config"
     # Reseller panel metering: "traffic" sells a TB quota (unlimited users),
-    # "users" sells a client-count ceiling (unlimited traffic). sale_max_days
-    # caps the term of each customer the reseller creates (0 = no cap).
-    reseller_meter: Literal["traffic", "users"] = "traffic"
+    # "users" sells a consumable client-count ceiling (unlimited traffic, no
+    # expiry), "time" sells monthly seats (unlimited traffic, renewed by time).
+    # user_mode maps to W-UI: "open" (seats at once) or "consumable" (units
+    # spent). sale_max_days caps each customer's term (0 = no cap).
+    reseller_meter: Literal["traffic", "users", "time"] = "traffic"
+    user_mode: Literal["open", "consumable"] = "open"
     sale_max_days: int = Field(default=0, ge=0, le=3650)
     price: int = Field(default=0, ge=0, le=10**14)
     user_limit: int = Field(default=0, ge=0, le=1000000)
@@ -686,9 +689,9 @@ def deliver(c, r, credential):
     )
     plan = json.loads(r["snapshot"])["plan"]
     days = plan["days"] * 86400
-    # A user-metered reseller's "capacity" is a client count, so it is stored
+    # A count-metered reseller's "capacity" is a client count, so it is stored
     # as a plain number; the provider sync overwrites it with the real ceiling.
-    unit = (1 if plan.get("reseller_meter") == "users"
+    unit = (1 if plan.get("reseller_meter") in ("users", "time")
             else 1024**3 if plan.get("wui_reseller") else 10**9)
     capacity = plan["gb"] * unit
     sid = r["requested"]

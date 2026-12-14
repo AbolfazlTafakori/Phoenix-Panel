@@ -460,10 +460,12 @@ class Sale(unittest.TestCase):
                     self.assertEqual(reseller["interfaceIds"], [7])
                     self.assertEqual(reseller["clientLimit"], 0)
                     self.assertIsNone(reseller["expiresAt"])
+                    self.assertEqual(reseller["userMode"], "open")
                     self.assertEqual(reseller["groupName"], "reseller:"+reseller["username"])
                 if req.method == "PATCH":
                     update = json.loads(req.content)
-                    self.assertIn(set(update), ({"note","quotaBytes"}, {"note","clientLimit"}))
+                    self.assertIn(set(update), ({"note","quotaBytes"}, {"note","clientLimit"},
+                                                {"note","expiresAt","enabled"}))
                     reseller.update(update)
                 value = {"items": [reseller] if reseller else []} if route == "admins" and req.method == "GET" else reseller
                 return httpx.Response(200, json=value)
@@ -542,6 +544,15 @@ class Sale(unittest.TestCase):
             res=adapter.renew("users-test", "reseller:31", users_plan)
             self.assertEqual(reseller["clientLimit"],35)
             self.assertEqual((res["capacity"],res["used"],res["confirmed"]),(35,0,True))
+            # A time-metered (monthly seats) renewal extends the term and
+            # reactivates, without touching the seat count.
+            old_exp=reseller["expiresAt"]
+            time_plan=dict(purchase, reseller_meter="time", user_mode="open", user_limit=50, days=30)
+            adapter.plan=time_plan
+            res=adapter.renew("time-test", "reseller:31", time_plan)
+            self.assertTrue(res["confirmed"] and reseller["enabled"])
+            self.assertNotEqual(reseller["expiresAt"], old_exp)
+            self.assertEqual((reseller["clientLimit"], res["capacity"]), (35, 35))
             # W-UI reports an unlimited admin as users:0; only a positive ceiling
             # blocks selling unlimited-user resellers.
             capped=httpx.MockTransport(lambda req: httpx.Response(200, json=(

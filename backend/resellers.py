@@ -66,21 +66,24 @@ class Resellers:
                 return {}
             credential = self.base + "login\n" + name + "\n" + self.password(order)
         end = row.get("expiresAt")
-        users = self.plan.get("reseller_meter") == "users"
+        # "users" (consumable) and "time" (monthly seats) meter by client count;
+        # "traffic" meters by bytes.
+        counted = self.plan.get("reseller_meter") in ("users", "time")
         return dict(confirmed=True, order_id=order, external_id=remote, credential=credential,
-                    capacity=int(row["clientLimit"]) if users else int(row["quotaBytes"]),
-                    used=0 if users else int(row["usedBytes"]),
+                    capacity=int(row["clientLimit"]) if counted else int(row["quotaBytes"]),
+                    used=0 if counted else int(row["usedBytes"]),
                     ends=int(datetime.fromisoformat(end.replace("Z", "+00:00")).timestamp()) if end else 0)
 
     def provision(self, order, plan):
         name = self.account(order)
         days = plan["days"]
         expiry = datetime.now(timezone.utc) + timedelta(days=days) if days else None
-        users = plan.get("reseller_meter") == "users"
+        traffic = plan.get("reseller_meter", "traffic") == "traffic"
         payload = dict(role="reseller", username=name, password=self.password(order),
                        groupName="reseller:" + name, note="phoenix:" + order, enabled=True,
-                       quotaBytes=0 if users else plan["gb"] * 1024**3,
+                       quotaBytes=plan["gb"] * 1024**3 if traffic else 0,
                        clientLimit=plan.get("user_limit", 0),
+                       userMode=plan.get("user_mode", "open"),
                        saleMaxDays=plan.get("sale_max_days", 0),
                        interfaceIds=[plan["wui_tunnel"]], expiresAt=expiry.isoformat() if expiry else None)
         with self.session() as (client, admin):
@@ -102,28 +105,41 @@ class Resellers:
 
     def renew(self, order, external, plan):
         self.external = external
-        users = plan.get("reseller_meter") == "users"
+        meter = plan.get("reseller_meter", "traffic")
         with self.session() as (client, _):
             path = self.path()
             row = client.get(path).raise_for_status().json()
             if row.get("role") != "reseller":
                 raise ValueError("نماینده معتبر لازم است.")
-            if not users and not row.get("quotaBytes"):
+            if meter == "traffic" and not row.get("quotaBytes"):
                 raise ValueError("نماینده با سهمیه حجمی لازم است.")
             if row.get("note") == "phoenix:" + order:
                 return self.result(row, order)
-            if users:
-                # A user-metered renewal raises the client ceiling.
-                target = int(row.get("clientLimit", 0)) + plan.get("user_limit", 0)
-                field = "clientLimit"
+            if meter == "time":
+                # A time-metered (monthly seats) renewal extends the term and
+                # reactivates a reseller the panel disabled when it lapsed.
+                end = row.get("expiresAt")
+                base = max(datetime.now(timezone.utc),
+                           datetime.fromisoformat(end.replace("Z", "+00:00"))) if end \
+                    else datetime.now(timezone.utc)
+                expiry = (base + timedelta(days=plan["days"])).isoformat()
+                row = client.patch(path, json={"expiresAt": expiry, "enabled": True,
+                                   "note": "phoenix:" + order}).raise_for_status().json()
+                if not row.get("expiresAt"):
+                    raise ValueError("تمدید زمان تأیید نشد.")
             else:
-                # A traffic-metered renewal tops up the traffic quota.
-                target = int(row["quotaBytes"]) + plan["gb"] * 1024**3
-                field = "quotaBytes"
-            row = client.patch(path, json={field: target, "note": "phoenix:" + order}
-                               ).raise_for_status().json()
-            if int(row.get(field, -1)) != target:
-                raise ValueError("سقف جدید تأیید نشد.")
+                if meter == "users":
+                    # A consumable user renewal raises the client ceiling.
+                    target = int(row.get("clientLimit", 0)) + plan.get("user_limit", 0)
+                    field = "clientLimit"
+                else:
+                    # A traffic renewal tops up the traffic quota.
+                    target = int(row["quotaBytes"]) + plan["gb"] * 1024**3
+                    field = "quotaBytes"
+                row = client.patch(path, json={field: target, "note": "phoenix:" + order}
+                                   ).raise_for_status().json()
+                if int(row.get(field, -1)) != target:
+                    raise ValueError("سقف جدید تأیید نشد.")
             return self.result(row, order)
 
     def reconcile(self, order):

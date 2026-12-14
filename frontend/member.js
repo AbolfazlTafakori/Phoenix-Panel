@@ -46,7 +46,7 @@ export async function start({
       capacity:(p.category==="panel"&&(p.reseller_meter==="users"||p.reseller_meter==="time"))?"نامحدود"
         :(p.category==="panel"&&p.reseller_meter==="traffic")?n(p.gb/1024)+" ترابایت"
         :p.unlimited_traffic?"نامحدود"
-        :p.gb+" GB"}))
+        :p.gb+" GB"+(p.device_limit>1?" | "+n(p.device_limit)+" کاربر":"")}))
   }));
   db.services = data.services.map((s) => ({
     ...s,

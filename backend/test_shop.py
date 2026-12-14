@@ -464,8 +464,8 @@ class Sale(unittest.TestCase):
                     self.assertEqual(reseller["groupName"], "reseller:"+reseller["username"])
                 if req.method == "PATCH":
                     update = json.loads(req.content)
-                    self.assertIn(set(update), ({"note","quotaBytes"}, {"note","clientLimit"},
-                                                {"note","expiresAt","enabled"}))
+                    self.assertLessEqual(set(update),
+                        {"note","quotaBytes","clientLimit","expiresAt","enabled"})
                     reseller.update(update)
                 value = {"items": [reseller] if reseller else []} if route == "admins" and req.method == "GET" else reseller
                 return httpx.Response(200, json=value)
@@ -632,6 +632,19 @@ class Sale(unittest.TestCase):
                 dict(unlimited_traffic=True, device_limit=3, wui_tunnel=7, days=30, gb=1))
             self.assertTrue(cfg["confirmed"])
             self.assertEqual((remote["quotaBytes"], remote["deviceLimit"]), (0, 3))
+            # Admin adjust of a config client: add/remove traffic, time, pause.
+            remote.update(quotaBytes=10*10**9, usedBytes=0, status="active",
+                          expiresAt="2030-01-01T00:00:00Z")
+            radj=wui.WUI(url,"wuo_local_test").adjust("17", add_bytes=5*10**9, add_days=10, paused=False)
+            self.assertEqual((remote["quotaBytes"], remote["status"], radj["capacity"]),
+                             (15*10**9, "active", 15*10**9))
+            wui.WUI(url,"wuo_local_test").adjust("17", add_bytes=-5*10**9, paused=True)
+            self.assertEqual((remote["quotaBytes"], remote["status"]), (10*10**9, "disabled"))
+            # Admin adjust of a reseller: raise/lower the client ceiling.
+            reseller.update(quotaBytes=2*1024**4, usedBytes=0, clientLimit=50, expiresAt=None)
+            r2=Resellers(url, {"username":"a","password":"b"}, {}, "reseller:31", transport).adjust(
+                "reseller:31", True, add_users=10)
+            self.assertEqual((reseller["clientLimit"], r2["capacity"]), (60, 60))
         self.assertAlmostEqual(service["ends"] - shop.now(), 40 * 86400, delta=15)
 
 

@@ -214,10 +214,12 @@ class Edit(Input):
 
 
 class Manage(Input):
+    # Deltas: positive adds, negative removes. days = time, gb = traffic,
+    # users = reseller client ceiling. All applied on the W-UI panel too.
     paused: bool
-    days: int = Field(ge=0, le=3650)
-    gb: int = Field(ge=0, le=1000000)
-    used: int = Field(ge=0, le=10**18)
+    days: int = Field(ge=-3650, le=3650)
+    gb: int = Field(ge=-1000000, le=1000000)
+    users: int = Field(default=0, ge=-1000000, le=1000000)
 
 
 def service(c, uid, id, write=False):
@@ -855,10 +857,54 @@ def personal(id: str, d: Edit, request: Request):
 def manage(id: str, d: Manage, request: Request):
     with conn(True) as c:
         admin = actor(c, request, True, True)
+        s = c.execute(
+            "SELECT * FROM service WHERE id=? AND archived=0" + lock, (id,)
+        ).fetchone()
+        check(s, "سرویس یافت نشد.", 404)
+        mapping = c.execute(
+            "SELECT provider,external_id FROM provider_service WHERE service_id=?", (id,)
+        ).fetchone()
+    unit = s["bytes_per_gb"] or 10**9
+    if mapping and mapping["provider"].startswith("wui:"):
+        # Apply the change on the real W-UI account, then mirror it locally.
+        panel = mapping["provider"].split("wui:", 1)[1]
+        external = mapping["external_id"]
+        try:
+            with conn() as c:
+                from wui import client_for
+
+                client = client_for(c, panel)
+            if external.startswith("reseller:"):
+                from resellers import Resellers
+
+                counted = unit == 1
+                result = Resellers(
+                    client.base.removesuffix("/api/"), client.admin, {}, external,
+                    client.transport,
+                ).adjust(external, counted, add_bytes=0 if counted else d.gb * unit,
+                         add_users=d.users, add_days=d.days, paused=d.paused)
+            else:
+                result = client.adjust(external, add_bytes=d.gb * unit,
+                                       add_days=d.days, paused=d.paused)
+        except Exception:
+            check(False, "اعمال تغییر روی پنل W-UI موفق نبود.", 502)
+        with conn(True) as c:
+            admin = actor(c, request, True, True)
+            c.execute(
+                "UPDATE service SET paused=?,capacity=?,used=?,ends=? WHERE id=? AND archived=0",
+                (int(d.paused), result["capacity"], result["used"], result["ends"], id),
+            )
+            audit(c, admin, "service", id)
+        return {"ok": True}
+    # Local-only service (e.g. delivered from stock): adjust the figures directly.
+    new_cap = max(0, s["capacity"] + d.gb * unit)
+    new_ends = 0 if not s["ends"] else max(now(), s["ends"] + d.days * 86400)
+    with conn(True) as c:
+        admin = actor(c, request, True, True)
         check(
             c.execute(
-                "UPDATE service SET paused=?,ends=CASE WHEN ends=0 THEN 0 ELSE ends+? END,capacity=capacity+?*bytes_per_gb,used=? WHERE id=? AND archived=0",
-                (int(d.paused), d.days * 86400, d.gb, d.used, id),
+                "UPDATE service SET paused=?,ends=?,capacity=? WHERE id=? AND archived=0",
+                (int(d.paused), new_ends, new_cap, id),
             ).rowcount
         )
         audit(c, admin, "service", id)

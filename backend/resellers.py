@@ -142,6 +142,33 @@ class Resellers:
                     raise ValueError("سقف جدید تأیید نشد.")
             return self.result(row, order)
 
+    def adjust(self, external, counted, add_bytes=0, add_users=0, add_days=0, paused=None):
+        """Owner tweak of one reseller. Deltas; unlimited quota (0) is left
+        alone. Returns {capacity, used, ends} for the local service, where a
+        counted (users/time) panel reports its client ceiling as capacity."""
+        self.external = external
+        with self.session() as (client, _):
+            path = self.path()
+            row = client.get(path).raise_for_status().json()
+            body = {}
+            if paused is not None:
+                body["enabled"] = not paused
+            if add_bytes and int(row.get("quotaBytes", 0)) > 0:
+                body["quotaBytes"] = max(0, int(row["quotaBytes"]) + add_bytes)
+            if add_users:
+                body["clientLimit"] = max(0, int(row.get("clientLimit", 0)) + add_users)
+            if add_days and row.get("expiresAt"):
+                end = datetime.fromisoformat(row["expiresAt"].replace("Z", "+00:00"))
+                body["expiresAt"] = (end + timedelta(days=add_days)).isoformat()
+            if body:
+                row = client.patch(path, json=body).raise_for_status().json()
+            end = row.get("expiresAt")
+            return dict(
+                capacity=int(row["clientLimit"]) if counted else int(row["quotaBytes"]),
+                used=0 if counted else int(row["usedBytes"]),
+                ends=int(datetime.fromisoformat(end.replace("Z", "+00:00")).timestamp()) if end else 0,
+            )
+
     def reconcile(self, order):
         with self.session() as (client, _):
             if self.external:

@@ -542,12 +542,35 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
     });
   };
   actions.manage = (id) => {
-    const s = data.services.find((s) => s.id === id);
-    edit(
-      s.title,
-      { paused: !!s.paused, days: 0, gb: 0, used: s.used },
-      "services/" + id,
+    const s = data.services.find((x) => x.id === id);
+    const unit = s.bytes_per_gb || 1e9;
+    const cap = s.capacity === 0 ? "نامحدود" : Number(s.capacity) / unit + " GB";
+    const used = Number(s.used) / unit;
+    const ends = s.ends ? date(s.ends) : "نامحدود";
+    show(
+      "مدیریت سرویس · " + esc(s.label || s.title),
+      form(
+        `<p style="color:var(--text-secondary);font-size:12.5px;line-height:1.9">ظرفیت فعلی: ${esc(String(cap))} · مصرف: ${used} · انقضا: ${esc(ends)}<br>عدد مثبت افزایش و منفی کاهش می‌دهد و روی پنل W-UI هم اعمال می‌شود.</p>` +
+          fields(
+            [
+              ["days", "تغییر مدت (روز)", "number", "0"],
+              ["gb", "تغییر ترافیک (گیگابایت)", "number", "0"],
+              ["users", "تغییر تعداد کاربر پنل", "number", "0"],
+            ],
+            esc,
+          ) +
+          `<label><input type="checkbox" name="paused" ${s.paused ? "checked" : ""}>تعلیق سرویس</label>`,
+      ),
     );
+    bindModal(async (f) => {
+      await api("admin/services/" + id, {
+        paused: f.has("paused"),
+        days: Number(f.get("days")),
+        gb: Number(f.get("gb")),
+        users: Number(f.get("users")),
+      });
+      location.reload();
+    });
   };
   actions.financeAction = (key) => {
     const [action, id] = key.split("/");

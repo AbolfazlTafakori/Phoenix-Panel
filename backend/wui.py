@@ -102,6 +102,25 @@ class WUI:
     def resume(self, external):
         self.request("PATCH", f"clients/{int(external)}", json={"status": "active"})
 
+    def adjust(self, external, add_bytes=0, add_days=0, paused=None):
+        """Owner tweak of one config client. Deltas; unlimited quota (0) and a
+        clientless expiry are left alone. Returns the new status()."""
+        path = f"clients/{int(external)}"
+        row = self.request("GET", path)
+        body = {}
+        if paused is not None:
+            body["status"] = "disabled" if paused else "active"
+        if add_bytes:
+            current = int(row.get("quotaBytes", 0))
+            if current > 0:  # keep unlimited (0) unlimited
+                body["quotaBytes"] = max(0, current + add_bytes)
+        if add_days and row.get("expiresAt"):  # only shift a finite expiry
+            end = datetime.fromisoformat(row["expiresAt"].replace("Z", "+00:00"))
+            body["expiresAt"] = (end + timedelta(days=add_days)).isoformat()
+        if body:
+            self.request("PATCH", path, json=body)
+        return self.status(external)
+
     def reconcile(self, order):
         if self.external:
             rows = [self.request("GET", f"clients/{int(self.external)}")]

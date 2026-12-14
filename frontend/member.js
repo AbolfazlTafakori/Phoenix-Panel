@@ -32,10 +32,11 @@ export async function start({
     const items=plans.filter(p=>p.category===kind && !groups.some(g=>g.id===p.type_id));
     if (items.length) catalog.push({id:"unassigned:"+kind,title:kinds[kind],category:kind,items,enabled:true});
   }
-  db.types = catalog.map(g=>({
+  const palette=[["cyan","#22d3ee"],["emerald","#34d399"],["violet","#a78bfa"],["amber","#fbbf24"],["crimson","#ff4d6d"]];
+  db.types = catalog.map((g,i)=>({
     id:g.id,kind:g.category,title:g.title,active:g.enabled,description:g.body || "",badge:g.tag,
     features:Array.isArray(g.features)?g.features:[],
-    color:"crimson",hex:/^#[0-9a-f]{6}$/i.test(g.color)?g.color:"#ff0000",
+    color:palette[i%palette.length][0],hex:palette[i%palette.length][1],
     rules:[...new Set(g.items.map(p=>p.rules).filter(Boolean))],
     faqs:g.items.filter(p=>p.faq).map(p=>({q:p.title,a:p.faq})),
     techNotes:g.items.filter(p=>p.body).map(p=>p.body),
@@ -165,7 +166,7 @@ Views.plans = (kind, sid='') => {
                     <li><span>تحویل سرویس</span><strong style="color:var(--neon-emerald);">${db.settings.auto ? 'پس از تأیید مالی' : 'توسط مدیر'}</strong></li>
                   </ul>
                 </div>
-                <button class="btn ${p.tag ? 'btn-primary' : 'btn-glass'} btn-full" data-a="checkout" data-id="${esc(p.id)}/${esc(sid)}" ${db.settings.freeze ? 'disabled' : ''}>انتخاب و پرداخت</button>
+                <button class="btn btn-primary btn-full" data-a="checkout" data-id="${esc(p.id)}/${esc(sid)}" ${db.settings.freeze ? 'disabled' : ''}>انتخاب و پرداخت</button>
               </div>
             `,
               )

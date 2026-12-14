@@ -611,6 +611,20 @@ class Sale(unittest.TestCase):
             self.assertEqual(remote["status"],"active")
             self.assertEqual(client_view(remote)["status"],"active")
             self.assertEqual(remote["note"],"phoenix:"+back["id"])
+            # Owner manually provisions a plan for the member: a free, approved
+            # order that enters the same delivery pipeline as a purchase.
+            manual=post(admin,"/api/v1/admin/provision",uid=uid,plan="wg",idem=secrets.token_hex(16))
+            self.assertEqual(manual["amount"],0)
+            with a.conn() as gc:
+                srow=gc.execute("SELECT state,delivery FROM sale WHERE id=?",(manual["id"],)).fetchone()
+                self.assertEqual(srow["state"],"approved")
+                self.assertTrue(gc.execute("SELECT 1 FROM jobs WHERE id=?",
+                                           ("provider/"+manual["id"],)).fetchone())
+            # Idempotent: repeating the same idem returns the same order.
+            self.assertEqual(post(admin,"/api/v1/admin/provision",uid=uid,plan="wg",
+                                  idem="grant-"+manual["id"][:12])["id"],
+                             post(admin,"/api/v1/admin/provision",uid=uid,plan="wg",
+                                  idem="grant-"+manual["id"][:12])["id"])
         self.assertAlmostEqual(service["ends"] - shop.now(), 40 * 86400, delta=15)
 
 

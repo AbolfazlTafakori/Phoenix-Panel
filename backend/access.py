@@ -645,6 +645,16 @@ def sales_update(c, update):
         return
     member = permitted_peer(c, sender)
     if not member:
+        # A visitor who has not linked their account yet: point them to the
+        # panel to sign in, get a service, and link Telegram — instead of
+        # staying silent, which looked like a dead bot.
+        if text == "/start":
+            return {
+                "method": "sendMessage",
+                "chat_id": recipient,
+                "text": "به فونیکس وریفای خوش آمدید.\nبرای ورود به پنل کاربری، دریافت سرویس و اتصال حساب تلگرام وارد پنل شوید:",
+                "reply_markup": {"inline_keyboard": [[{"text": "ورود به پنل کاربری", "url": ORIGIN}]]},
+            }
         return
     uid = member["id"]
     try:
@@ -698,6 +708,7 @@ def sales_update(c, update):
         "method": "sendMessage",
         "chat_id": recipient,
         "text": "\n".join(lines)[:3900],
+        "reply_markup": {"inline_keyboard": [[{"text": "پنل کاربری", "url": ORIGIN}]]},
     }
 
 

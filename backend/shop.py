@@ -197,6 +197,13 @@ class Credit(Input):
     idem: str = Field(min_length=12, max_length=100)
 
 
+class Grant(Input):
+    uid: str
+    plan: str
+    service: str | None = None
+    idem: str = Field(min_length=12, max_length=100)
+
+
 class Edit(Input):
     label: str = Field(max_length=80)
     mute: bool
@@ -357,6 +364,43 @@ def extra():
     return secrets.randbelow(999) + 1
 
 
+def prepare_plan(c, uid, plan, service=None):
+    """Resolve a plan's W-UI binding and buyer into its snapshot, and validate a
+    renewal target. Shared by customer quotes and owner-side manual grants."""
+    binding = c.execute(
+        "SELECT panel,tunnel FROM wui_plan WHERE plan=?", (plan["id"],)
+    ).fetchone()
+    if plan["category"] == "panel":
+        check(binding, "ابتدا پلن پنل را به ادمین W-UI و سرور نماینده متصل کنید.")
+    if binding:
+        # buyer_name feeds the plan's optional username template for both
+        # config clients and reseller panels.
+        plan.update(buyer_name=c.execute(
+            "SELECT username FROM member WHERE id=?", (uid,)).fetchone()[0])
+        if plan["category"] == "panel":
+            from wui import client_for
+            check(client_for(c, binding["panel"]).admin,
+                  "دسترسی ساخت نماینده برای این پنل تنظیم نشده است.")
+            plan.update(wui_reseller=True)
+        plan.update(wui_panel=binding["panel"], wui_tunnel=binding["tunnel"])
+        check(settings(c).get("auto"), "تحویل خودکار این پلن فعال نیست.")
+    if service:
+        compatible(c, uid, service, plan)
+        previous_panel = c.execute(
+            "SELECT provider,external_id FROM provider_service WHERE service_id=?",
+            (service,)).fetchone()
+        if binding or (previous_panel and previous_panel[0].startswith("wui:")):
+            check(binding and previous_panel and previous_panel[0] == "wui:" + binding["panel"],
+                  "پلن تمدید باید از همان پنل سرویس باشد.")
+            if plan.get("wui_reseller"):
+                check(previous_panel["external_id"].startswith("reseller:"),
+                      "سرویس قدیمی به مشتری W-UI وصل است؛ پیش از شارژ، اتصال نماینده را بررسی کنید.")
+            check(not c.execute(
+                "SELECT 1 FROM sale WHERE requested=? AND (state IN ('quoted','pending_review') OR (state='approved' AND delivery!='delivered'))",
+                (service,)).fetchone(), "درخواست تمدید قبلی هنوز نهایی نشده است.")
+    return plan
+
+
 @router.post("/quotes")
 def quote(d: Quote, request: Request):
     with conn(True) as c:
@@ -371,32 +415,8 @@ def quote(d: Quote, request: Request):
             return output(previous)
         check(settings(c).get("sales", True), "فروش متوقف است.")
         plan = resource(c, "plan", d.plan)
-        binding = c.execute("SELECT panel,tunnel FROM wui_plan WHERE plan=?", (d.plan,)).fetchone()
-        if plan["category"] == "panel":
-            check(binding, "ابتدا پلن پنل را به ادمین W-UI و سرور نماینده متصل کنید.")
-        if binding:
-            # buyer_name feeds the plan's optional username template for both
-            # config clients and reseller panels.
-            plan.update(buyer_name=c.execute(
-                "SELECT username FROM member WHERE id=?", (uid,)).fetchone()[0])
-            if plan["category"] == "panel":
-                from wui import client_for
-                check(client_for(c, binding["panel"]).admin, "دسترسی ساخت نماینده برای این پنل تنظیم نشده است.")
-                plan.update(wui_reseller=True)
-            plan.update(wui_panel=binding["panel"], wui_tunnel=binding["tunnel"])
-            check(settings(c).get("auto"), "تحویل خودکار این پلن فعال نیست.")
+        prepare_plan(c, uid, plan, d.service)
         check(d.rules == plan["rules"])
-        if d.service:
-            compatible(c, uid, d.service, plan)
-            previous_panel = c.execute("SELECT provider,external_id FROM provider_service WHERE service_id=?", (d.service,)).fetchone()
-            if binding or (previous_panel and previous_panel[0].startswith("wui:")):
-                check(binding and previous_panel and previous_panel[0] == "wui:" + binding["panel"],
-                      "پلن تمدید باید از همان پنل سرویس باشد.")
-                if plan.get("wui_reseller"):
-                    check(previous_panel["external_id"].startswith("reseller:"),
-                          "سرویس قدیمی به مشتری W-UI وصل است؛ پیش از شارژ، اتصال نماینده را بررسی کنید.")
-                check(not c.execute("SELECT 1 FROM sale WHERE requested=? AND (state IN ('quoted','pending_review') OR (state='approved' AND delivery!='delivered'))",
-                                    (d.service,)).fetchone(), "درخواست تمدید قبلی هنوز نهایی نشده است.")
         discount = 0
         if d.coupon:
             c.execute(
@@ -475,6 +495,46 @@ def quote(d: Quote, request: Request):
             if allocate(c, id):
                 row = c.execute("SELECT * FROM sale WHERE id=?", (id,)).fetchone()
         audit(c, uid, state, id)
+        return output(row)
+
+
+@router.post("/admin/provision")
+def grant(d: Grant, request: Request):
+    """Owner-side manual provisioning: create a free, approved order for a member
+    and deliver it through the normal pipeline (e.g. to onboard an existing
+    reseller). Reuses prepare_plan and allocate so there is one delivery path."""
+    with conn(True) as c:
+        admin = actor(c, request, True, True)
+        previous = c.execute(
+            "SELECT * FROM sale WHERE uid=? AND idem=?", (d.uid, d.idem)
+        ).fetchone()
+        if previous:
+            return output(previous)
+        check(
+            c.execute(
+                "SELECT 1 FROM member WHERE id=? AND status='approved' AND role='user'",
+                (d.uid,),
+            ).fetchone(),
+            "کاربر تأییدشده یافت نشد.",
+        )
+        plan = resource(c, "plan", d.plan)
+        prepare_plan(c, d.uid, plan, d.service)
+        snap = {"plan": plan, "discount": 0, "base": 0, "granted_by": admin}
+        id = key()
+        row = c.execute(
+            """INSERT INTO sale(id,uid,requested,snapshot,amount,coupon,expires,method,state,created,paid,request_hash,idem,unique_price)
+            VALUES(?,?,?,?,0,NULL,?,'wallet','approved',?,?,?,?,0) RETURNING *""",
+            (
+                id, d.uid, d.service, json.dumps(snap), now() + 900, now(), now(),
+                hashlib.sha256(d.model_dump_json().encode()).hexdigest(), d.idem,
+            ),
+        ).fetchone()
+        from stock import allocate
+
+        if allocate(c, id):
+            row = c.execute("SELECT * FROM sale WHERE id=?", (id,)).fetchone()
+        notify(c, d.uid, "یک سرویس توسط مدیر برای شما ساخته شد و در حال تحویل است.")
+        audit(c, admin, "grant", id)
         return output(row)
 
 

@@ -38,7 +38,10 @@ export async function start({
     rules:[...new Set(g.items.map(p=>p.rules).filter(Boolean))],
     faqs:g.items.filter(p=>p.faq).map(p=>({q:p.title,a:p.faq})),
     techNotes:g.items.filter(p=>p.body).map(p=>p.body),
-    plans:g.items.map(p=>({...p,name:p.title,oldPrice:p.old_price,capacity:p.gb+" GB"}))
+    plans:g.items.map(p=>({...p,name:p.title,oldPrice:p.old_price,
+      capacity:(p.category==="panel"&&(p.reseller_meter==="users"||p.reseller_meter==="time"))?"نامحدود"
+        :(p.category==="panel"&&p.reseller_meter==="traffic")?n(p.gb/1024)+" ترابایت"
+        :p.gb+" GB"}))
   }));
   db.services = data.services.map((s) => ({
     ...s,
@@ -152,7 +155,7 @@ Views.plans = (kind, sid='') => {
                   </div>
                   <ul class="spec-list">
                     ${p.category === "panel" && sid
-                      ? '<li><span>نوع تمدید</span><strong>افزایش سهمیه حجم</strong></li>'
+                      ? `<li><span>نوع تمدید</span><strong>${p.reseller_meter==="users"?"افزایش تعداد کاربر":p.reseller_meter==="time"?"تمدید زمان (ماهانه)":"افزایش سهمیه حجم"}</strong></li>`
                       : `<li><span>مدت اعتبار</span><strong class="tabular">${p.days ? n(p.days)+" روز" : "نامحدود"}</strong></li>`}
                     ${p.category === "panel" && !sid ? `<li><span>سقف کاربر</span><strong>${p.user_limit ? n(p.user_limit) : "نامحدود"}</strong></li>` : ""}
                     <li><span>ظرفیت / حجم</span><strong class="tabular">${esc(p.capacity)}</strong></li>

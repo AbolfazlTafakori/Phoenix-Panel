@@ -481,8 +481,37 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
         ) +
         list(services, (s) => card(s.title, (s.ends ? date(s.ends) : "نامحدود"))) +
         list(p.ledger, (l) => card(l.reason, money(l.delta))) +
-        button("editMember", "ویرایش حساب", id),
+        button("editMember", "ویرایش حساب", id) +
+        button("grant", "ساخت سرویس برای کاربر", id),
     );
+  };
+  actions.grant = (id) => {
+    const plans = data.products.filter((p) => p.kind === "plan" && p.enabled);
+    if (!plans.length)
+      return show("ساخت سرویس", "ابتدا یک پلن فعال در کاتالوگ بسازید.");
+    const typeOf = (p) =>
+      data.products.find((t) => t.kind === "type" && t.id === p.type_id)?.title || "";
+    show(
+      "ساخت دستی سرویس برای کاربر",
+      form(
+        '<label class="field">پلن<select name="plan">' +
+          plans
+            .map(
+              (p) =>
+                `<option value="${esc(p.id)}">${esc((typeOf(p) ? typeOf(p) + " · " : "") + p.title)}${p.category === "panel" ? " (پنل)" : ""}</option>`,
+            )
+            .join("") +
+          "</select></label>" +
+          fields([["service", "شناسه سرویس برای شارژ/تمدید (اختیاری)"]], esc),
+      ),
+    );
+    bindModal(async (f) => {
+      const body = { uid: id, plan: f.get("plan"), idem: crypto.randomUUID() };
+      const service = (f.get("service") || "").trim();
+      if (service) body.service = service;
+      await api("admin/provision", body);
+      location.reload();
+    });
   };
   actions.editMember = async (id) => {
     const p = await api("admin/person/" + id);

@@ -58,16 +58,24 @@ def scan():
             WHERE m.status='approved' AND paused=0 AND ((ends>0 AND ends<=?) OR used>=capacity*?)""",
             (at + warn * 86400, usage / 100),
         ):
+            name = s["label"] or s["title"]
+            days_left = max(0, (s["ends"] - at + 86399) // 86400) if s["ends"] else 0
+            expired = 0 < s["ends"] <= at
+            depleted = s["capacity"] and s["used"] >= s["capacity"]
             for event, condition, body in [
                 (
                     "expiry",
                     0 < s["ends"] <= at + warn * 86400,
-                    "اعتبار سرویس رو به پایان است.",
+                    f"سرویس «{name}» منقضی شد. برای فعال‌سازی دوباره آن را تمدید کنید یا به پشتیبانی پیام دهید."
+                    if expired
+                    else f"اعتبار سرویس «{name}» رو به پایان است ({days_left} روز مانده). برای ادامه تمدید کنید.",
                 ),
                 (
                     "usage",
-                    s["used"] >= s["capacity"] * usage / 100,
-                    f"مصرف سرویس به {usage} درصد رسیده است.",
+                    s["capacity"] and s["used"] >= s["capacity"] * usage / 100,
+                    f"حجم سرویس «{name}» به پایان رسید. برای ادامه، حجم یا پلن جدید تهیه کنید."
+                    if depleted
+                    else f"مصرف سرویس «{name}» به {usage}٪ رسید. در صورت نیاز حجم بیشتری تهیه کنید.",
                 ),
             ]:
                 if not condition:
@@ -84,10 +92,10 @@ def scan():
                         c,
                         id,
                         "alert",
-                        {
-                            k: s[k]
-                            for k in ("uid", "peer", "bot", "id", "ends", "linkedAt")
-                        },
+                        dict(
+                            {k: s[k] for k in ("uid", "peer", "bot", "id", "ends", "linkedAt")},
+                            body=body,
+                        ),
                         at,
                     )
 
@@ -234,11 +242,15 @@ def run(job):
                 or valid["version"] != config["version"]
             ):
                 return finish(job, "cancelled", "")
-            bot.call(
-                "sendMessage",
-                chat_id=int(d["peer"]),
-                text="اعلان تازه را در حساب خود بررسی کنید.",
-            )
+            origin = os.getenv("PV_ORIGIN", "")
+            fields = {"chat_id": int(d["peer"]),
+                      "text": d.get("body") or "اعلان تازه‌ای در حساب شما ثبت شد."}
+            if origin.startswith("https://"):
+                # Telegram wants reply_markup as a JSON string over form data.
+                fields["reply_markup"] = json.dumps(
+                    {"inline_keyboard": [[{"text": "ورود به پنل کاربری", "url": origin}]]}
+                )
+            bot.call("sendMessage", **fields)
         else:
             state = "failed"
     except Exception:

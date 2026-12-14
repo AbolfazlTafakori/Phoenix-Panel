@@ -529,6 +529,25 @@ class Sale(unittest.TestCase):
             self.assertEqual(requests.count(("POST","clients")),1)
             self.assertEqual(requests.count(("PATCH","clients/17")),1)
             self.assertEqual(remote["note"],"phoenix:"+renewal["id"])
+            # Exhausting the remote quota disables the client and syncs usage locally.
+            remote["usedBytes"]=remote["quotaBytes"]
+            worker.enforce()
+            self.assertFalse(remote["enabled"])
+            synced=next(s for s in user.get("/api/v1/data").json()["services"] if s["id"]==sid)
+            self.assertEqual(synced["used"],remote["quotaBytes"])
+            self.assertGreaterEqual(synced["used"],synced["capacity"])
+            # A second pass does not re-issue the disable call.
+            patches=requests.count(("PATCH","clients/17"))
+            worker.enforce()
+            self.assertEqual(requests.count(("PATCH","clients/17")),patches)
+            # Renewing reactivates the disabled client and lifts the ceiling.
+            back=post(user,"/api/v1/quotes",**dict(free,service=sid,idem=secrets.token_hex(16)))
+            worker.run(worker.claim())
+            self.assertTrue(remote["enabled"])
+            self.assertEqual(remote["quotaBytes"],3*quota)
+            self.assertEqual(remote["note"],"phoenix:"+back["id"])
+            worker.enforce()
+            self.assertTrue(remote["enabled"])
         self.assertAlmostEqual(service["ends"] - shop.now(), 40 * 86400, delta=15)
 
 

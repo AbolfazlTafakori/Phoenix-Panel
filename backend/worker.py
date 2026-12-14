@@ -92,6 +92,43 @@ def scan():
                     )
 
 
+def enforce():
+    """Sync remote W-UI usage into local services and disable exhausted or expired clients."""
+    at = now()
+    with conn() as c:
+        rows = list(
+            c.execute(
+                """SELECT ps.provider,ps.external_id FROM provider_service ps
+                JOIN service s ON s.id=ps.service_id
+                WHERE s.archived=0 AND ps.provider LIKE 'wui:%'
+                AND ps.external_id NOT LIKE 'reseller:%'"""
+            )
+        )
+    from wui import client_for
+
+    for row in rows:
+        panel = row["provider"].split("wui:", 1)[1]
+        external = row["external_id"]
+        try:
+            with conn() as c:
+                client = client_for(c, panel)
+            state = client.status(external)
+        except Exception:
+            continue
+        over = 0 < state["capacity"] <= state["used"]
+        expired = 0 < state["ends"] <= at
+        with conn(True) as c:
+            c.execute(
+                "UPDATE service SET used=?,capacity=?,ends=? WHERE id=(SELECT service_id FROM provider_service WHERE provider=? AND external_id=?) AND archived=0",
+                (state["used"], state["capacity"], state["ends"], row["provider"], external),
+            )
+        if (over or expired) and state["enabled"]:
+            try:
+                client.suspend(external)
+            except Exception:
+                continue
+
+
 def claim():
     with conn(True) as c:
         at = now()
@@ -229,6 +266,7 @@ def finish(job, state, result):
 if __name__ == "__main__":
     while True:
         scan()
+        enforce()
         while job := claim():
             run(job)
         time.sleep(30)

@@ -310,6 +310,10 @@ def save(d: Resource, request: Request):
                      DO UPDATE SET body=excluded.body,enabled=excluded.enabled""",
             (d.kind, d.id, d.model_dump_json(), int(d.enabled)),
         )
+        if d.kind == "plan" and d.enabled and d.type_id:
+            c.execute(
+                "UPDATE resource SET enabled=1 WHERE kind='type' AND id=?", (d.type_id,)
+            )
         if d.kind == "type" and previous is None:
             from catalog_samples import starter_plans
 
@@ -650,7 +654,7 @@ def deliver(c, r, credential):
     if sid:
         s = compatible(c, uid, sid, plan)
         c.execute(
-            "UPDATE service SET ends=?,capacity=capacity+? WHERE id=?",
+            "UPDATE service SET ends=?,capacity=capacity+?,paused=0 WHERE id=?",
             (s["ends"] if plan["category"] == "panel" else max(now(), s["ends"]) + days,
              plan["gb"] * s["bytes_per_gb"], sid),
         )

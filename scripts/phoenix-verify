@@ -6,15 +6,17 @@ root=$(cd -- "$(dirname -- "$source_path")/.." && pwd -P) || exit 1
 cd "$root" || exit 1
 compose() { docker compose "$@"; }
 usage() {
-  printf '%s\n' 'Phoenix Verify | Server management' 'Usage: phoenix-verify [status|start|stop|restart|logs|owner|reset-password|https|certificate|gateway-logs|backups|backup|rebuild|help]'
+  printf '%s\n' 'Phoenix Verify | Server management' 'Usage: phoenix-verify [status|start|stop|restart|logs|follow-logs|owner|reset-password|https|certificate|gateway-logs|backups|backup|verify-backup|rebuild|help]'
 }
 run_action() {
+  local name
   case "$1" in
     status) compose ps --all ;;
     start) compose up -d --wait --wait-timeout 180 ;;
     stop) compose stop ;;
     restart) compose restart web worker && compose up -d --wait --wait-timeout 180 ;;
     logs) compose logs --tail 80 web worker migrate ;;
+    follow-logs) compose logs -f --tail 80 web worker ;;
     owner) compose exec web python access.py --generate ;;
     reset-password)
       read -r -p 'Generate a new owner password and end owner sessions? [y/N] ' answer || return 1
@@ -48,8 +50,16 @@ PY
     gateway-logs)
       if compose config --services | grep -qx gateway; then compose logs --tail 80 gateway
       else printf 'HTTPS is managed by an external proxy or has not been configured.\n'; fi ;;
-    backups) ls -lh -- state/backups ;;
+    backups) compose exec -T worker ls -lh -- /srv/backups ;;
     backup) compose exec -T worker python archive.py ;;
+    verify-backup)
+      compose exec -T worker ls -1 -- /srv/backups || return 1
+      read -r -p 'Backup file name to verify: ' name || return 1
+      [[ -n $name ]] || return 0
+      if [[ $name == */* || $name == .* ]]; then
+        printf 'Enter a plain file name from the list above.\n' >&2; return 2
+      fi
+      compose exec -T worker python archive.py "/srv/backups/$name" ;;
     rebuild) compose up --build -d --wait --wait-timeout 180 ;;
     help|--help|-h) usage ;;
     *) printf 'Unknown command: %s\n' "$1" >&2; return 2 ;;
@@ -80,7 +90,11 @@ submenu() {
     printf '\n   0   Back\n'
     read -r -p 'Select > ' choice || return 1
     [[ $choice != 0 ]] || return 0
-    if [[ ! $choice =~ ^[1-9]$ ]] || (( choice > ${#entries[@]} )); then
+    if [[ ! $choice =~ ^[0-9]+$ ]]; then
+      printf 'Choose a listed number.\n'; continue
+    fi
+    choice=$((10#$choice))
+    if (( choice < 1 || choice > ${#entries[@]} )); then
       printf 'Choose a listed number.\n'; continue
     fi
     command=${entries[choice-1]%%|*}
@@ -96,10 +110,10 @@ while :; do
   printf '%s\n' '   1   Application services' '   2   Owner access' '   3   Domain and TLS' '   4   Encrypted backups' '' '   0   Exit'
   read -r -p 'Select > ' choice || break
   case "$choice" in
-    1) submenu 'Application services' 'status|Service status' 'logs|Recent logs' 'start|Start services' 'restart|Restart web and worker' 'stop|Stop services' 'rebuild|Rebuild and start' || break ;;
+    1) submenu 'Application services' 'status|Service status' 'logs|Recent logs' 'follow-logs|Follow live logs' 'start|Start services' 'restart|Restart web and worker' 'stop|Stop services' 'rebuild|Update and rebuild' || break ;;
     2) submenu 'Owner access' 'owner|Show or generate owner credentials' 'reset-password|Reset owner password' || break ;;
     3) submenu 'Domain and TLS' 'https|Configure domain and HTTPS' 'certificate|Verify certificate and expiry' 'gateway-logs|Gateway logs' || break ;;
-    4) submenu 'Encrypted backups' 'backup|Create backup' 'backups|List backups' || break ;;
+    4) submenu 'Encrypted backups' 'backup|Create backup' 'backups|List backups' 'verify-backup|Verify a backup file' || break ;;
     0) break ;;
     *) printf 'Choose a listed number.\n' ;;
   esac

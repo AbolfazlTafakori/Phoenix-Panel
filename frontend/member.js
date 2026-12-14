@@ -34,6 +34,7 @@ export async function start({
   }
   db.types = catalog.map(g=>({
     id:g.id,kind:g.category,title:g.title,active:g.enabled,description:g.body || "",badge:g.tag,
+    features:Array.isArray(g.features)?g.features:[],
     color:"crimson",hex:/^#[0-9a-f]{6}$/i.test(g.color)?g.color:"#ff0000",
     rules:[...new Set(g.items.map(p=>p.rules).filter(Boolean))],
     faqs:g.items.filter(p=>p.faq).map(p=>({q:p.title,a:p.faq})),

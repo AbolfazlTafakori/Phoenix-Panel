@@ -62,6 +62,7 @@ const labels = {observe:"بررسی با ناظر رمزارز",asset:"شناس�
   sale_max_days: "سقف مدت هر کاربر نماینده (روز، ۰=بدون سقف)",
   unlimited_traffic: "حجم نامحدود (کانفیگ)",
   device_limit: "تعداد دستگاه هم‌زمان (کانفیگ)",
+  features: "ویژگی‌ها (هر خط یک مورد)",
   registration: "ثبت نام",
   sales: "فروش",
   maintenance: "تعمیرات",
@@ -69,7 +70,7 @@ const labels = {observe:"بررسی با ناظر رمزارز",asset:"شناس�
   refund: "استرداد به کیف پول",
 };
 const defs = {
-  type: { tag: "", body: "", color: "#FF0000", position: 0 },
+  type: { tag: "", body: "", features: [], color: "#FF0000", position: 0 },
   plan: {
     type_id: "",
     section: "",
@@ -173,13 +174,13 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
             ">" +
             labels[k] +
             "</label>"
-          : k === "steps" || k === "body" || k === "faq"
+          : k === "steps" || k === "body" || k === "faq" || k === "features"
             ? '<label class="field">' +
               labels[k] +
               '<textarea name="' +
               k +
               '">' +
-              esc(v) +
+              esc(Array.isArray(v) ? v.join("\n") : v) +
               "</textarea></label>"
             : k === "reseller_meter"
               ? '<label class="field">' +
@@ -280,7 +281,9 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
             ? f.has(k)
             : typeof v === "number"
               ? Number(f.get(k))
-              : f.get(k);
+              : Array.isArray(v)
+                ? (f.get(k) || "").split("\n").map((x) => x.trim()).filter(Boolean)
+                : f.get(k);
       if (category) body.category = f.get("category");
       await api("admin/" + path, body);
       location.reload();
@@ -344,7 +347,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       ["مشخصات پلن", ["title", "category", "type_id", "days", "gb", "unlimited_traffic", "device_limit", "user_limit", "reseller_meter", "user_mode", "sale_max_days", "price", "enabled"]],
       ["نمایش و قوانین", ["old_price", "position", "tag", "section", "body", "faq", "rules", "username_template", "id"]],
     ] : [
-      ["مشخصات سرویس", ["title", "category", "tag", "body", "enabled"]],
+      ["مشخصات سرویس", ["title", "category", "tag", "body", "features", "enabled"]],
       ["تنظیمات نمایش", ["color", "position", "id"]],
     ];
     if (kind === "plan") {

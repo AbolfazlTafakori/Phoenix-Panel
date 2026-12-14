@@ -144,6 +144,8 @@ class Resource(Input):
     # devices one config may connect at once.
     unlimited_traffic: bool = False
     device_limit: int = Field(default=1, ge=1, le=50)
+    # Service-type feature chips shown on the customer catalogue.
+    features: list[str] = Field(default_factory=list, max_length=20)
     price: int = Field(default=0, ge=0, le=10**14)
     user_limit: int = Field(default=0, ge=0, le=1000000)
     days: int = Field(default=30, ge=0, le=3650)

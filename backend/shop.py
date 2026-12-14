@@ -129,6 +129,8 @@ class Resource(Input):
     ] = ""
     color: str = Field(default="#FF0000", pattern=r"^#[0-9A-Fa-f]{6}$")
     enabled: bool = True
+    username_template: str = Field(default="", max_length=120)
+    video: str = Field(default="", max_length=500)
     category: Literal["config", "panel"] = "config"
     price: int = Field(default=0, ge=0, le=10**14)
     user_limit: int = Field(default=0, ge=0, le=1000000)
@@ -365,11 +367,14 @@ def quote(d: Quote, request: Request):
         if plan["category"] == "panel":
             check(binding, "ابتدا پلن پنل را به ادمین W-UI و سرور نماینده متصل کنید.")
         if binding:
+            # buyer_name feeds the plan's optional username template for both
+            # config clients and reseller panels.
+            plan.update(buyer_name=c.execute(
+                "SELECT username FROM member WHERE id=?", (uid,)).fetchone()[0])
             if plan["category"] == "panel":
                 from wui import client_for
                 check(client_for(c, binding["panel"]).admin, "دسترسی ساخت نماینده برای این پنل تنظیم نشده است.")
-                plan.update(wui_reseller=True, buyer_name=c.execute(
-                    "SELECT username FROM member WHERE id=?", (uid,)).fetchone()[0])
+                plan.update(wui_reseller=True)
             plan.update(wui_panel=binding["panel"], wui_tunnel=binding["tunnel"])
             check(settings(c).get("auto"), "تحویل خودکار این پلن فعال نیست.")
         check(d.rules == plan["rules"])

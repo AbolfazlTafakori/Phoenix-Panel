@@ -535,7 +535,8 @@ class Sale(unittest.TestCase):
             adapter.renew("finite-test", "reseller:31", {"gb":1})
             self.assertEqual(reseller,dict(finite,quotaBytes=finite["quotaBytes"]+1024**3,
                                            note="phoenix:finite-test"))
-            post(admin,"/api/v1/admin/resources",kind="plan",id="wg",title="WG",price=0)
+            post(admin,"/api/v1/admin/resources",kind="plan",id="wg",title="WG",price=0,
+                 username_template="shop-{order}")
             post(admin,bind_url,panel=panel["id"],plan="wg",tunnel=7)
             free=dict(free,plan="wg")
             self.assertNotIn("wuo_local_test",admin.get(endpoint).text)
@@ -544,6 +545,9 @@ class Sale(unittest.TestCase):
             sale=next(o for o in user.get("/api/v1/data").json()["orders"] if o["id"]==order["id"])
             self.assertEqual(sale["delivery"],"delivered")
             sid=sale["service_id"]
+            # The plan's username template drives the remote client name.
+            self.assertTrue(remote["name"].startswith("shop-"))
+            self.assertNotEqual(remote["name"], "pv-" + order["id"])
             self.assertEqual(user.get("/api/v1/services/"+sid+"/secret").json()["value"],"https://example.invalid/subscribe/test")
             quota=remote["quotaBytes"]
             renewal=post(user,"/api/v1/quotes",**dict(free,service=sid,idem=secrets.token_hex(16)))

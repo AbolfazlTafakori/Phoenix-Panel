@@ -55,6 +55,8 @@ const labels = {observe:"بررسی با ناظر رمزارز",asset:"شناس�
   credential: "اطلاعات تحویل",
   used: "مصرف بایت",
   enabled: "فعال",
+  username_template: "قالب نام کاربری (اختیاری؛ {buyer} و {order})",
+  video: "ویدیو (لینک آپارات/یوتیوب یا mp4)",
   registration: "ثبت نام",
   sales: "فروش",
   maintenance: "تعمیرات",
@@ -76,8 +78,9 @@ const defs = {
     user_limit: 0,
     body: "",
     rules: "1",
+    username_template: "",
   },
-  lesson: { steps: "", target: "", section: "", position: 0, body: "" },
+  lesson: { steps: "", target: "", section: "", position: 0, body: "", video: "" },
   coupon: { percent: 20, limit: 1 },
   card: { destination: "" },
   crypto: {asset:"",confirmations:12,destination: "", network: "", price: 1, precision: 6 },
@@ -239,7 +242,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
     id.readOnly = true;
     const groups = kind === "plan" ? [
       ["مشخصات پلن", ["title", "category", "type_id", "days", "gb", "user_limit", "price", "enabled"]],
-      ["نمایش و قوانین", ["old_price", "position", "tag", "section", "body", "faq", "rules", "id"]],
+      ["نمایش و قوانین", ["old_price", "position", "tag", "section", "body", "faq", "rules", "username_template", "id"]],
     ] : [
       ["مشخصات سرویس", ["title", "category", "tag", "body", "enabled"]],
       ["تنظیمات نمایش", ["color", "position", "id"]],

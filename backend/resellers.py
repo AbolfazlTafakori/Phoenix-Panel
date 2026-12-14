@@ -42,9 +42,12 @@ class Resellers:
                 raise ValueError("ادمین بالادست برای تعداد کاربر سقف دارد.")
 
     def account(self, order):
+        from naming import account_name
         # The order suffix separates multiple purchases by the same member.
         prefix = re.sub("[^a-z0-9]", "", self.plan.get("buyer_name", "").lower())[:12] or "member"
-        return f"pv-{prefix}-{order[:12]}"
+        fallback = f"pv-{prefix}-{order[:12]}"
+        return account_name(self.plan.get("username_template"), order,
+                            self.plan.get("buyer_name", ""), fallback)
 
     def password(self, order):
         return hmac.new(os.environ["PV_KEY"].encode(), ("wui-password/" + order).encode(),

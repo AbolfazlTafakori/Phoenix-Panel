@@ -58,9 +58,12 @@ class WUI:
         return dict(confirmed=True, order_id=order, external_id=str(cid), credential=link["link"])
 
     def provision(self, order, plan):
+        from naming import account_name
         expiry = datetime.now(timezone.utc) + timedelta(days=plan["days"])
+        name = account_name(plan.get("username_template"), order,
+                            plan.get("buyer_name", ""), "pv-" + order)
         customer = self.request("POST", "clients", json={
-            "name": "pv-" + order, "note": "phoenix:" + order,
+            "name": name, "note": "phoenix:" + order,
             "interfaceIds": [plan["wui_tunnel"]], "quotaBytes": plan["gb"] * 10**9,
             "expiresAt": expiry.isoformat(), "deviceLimit": 1})
         return self.result(order, customer)
@@ -99,9 +102,10 @@ class WUI:
         if self.external:
             rows = [self.request("GET", f"clients/{int(self.external)}")]
         else:
-            rows = self.request("GET", "clients", params={"search": "pv-" + order})["items"]
-        matches = [r for r in rows if r.get("note") == "phoenix:" + order and
-                   (self.external or r.get("name") == "pv-" + order)]
+            rows = self.request("GET", "clients", params={"search": "phoenix:" + order})["items"]
+        # note "phoenix:<order>" is our unique marker; the client name is the
+        # operator's template and is not relied on for matching.
+        matches = [r for r in rows if r.get("note") == "phoenix:" + order]
         return self.result(order, matches[0]) if len(matches) == 1 else {}
 
 

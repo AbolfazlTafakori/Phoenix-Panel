@@ -301,7 +301,9 @@ class TestGate(unittest.TestCase):
             "/start "
             + self.user.post("/pair/begin", json={}).json()["url"].split("=")[-1]
         )
-        self.silent(start)
+        reply = self.send(self.update(start)).json()
+        self.assertEqual(reply["method"], "sendMessage")
+        self.assertIn("دریافت", reply["text"])
         self.silent(start, peer=567)
         self.assertEqual(self.user.get("/pair/check").json()["peer"], "123")
         self.silent("/status")

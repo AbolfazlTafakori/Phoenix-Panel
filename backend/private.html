@@ -1059,9 +1059,17 @@ const channel = () => {
 };
 Object.assign(actions, {
   myProfile() {
+    const linked = tgLinked(subject);
+    const connect =
+      subject.bot && !linked
+        ? `<div style="display:flex;align-items:center;gap:10px;padding:12px 14px;border-radius:12px;background:var(--bg-input);margin:4px 0 2px">
+       <i class="pvSymbol cyan">${icon("send", 18)}</i>
+       <div style="flex:1;font-size:12.5px;line-height:1.7"><strong>ربات تلگرام متصل نیست</strong><div style="color:var(--text-secondary)">برای دریافت اعلان‌ها و دسترسی سریع، حساب تلگرام خود را وصل کنید.</div></div>
+       ${btn("beginLink", "اتصال", "link", "primary sm")}</div>`
+        : "";
     show(
       "حساب من",
-      `<div class="pvProfile">${profileHead(subject)}${profileInfo(subject)}<div class="actions">${btn("tgMe", "تلگرام و اعلان‌ها", "bell")}${btn("logout", "خروج", "log-out", "bare")}</div></div>`,
+      `<div class="pvProfile">${profileHead(subject)}${profileInfo(subject)}${connect}<div class="actions">${btn("tgMe", "تلگرام و اعلان‌ها", "bell")}${btn("logout", "خروج", "log-out", "bare")}</div></div>`,
     );
   },
   tgInbox: channel,
@@ -1070,9 +1078,33 @@ Object.assign(actions, {
     const link = await rpc("/pair/begin", {});
     show(
       "اتصال تلگرام",
-      `<p>از همین لینک وارد ربات شوید و Start را بزنید. شما 5 دقیقه برای تأیید شناسه در سایت فرصت دارید. لینک را در اختیار دیگران نگذارید.</p>
-  <a class="btn btn-primary" target="_blank" rel="noopener noreferrer" href="${esc(link.url)}">باز کردن تلگرام</a><div class="actions">${btn("checkLink", "بررسی شناسه", "refresh-cw")}${btn("unlink", "لغو درخواست", "x", "bare")}</div>`,
+      `<div class="stack" style="gap:16px">
+    <ol class="pvSteps" style="margin:0;padding-inline-start:18px;color:var(--text-secondary);line-height:2;font-size:13px">
+      <li>روی دکمهٔ زیر بزنید تا ربات باز شود.</li>
+      <li>در تلگرام <b>Start</b> را بزنید.</li>
+      <li>به همین صفحه برگردید؛ اتصال خودکار تأیید می‌شود.</li>
+    </ol>
+    <a class="btn btn-primary" style="padding:14px;font-size:15px" target="_blank" rel="noopener noreferrer" href="${esc(link.url)}">باز کردن تلگرام و زدن Start</a>
+    <div id="pairStatus" style="display:flex;align-items:center;gap:8px;color:var(--neon-cyan);font-size:12.5px">${icon("loader", 16)}<span>در انتظار اتصال از تلگرام…</span></div>
+    <p style="margin:0;color:var(--text-secondary);font-size:11.5px">این لینک یک‌بارمصرف و فقط برای شماست؛ آن را در اختیار دیگران نگذارید (۵ دقیقه اعتبار).</p>
+    <div class="actions">${btn("checkLink", "بررسی دستی", "refresh-cw", "bare")}${btn("unlink", "لغو درخواست", "x", "bare")}</div>
+  </div>`,
     );
+    clearInterval(window.__pairPoll);
+    window.__pairPoll = setInterval(async () => {
+      if (!document.querySelector("dialog[open]")) return clearInterval(window.__pairPoll);
+      try {
+        const r = await rpc("/pair/check");
+        if (r && r.peer) {
+          clearInterval(window.__pairPoll);
+          actions.checkLink();
+        } else if (r && !r.active) {
+          clearInterval(window.__pairPoll);
+        }
+      } catch {
+        clearInterval(window.__pairPoll);
+      }
+    }, 3000);
   },
   async checkLink() {
     const r = await rpc("/pair/check");

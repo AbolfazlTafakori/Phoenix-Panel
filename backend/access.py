@@ -634,27 +634,26 @@ def sales_update(c, update):
     token = re.fullmatch(r"/start ([A-Za-z0-9_-]{43})", text)
     if token:
         if permitted_peer(c, sender):
-            return
+            return {"method": "sendMessage", "chat_id": recipient,
+                    "text": "حساب شما از قبل به ربات متصل است."}
         c.execute("DELETE FROM pairing WHERE expires<=?", (now(),))
-        c.execute(
+        matched = c.execute(
             """UPDATE pairing SET peer=? WHERE ticket=? AND bot=? AND peer IS NULL
                    AND NOT EXISTS (SELECT 1 FROM pairing WHERE peer=?) AND expires>? AND sid IN (SELECT key FROM session WHERE expires>?)
                    AND uid IN (SELECT id FROM member WHERE status='approved' AND role='user')""",
             (sender, digest(token[1]), BOT, sender, now(), now()),
-        )
+        ).rowcount
+        # Confirm only to an approved customer whose one-time code matched. An
+        # invalid, expired or unapproved start stays silent on purpose.
+        if matched:
+            return {"method": "sendMessage", "chat_id": recipient,
+                    "text": "✅ شناسهٔ شما دریافت شد.\nبه صفحهٔ سایت برگردید؛ اتصال طی چند لحظه کامل می‌شود.",
+                    "reply_markup": {"inline_keyboard": [[{"text": "بازگشت به پنل کاربری", "url": ORIGIN}]]}}
         return
+    # The bot answers only an approved member whose Telegram is linked; anyone
+    # else (not approved, not linked) gets no reply at all.
     member = permitted_peer(c, sender)
     if not member:
-        # A visitor who has not linked their account yet: point them to the
-        # panel to sign in, get a service, and link Telegram — instead of
-        # staying silent, which looked like a dead bot.
-        if text == "/start":
-            return {
-                "method": "sendMessage",
-                "chat_id": recipient,
-                "text": "به فونیکس وریفای خوش آمدید.\nبرای ورود به پنل کاربری، دریافت سرویس و اتصال حساب تلگرام وارد پنل شوید:",
-                "reply_markup": {"inline_keyboard": [[{"text": "ورود به پنل کاربری", "url": ORIGIN}]]},
-            }
         return
     uid = member["id"]
     try:

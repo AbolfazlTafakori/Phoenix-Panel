@@ -63,6 +63,7 @@ const labels = {observe:"بررسی با ناظر رمزارز",asset:"شناس�
   unlimited_traffic: "حجم نامحدود (کانفیگ)",
   device_limit: "تعداد دستگاه هم‌زمان (کانفیگ)",
   features: "ویژگی‌ها (هر خط یک مورد)",
+  important_notice: "نکتهٔ مهم (هشدار برجسته)",
   registration: "ثبت نام",
   sales: "فروش",
   maintenance: "تعمیرات",
@@ -70,7 +71,7 @@ const labels = {observe:"بررسی با ناظر رمزارز",asset:"شناس�
   refund: "استرداد به کیف پول",
 };
 const defs = {
-  type: { tag: "", body: "", features: [], color: "#FF0000", position: 0 },
+  type: { tag: "", body: "", features: [], important_notice: "", color: "#FF0000", position: 0 },
   plan: {
     type_id: "",
     section: "",
@@ -174,7 +175,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
             ">" +
             labels[k] +
             "</label>"
-          : k === "steps" || k === "body" || k === "faq" || k === "features"
+          : k === "steps" || k === "body" || k === "faq" || k === "features" || k === "important_notice"
             ? '<label class="field">' +
               labels[k] +
               '<textarea name="' +
@@ -347,7 +348,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       ["مشخصات پلن", ["title", "category", "type_id", "days", "gb", "unlimited_traffic", "device_limit", "user_limit", "reseller_meter", "user_mode", "sale_max_days", "price", "enabled"]],
       ["نمایش و قوانین", ["old_price", "position", "tag", "section", "body", "faq", "rules", "username_template", "id"]],
     ] : [
-      ["مشخصات سرویس", ["title", "category", "tag", "body", "features", "enabled"]],
+      ["مشخصات سرویس", ["title", "category", "tag", "body", "features", "important_notice", "enabled"]],
       ["تنظیمات نمایش", ["color", "position", "id"]],
     ];
     if (kind === "plan") {

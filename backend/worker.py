@@ -93,8 +93,12 @@ def scan():
 
 
 def enforce():
-    """Sync remote W-UI usage into local services and disable exhausted or expired clients."""
-    at = now()
+    """Sync remote W-UI usage and quota into local services.
+
+    W-UI enforces expiry and quota itself (a client turns 'expired' or
+    'exhausted' and stops serving), so this only mirrors the remote numbers
+    into the local record; it never writes back to the panel.
+    """
     with conn() as c:
         rows = list(
             c.execute(
@@ -115,18 +119,11 @@ def enforce():
             state = client.status(external)
         except Exception:
             continue
-        over = 0 < state["capacity"] <= state["used"]
-        expired = 0 < state["ends"] <= at
         with conn(True) as c:
             c.execute(
                 "UPDATE service SET used=?,capacity=?,ends=? WHERE id=(SELECT service_id FROM provider_service WHERE provider=? AND external_id=?) AND archived=0",
                 (state["used"], state["capacity"], state["ends"], row["provider"], external),
             )
-        if (over or expired) and state["enabled"]:
-            try:
-                client.suspend(external)
-            except Exception:
-                continue
 
 
 def claim():

@@ -425,6 +425,24 @@ class Sale(unittest.TestCase):
         remote = {}
         requests = []
         reseller = {}
+        # W-UI decodes request bodies with DisallowUnknownFields, so a field the
+        # handler does not define is a 400. These mirror the real client structs
+        # so a stray field (e.g. "enabled" on a client PATCH) fails loudly here.
+        client_create_fields = {"handTo","name","note","group","groups","telegramId",
+            "baleId","interfaceId","interfaceIds","quotaBytes","expiresAt","deviceLimit",
+            "rateBitsPerSec","resetCycle","startOnFirstUse","durationDays","historical",
+            "subId","enabled","openvpnUsername","openvpnPassword","openvpnUsers","deviceNames"}
+        client_update_fields = {"handTo","name","note","group","groups","telegramId",
+            "baleId","quotaBytes","expiresAt","deviceLimit","rateBitsPerSec","resetCycle",
+            "status","subId","openvpnUsername","openvpnPassword","openvpnUsers",
+            "startOnFirstUse","durationDays","interfaceIds"}
+        def client_view(r):
+            # W-UI derives the status from quota and expiry on every read.
+            v = dict(r)
+            used, quota = int(v.get("usedBytes", 0)), int(v.get("quotaBytes", 0))
+            if v.get("status") != "disabled":
+                v["status"] = "exhausted" if quota and used >= quota else "active"
+            return v
         def respond(req):
             import json
             route = req.url.path.split("/api/")[1]
@@ -456,15 +474,20 @@ class Sale(unittest.TestCase):
             if path == "operator/servers":
                 value = [{"id": 7, "name": "local", "status": "up"}]
             elif path == "clients" and req.method == "POST":
-                remote.update(__import__("json").loads(req.content), id=17)
+                body = __import__("json").loads(req.content)
+                self.assertLessEqual(set(body), client_create_fields)
+                remote.update(body, id=17, usedBytes=remote.get("usedBytes", 0),
+                              status="active")
                 self.assertEqual(remote["interfaceIds"], [7])
-                value = remote
+                value = client_view(remote)
             elif path == "clients/17/subscription":
                 value = {"enabled": True, "link": "https://example.invalid/subscribe/test"}
             elif path == "clients/17":
                 if req.method == "PATCH":
-                    remote.update(__import__("json").loads(req.content))
-                value = remote
+                    body = __import__("json").loads(req.content)
+                    self.assertLessEqual(set(body), client_update_fields)
+                    remote.update(body)
+                value = client_view(remote)
             else:
                 self.fail(path)
             return httpx.Response(200, json=value)
@@ -529,25 +552,23 @@ class Sale(unittest.TestCase):
             self.assertEqual(requests.count(("POST","clients")),1)
             self.assertEqual(requests.count(("PATCH","clients/17")),1)
             self.assertEqual(remote["note"],"phoenix:"+renewal["id"])
-            # Exhausting the remote quota disables the client and syncs usage locally.
+            # W-UI itself marks the client exhausted when the quota is spent; our
+            # worker only mirrors the remote numbers and never writes back.
             remote["usedBytes"]=remote["quotaBytes"]
-            worker.enforce()
-            self.assertFalse(remote["enabled"])
-            synced=next(s for s in user.get("/api/v1/data").json()["services"] if s["id"]==sid)
-            self.assertEqual(synced["used"],remote["quotaBytes"])
-            self.assertGreaterEqual(synced["used"],synced["capacity"])
-            # A second pass does not re-issue the disable call.
             patches=requests.count(("PATCH","clients/17"))
             worker.enforce()
             self.assertEqual(requests.count(("PATCH","clients/17")),patches)
-            # Renewing reactivates the disabled client and lifts the ceiling.
+            self.assertEqual(client_view(remote)["status"],"exhausted")
+            synced=next(s for s in user.get("/api/v1/data").json()["services"] if s["id"]==sid)
+            self.assertEqual(synced["used"],remote["quotaBytes"])
+            self.assertGreaterEqual(synced["used"],synced["capacity"])
+            # Renewing lifts the quota and sends status active, reviving the client.
             back=post(user,"/api/v1/quotes",**dict(free,service=sid,idem=secrets.token_hex(16)))
             worker.run(worker.claim())
-            self.assertTrue(remote["enabled"])
             self.assertEqual(remote["quotaBytes"],3*quota)
+            self.assertEqual(remote["status"],"active")
+            self.assertEqual(client_view(remote)["status"],"active")
             self.assertEqual(remote["note"],"phoenix:"+back["id"])
-            worker.enforce()
-            self.assertTrue(remote["enabled"])
         self.assertAlmostEqual(service["ends"] - shop.now(), 40 * 86400, delta=15)
 
 

@@ -69,12 +69,13 @@ class WUI:
         path = f"clients/{int(external)}"
         customer = self.request("GET", path)
         if plan["category"] == "panel":
-            self.request("PATCH", path, json={"note": "phoenix:" + order, "enabled": True,
+            self.request("PATCH", path, json={"note": "phoenix:" + order, "status": "active",
                          "quotaBytes": int(customer["quotaBytes"]) + plan["gb"] * 10**9})
             return self.reconcile(order)
         end = datetime.fromisoformat(customer["expiresAt"].replace("Z", "+00:00"))
         expiry = max(datetime.now(timezone.utc), end) + timedelta(days=plan["days"])
-        self.request("PATCH", path, json={"note": "phoenix:" + order, "enabled": True,
+        # status "active" revives a client W-UI auto-disabled on expiry or quota.
+        self.request("PATCH", path, json={"note": "phoenix:" + order, "status": "active",
                      "expiresAt": expiry.isoformat(),
                      "quotaBytes": int(customer["quotaBytes"]) + plan["gb"] * 10**9})
         return self.reconcile(order)
@@ -86,13 +87,13 @@ class WUI:
                 if end else 0)
         return {"used": int(row.get("usedBytes", 0)),
                 "capacity": int(row.get("quotaBytes", 0)),
-                "ends": ends, "enabled": bool(row.get("enabled", True))}
+                "ends": ends, "state": row.get("status", "active")}
 
     def suspend(self, external):
-        self.request("PATCH", f"clients/{int(external)}", json={"enabled": False})
+        self.request("PATCH", f"clients/{int(external)}", json={"status": "disabled"})
 
     def resume(self, external):
-        self.request("PATCH", f"clients/{int(external)}", json={"enabled": True})
+        self.request("PATCH", f"clients/{int(external)}", json={"status": "active"})
 
     def reconcile(self, order):
         if self.external:

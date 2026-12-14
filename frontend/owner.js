@@ -57,6 +57,8 @@ const labels = {observe:"بررسی با ناظر رمزارز",asset:"شناس�
   enabled: "فعال",
   username_template: "قالب نام کاربری (اختیاری؛ {buyer} و {order})",
   video: "ویدیو (لینک آپارات/یوتیوب یا mp4)",
+  reseller_meter: "متر پنل نمایندگی",
+  sale_max_days: "سقف مدت هر کاربر نماینده (روز، ۰=بدون سقف)",
   registration: "ثبت نام",
   sales: "فروش",
   maintenance: "تعمیرات",
@@ -79,6 +81,8 @@ const defs = {
     body: "",
     rules: "1",
     username_template: "",
+    reseller_meter: "traffic",
+    sale_max_days: 0,
   },
   lesson: { steps: "", target: "", section: "", position: 0, body: "", video: "" },
   coupon: { percent: 20, limit: 1 },
@@ -171,6 +175,26 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
               '">' +
               esc(v) +
               "</textarea></label>"
+            : k === "reseller_meter"
+              ? '<label class="field">' +
+                labels[k] +
+                '<select name="reseller_meter">' +
+                [
+                  ["traffic", "حجمی (ترافیک/TB)"],
+                  ["users", "تعداد کاربر"],
+                ]
+                  .map(
+                    ([val, txt]) =>
+                      '<option value="' +
+                      val +
+                      '"' +
+                      (val === v ? " selected" : "") +
+                      ">" +
+                      txt +
+                      "</option>",
+                  )
+                  .join("") +
+                "</select></label>"
             : k === "target"
               ? '<label class="field">مقصد<select name="target">' +
                 [
@@ -290,7 +314,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
     if (!id.value) id.value = crypto.randomUUID();
     id.readOnly = true;
     const groups = kind === "plan" ? [
-      ["مشخصات پلن", ["title", "category", "type_id", "days", "gb", "user_limit", "price", "enabled"]],
+      ["مشخصات پلن", ["title", "category", "type_id", "days", "gb", "user_limit", "reseller_meter", "sale_max_days", "price", "enabled"]],
       ["نمایش و قوانین", ["old_price", "position", "tag", "section", "body", "faq", "rules", "username_template", "id"]],
     ] : [
       ["مشخصات سرویس", ["title", "category", "tag", "body", "enabled"]],

@@ -132,6 +132,11 @@ class Resource(Input):
     username_template: str = Field(default="", max_length=120)
     video: str = Field(default="", max_length=500)
     category: Literal["config", "panel"] = "config"
+    # Reseller panel metering: "traffic" sells a TB quota (unlimited users),
+    # "users" sells a client-count ceiling (unlimited traffic). sale_max_days
+    # caps the term of each customer the reseller creates (0 = no cap).
+    reseller_meter: Literal["traffic", "users"] = "traffic"
+    sale_max_days: int = Field(default=0, ge=0, le=3650)
     price: int = Field(default=0, ge=0, le=10**14)
     user_limit: int = Field(default=0, ge=0, le=1000000)
     days: int = Field(default=30, ge=0, le=3650)
@@ -681,7 +686,10 @@ def deliver(c, r, credential):
     )
     plan = json.loads(r["snapshot"])["plan"]
     days = plan["days"] * 86400
-    unit = 1024**3 if plan.get("wui_reseller") else 10**9
+    # A user-metered reseller's "capacity" is a client count, so it is stored
+    # as a plain number; the provider sync overwrites it with the real ceiling.
+    unit = (1 if plan.get("reseller_meter") == "users"
+            else 1024**3 if plan.get("wui_reseller") else 10**9)
     capacity = plan["gb"] * unit
     sid = r["requested"]
     if sid:

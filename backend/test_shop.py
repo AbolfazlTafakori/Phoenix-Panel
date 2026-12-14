@@ -463,7 +463,7 @@ class Sale(unittest.TestCase):
                     self.assertEqual(reseller["groupName"], "reseller:"+reseller["username"])
                 if req.method == "PATCH":
                     update = json.loads(req.content)
-                    self.assertEqual(set(update), {"note","quotaBytes"})
+                    self.assertIn(set(update), ({"note","quotaBytes"}, {"note","clientLimit"}))
                     reseller.update(update)
                 value = {"items": [reseller] if reseller else []} if route == "admins" and req.method == "GET" else reseller
                 return httpx.Response(200, json=value)
@@ -535,6 +535,13 @@ class Sale(unittest.TestCase):
             adapter.renew("finite-test", "reseller:31", {"gb":1})
             self.assertEqual(reseller,dict(finite,quotaBytes=finite["quotaBytes"]+1024**3,
                                            note="phoenix:finite-test"))
+            # A user-metered renewal raises the client ceiling, not the traffic.
+            users_plan=dict(purchase, reseller_meter="users", user_limit=10)
+            adapter.plan=users_plan
+            self.assertEqual(reseller["clientLimit"],25)
+            res=adapter.renew("users-test", "reseller:31", users_plan)
+            self.assertEqual(reseller["clientLimit"],35)
+            self.assertEqual((res["capacity"],res["used"],res["confirmed"]),(35,0,True))
             # Owner tutorial-video upload is stored and served back with its type.
             up=admin.post("/api/v1/admin/media",
                           files={"file":("clip.mp4", b"\x00\x01\x02\x03", "video/mp4")})

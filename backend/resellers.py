@@ -66,17 +66,22 @@ class Resellers:
                 return {}
             credential = self.base + "login\n" + name + "\n" + self.password(order)
         end = row.get("expiresAt")
+        users = self.plan.get("reseller_meter") == "users"
         return dict(confirmed=True, order_id=order, external_id=remote, credential=credential,
-                    capacity=int(row["quotaBytes"]), used=int(row["usedBytes"]),
+                    capacity=int(row["clientLimit"]) if users else int(row["quotaBytes"]),
+                    used=0 if users else int(row["usedBytes"]),
                     ends=int(datetime.fromisoformat(end.replace("Z", "+00:00")).timestamp()) if end else 0)
 
     def provision(self, order, plan):
         name = self.account(order)
         days = plan["days"]
         expiry = datetime.now(timezone.utc) + timedelta(days=days) if days else None
+        users = plan.get("reseller_meter") == "users"
         payload = dict(role="reseller", username=name, password=self.password(order),
                        groupName="reseller:" + name, note="phoenix:" + order, enabled=True,
-                       quotaBytes=plan["gb"] * 1024**3, clientLimit=plan.get("user_limit", 0),
+                       quotaBytes=0 if users else plan["gb"] * 1024**3,
+                       clientLimit=plan.get("user_limit", 0),
+                       saleMaxDays=plan.get("sale_max_days", 0),
                        interfaceIds=[plan["wui_tunnel"]], expiresAt=expiry.isoformat() if expiry else None)
         with self.session() as (client, admin):
             if payload["clientLimit"] == 0 and admin.get("users") is not None:
@@ -97,17 +102,27 @@ class Resellers:
 
     def renew(self, order, external, plan):
         self.external = external
+        users = plan.get("reseller_meter") == "users"
         with self.session() as (client, _):
             path = self.path()
             row = client.get(path).raise_for_status().json()
-            if row.get("role") != "reseller" or not row.get("quotaBytes"):
+            if row.get("role") != "reseller":
+                raise ValueError("نماینده معتبر لازم است.")
+            if not users and not row.get("quotaBytes"):
                 raise ValueError("نماینده با سهمیه حجمی لازم است.")
             if row.get("note") == "phoenix:" + order:
                 return self.result(row, order)
-            quota = int(row["quotaBytes"]) + plan["gb"] * 1024**3
-            row = client.patch(path, json=dict(quotaBytes=quota, note="phoenix:" + order)
+            if users:
+                # A user-metered renewal raises the client ceiling.
+                target = int(row.get("clientLimit", 0)) + plan.get("user_limit", 0)
+                field = "clientLimit"
+            else:
+                # A traffic-metered renewal tops up the traffic quota.
+                target = int(row["quotaBytes"]) + plan["gb"] * 1024**3
+                field = "quotaBytes"
+            row = client.patch(path, json={field: target, "note": "phoenix:" + order}
                                ).raise_for_status().json()
-            if row.get("quotaBytes") != quota:
+            if int(row.get(field, -1)) != target:
                 raise ValueError("سقف جدید تأیید نشد.")
             return self.result(row, order)
 

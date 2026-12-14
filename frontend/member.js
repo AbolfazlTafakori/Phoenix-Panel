@@ -331,45 +331,99 @@ Views.renew = (kind) => {
       id,
     );
   };
-  actions.lessons = () =>
-    show(
-      "آموزش‌ها",
-      '<input type="search" id="findGuideOnline" placeholder="جستجو">' +
-        list(
-          data.products.filter((p) => p.kind === "lesson"),
-          (p) =>
-            card(
-              p.title,
-              '<p style="white-space:pre-wrap">' +
-                esc(p.body) +
-                "</p><ol>" +
-                (p.steps || "")
-                  .split("\n")
-                  .filter(Boolean)
-                  .map((step) => "<li>" + esc(step) + "</li>")
-                  .join("") +
-                "</ol>" +
-                (p.target
-                  ? btn(
-                      "lessonTarget",
-                      "رفتن به صفحه",
-                      "arrow-left",
-                      "sm",
-                      p.target,
-                    )
-                  : ""),
-            ),
-        ),
+  // Turn an operator-set video field into a safe player: a direct file plays
+  // inline, a YouTube/Aparat link becomes a sandboxed embed from a fixed host
+  // allowlist (matching the page CSP), anything else stays a plain link.
+  const videoEmbed = (raw) => {
+    const value = (raw || "").trim();
+    if (!value) return "";
+    let src = "",
+      direct = false;
+    try {
+      const u = new URL(value);
+      if (u.protocol !== "https:") return "";
+      const host = u.hostname.replace(/^www\./, "");
+      if (/\.(mp4|webm|ogg)$/i.test(u.pathname)) {
+        src = u.href;
+        direct = true;
+      } else if (host === "youtube.com" || host === "m.youtube.com") {
+        const id = u.searchParams.get("v");
+        if (id) src = "https://www.youtube.com/embed/" + encodeURIComponent(id);
+      } else if (host === "youtu.be") {
+        const id = u.pathname.slice(1).split("/")[0];
+        if (id) src = "https://www.youtube.com/embed/" + encodeURIComponent(id);
+      } else if (host === "youtube-nocookie.com") {
+        src = u.href;
+      } else if (host === "aparat.com") {
+        const m = u.pathname.match(/\/v\/([A-Za-z0-9]+)/);
+        if (m) src = "https://www.aparat.com/video/video/embed/videohash/" + m[1] + "/vt/frame";
+        else if (u.pathname.includes("/embed/")) src = u.href;
+      }
+    } catch {
+      return "";
+    }
+    if (!src)
+      return (
+        '<a class="btn btn-glass btn-sm" style="margin:10px 0" target="_blank" rel="noopener noreferrer" href="' +
+        esc(value) +
+        '">مشاهدهٔ ویدیو</a>'
+      );
+    if (direct)
+      return (
+        '<video class="lessonVideo" controls preload="metadata" playsinline style="width:100%;margin:12px 0;border-radius:12px;background:#000" src="' +
+        esc(src) +
+        '"></video>'
+      );
+    return (
+      '<div class="lessonVideo" style="position:relative;aspect-ratio:16/9;margin:12px 0;border-radius:12px;overflow:hidden;background:#000">' +
+      '<iframe src="' +
+      esc(src) +
+      '" loading="lazy" allowfullscreen referrerpolicy="no-referrer" ' +
+      'sandbox="allow-scripts allow-same-origin allow-presentation" ' +
+      'allow="fullscreen; encrypted-media; picture-in-picture" ' +
+      'title="ویدیوی آموزشی" style="position:absolute;inset:0;width:100%;height:100%;border:0"></iframe></div>'
     );
-  actions.lessonTarget = (id) => {
-    document.querySelector("dialog").close();
-    Router.go(id);
   };
+  const lessonCard = (p) =>
+    '<article class="lessonItem card" style="margin-bottom:14px">' +
+    "<h3>" +
+    esc(p.title) +
+    "</h3>" +
+    videoEmbed(p.video) +
+    (p.body ? '<p style="white-space:pre-wrap">' + esc(p.body) + "</p>" : "") +
+    (p.steps
+      ? "<ol>" +
+        p.steps
+          .split("\n")
+          .filter(Boolean)
+          .map((step) => "<li>" + esc(step) + "</li>")
+          .join("") +
+        "</ol>"
+      : "") +
+    (p.target ? btn("lessonTarget", "رفتن به صفحه", "arrow-left", "sm", p.target) : "") +
+    "</article>";
+  Views.lessons = () => {
+    const lessons = data.products.filter((p) => p.kind === "lesson");
+    return (
+      '<div class="pvGuidePage">' +
+      '<div class="pvBoxHead"><h2>آموزش‌ها</h2></div>' +
+      '<input type="search" id="findGuideOnline" class="input" style="width:100%;margin:10px 0" placeholder="جستجو در آموزش‌ها">' +
+      '<div class="lessonList">' +
+      (lessons.length
+        ? lessons.map(lessonCard).join("")
+        : empty("هنوز آموزشی منتشر نشده است.")) +
+      "</div></div>"
+    );
+  };
+  actions.lessons = () => Router.go("lessons");
+  actions.lessonTarget = (id) => Router.go(id);
   document.addEventListener("input", (e) => {
-    if (e.target.id === "findGuideOnline")
+    if (e.target.id === "findGuideOnline") {
+      const q = e.target.value;
       document
-        .querySelectorAll("dialog article")
-        .forEach((a) => (a.hidden = !a.textContent.includes(e.target.value)));
+        .querySelectorAll(".lessonList .lessonItem")
+        .forEach((a) => (a.hidden = !a.textContent.includes(q)));
+    }
   });
   const originalProfile = actions.myProfile;
   actions.myProfile = () => {

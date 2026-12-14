@@ -490,7 +490,10 @@ def page(request: Request):
         .replace("<", r"\u003c")
         .replace(">", r"\u003e"),
     )
-    policy = f"default-src 'none'; script-src 'nonce-{nonce}' 'strict-dynamic'; img-src data: 'self' blob:; style-src 'self' 'unsafe-inline'; font-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    # media-src allows operator-set tutorial videos (direct files and uploads);
+    # frame-src is a fixed allowlist of trusted video embed hosts only.
+    embeds = "https://www.youtube.com https://www.youtube-nocookie.com https://www.aparat.com"
+    policy = f"default-src 'none'; script-src 'nonce-{nonce}' 'strict-dynamic'; img-src data: 'self' blob: https:; media-src 'self' blob: https:; frame-src {embeds}; style-src 'self' 'unsafe-inline'; font-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     return HTMLResponse(content, headers={"Content-Security-Policy": policy})
 
 

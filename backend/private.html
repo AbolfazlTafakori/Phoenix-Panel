@@ -726,7 +726,7 @@ Views.customer = (v) => {
     header() +
     `<main class="main-wrap" id="mainWrap"><section class="view active" id="view-${["config", "panel"].includes(v) ? "buy-" : ""}${v}">
  ${db.settings.freeze ? msg("فروش و تمدید موقتاً متوقف شده است. اطلاعات سرویس‌های قبلی در دسترس است.", "crimson", "circle-pause") : ""}
- ${v === "home" ? Views.landing() : v === "hub" ? Views.hub() : v === "orders" ? Views.orders() : renew ? Views.renew(kind) : Views.plans(kind)}</section></main>`
+ ${v === "home" ? Views.landing() : v === "hub" ? Views.hub() : v === "orders" ? Views.orders() : v === "lessons" ? Views.lessons() : renew ? Views.renew(kind) : Views.plans(kind)}</section></main>`
   );
 };
 const serviceStatus = (s) =>
@@ -836,7 +836,7 @@ function siteBar(guest = false) {
  <button class="pvLogo" data-a="home" aria-label="صفحه اصلی فونیکس وریفای">${pvMark()}</button>
  <nav class="pvNav" aria-label="ناوبری اصلی">
  ${activeUser ? nav("home", "صفحه اصلی", "house", ["home", "config", "panel", "renew-panel", "renew-config"].includes(view)) + nav("desk", "میز کار", "layout-dashboard", view === "hub") + nav("orders", "سفارش‌های من", "receipt-text", view === "orders") : ""}
- ${activeUser ? nav("lessons", "آموزش‌ها", "book-open") : nav("help", "راهنما", "circle-help")}
+ ${activeUser ? nav("lessons", "آموزش‌ها", "book-open", view === "lessons") : nav("help", "راهنما", "circle-help")}
  </nav>${
    activeUser
      ? `<div class="pvBarTools">
@@ -1132,6 +1132,7 @@ const Router = {
         "renew-config",
         "renew-panel",
         "orders",
+        "lessons",
       ].includes(v)
     )
       v = "home";

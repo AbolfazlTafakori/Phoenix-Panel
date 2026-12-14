@@ -448,7 +448,7 @@ class Sale(unittest.TestCase):
             route = req.url.path.split("/api/")[1]
             if route == "auth/login":
                 return httpx.Response(200, json={"token":"test-session","admin":{
-                    "role":"admin","managesResellers":True}},headers={"set-cookie":"binding=test; Path=/"})
+                    "role":"admin","managesResellers":True,"users":0}},headers={"set-cookie":"binding=test; Path=/"})
             if route == "operator/servers" and req.headers.get("Authorization") == "Bearer test-session":
                 return httpx.Response(200, json=[{"id":7}])
             if route.startswith("admins"):
@@ -542,6 +542,15 @@ class Sale(unittest.TestCase):
             res=adapter.renew("users-test", "reseller:31", users_plan)
             self.assertEqual(reseller["clientLimit"],35)
             self.assertEqual((res["capacity"],res["used"],res["confirmed"]),(35,0,True))
+            # W-UI reports an unlimited admin as users:0; only a positive ceiling
+            # blocks selling unlimited-user resellers.
+            capped=httpx.MockTransport(lambda req: httpx.Response(200, json=(
+                {"token":"t","admin":{"role":"admin","managesResellers":True,"users":5}}
+                if req.url.path.endswith("/auth/login") else {"items":[]})))
+            capped_admin=Resellers(url, {"username":"a","password":"b"}, {}, transport=capped)
+            with self.assertRaises(ValueError):
+                capped_admin.validate(0)
+            capped_admin.validate(30)
             # Owner tutorial-video upload is stored and served back with its type.
             up=admin.post("/api/v1/admin/media",
                           files={"file":("clip.mp4", b"\x00\x01\x02\x03", "video/mp4")})

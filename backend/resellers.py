@@ -38,7 +38,7 @@ class Resellers:
                 rows = client.get("operator/servers").raise_for_status().json()
                 if not any(row["id"] == tunnel for row in rows):
                     raise ValueError("این سرور در دسترسی ادمین نمایندگان نیست.")
-            if limit == 0 and admin.get("users") is not None:
+            if limit == 0 and admin.get("users"):
                 raise ValueError("ادمین بالادست برای تعداد کاربر سقف دارد.")
 
     def account(self, order):
@@ -84,7 +84,7 @@ class Resellers:
                        saleMaxDays=plan.get("sale_max_days", 0),
                        interfaceIds=[plan["wui_tunnel"]], expiresAt=expiry.isoformat() if expiry else None)
         with self.session() as (client, admin):
-            if payload["clientLimit"] == 0 and admin.get("users") is not None:
+            if payload["clientLimit"] == 0 and admin.get("users"):
                 raise ValueError("ادمین بالادست برای تعداد کاربر سقف دارد.")
             response = client.post("admins", json=payload)
             response.raise_for_status()

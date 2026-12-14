@@ -41,6 +41,7 @@ export async function start({
     plans:g.items.map(p=>({...p,name:p.title,oldPrice:p.old_price,
       capacity:(p.category==="panel"&&(p.reseller_meter==="users"||p.reseller_meter==="time"))?"نامحدود"
         :(p.category==="panel"&&p.reseller_meter==="traffic")?n(p.gb/1024)+" ترابایت"
+        :p.unlimited_traffic?"نامحدود"
         :p.gb+" GB"}))
   }));
   db.services = data.services.map((s) => ({
@@ -49,6 +50,7 @@ export async function start({
     personal: s.label,
     status: s.paused ? "suspended" : "active",
     end: s.ends * 1000,
+    unlimited: s.capacity === 0,
     totalGb: s.capacity / (s.bytes_per_gb || 1e9),
     usedGb: s.used / (s.bytes_per_gb || 1e9),
   }));
@@ -307,8 +309,10 @@ Views.renew = (kind) => {
                         ${btn('pvService', 'نام دلخواه', 'pencil', 'sm', s.id)}
                       </div>
                       <div style="margin-bottom:12px;font-size:12.5px;">
-                        <div style="display:flex;justify-content:space-between;"><span>ترافیک باقی‌مانده</span><strong class="tabular">${n(remGb)} از ${n(s.totalGb)} GB</strong></div>
-                        <div class="prog-track"><div class="prog-fill" style="width:${100 - usedPct}%;background:${usedPct > 80 ? 'var(--neon-amber)' : 'var(--neon-cyan)'};"></div></div>
+                        ${s.unlimited
+                          ? `<div style="display:flex;justify-content:space-between;"><span>ترافیک</span><strong>نامحدود</strong></div>`
+                          : `<div style="display:flex;justify-content:space-between;"><span>ترافیک باقی‌مانده</span><strong class="tabular">${n(remGb)} از ${n(s.totalGb)} GB</strong></div>
+                        <div class="prog-track"><div class="prog-fill" style="width:${100 - usedPct}%;background:${usedPct > 80 ? 'var(--neon-amber)' : 'var(--neon-cyan)'};"></div></div>`}
                       </div>
                       <div style="margin-bottom:18px;font-size:12.5px;">
                         <div style="display:flex;justify-content:space-between;"><span>زمان باقی‌مانده</span><strong class="tabular" style="color:${isExp ? 'var(--neon-amber)' : '#fff'};">${s.ends ? n(daysLeft)+" روز" : "نامحدود"}</strong></div>

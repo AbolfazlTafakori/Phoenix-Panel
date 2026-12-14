@@ -140,6 +140,10 @@ class Resource(Input):
     reseller_meter: Literal["traffic", "users", "time"] = "traffic"
     user_mode: Literal["open", "consumable"] = "open"
     sale_max_days: int = Field(default=0, ge=0, le=3650)
+    # Config plans: sell unlimited volume (W-UI quota 0) and set how many
+    # devices one config may connect at once.
+    unlimited_traffic: bool = False
+    device_limit: int = Field(default=1, ge=1, le=50)
     price: int = Field(default=0, ge=0, le=10**14)
     user_limit: int = Field(default=0, ge=0, le=1000000)
     days: int = Field(default=30, ge=0, le=3650)
@@ -753,14 +757,16 @@ def deliver(c, r, credential):
     # as a plain number; the provider sync overwrites it with the real ceiling.
     unit = (1 if plan.get("reseller_meter") in ("users", "time")
             else 1024**3 if plan.get("wui_reseller") else 10**9)
-    capacity = plan["gb"] * unit
+    # capacity 0 means unlimited volume (like ends 0 means unlimited time).
+    unlimited = bool(plan.get("unlimited_traffic"))
+    capacity = 0 if unlimited else plan["gb"] * unit
     sid = r["requested"]
     if sid:
         s = compatible(c, uid, sid, plan)
         c.execute(
             "UPDATE service SET ends=?,capacity=capacity+?,paused=0 WHERE id=?",
             (s["ends"] if plan["category"] == "panel" else max(now(), s["ends"]) + days,
-             plan["gb"] * s["bytes_per_gb"], sid),
+             0 if unlimited else plan["gb"] * s["bytes_per_gb"], sid),
         )
     else:
         check(
@@ -823,7 +829,7 @@ def payment_qr(id: str, request: Request):
 def secret(id: str, request: Request, qr: bool = False):
     with conn() as c:
         s = service(c, actor(c, request), id)
-        check(not s["paused"] and (s["ends"] == 0 or s["ends"] > now()) and s["used"] < s["capacity"])
+        check(not s["paused"] and (s["ends"] == 0 or s["ends"] > now()) and (s["capacity"] == 0 or s["used"] < s["capacity"]))
         value = cipher().decrypt(s["credential"].encode()).decode()
     if qr:
         buf = io.BytesIO()

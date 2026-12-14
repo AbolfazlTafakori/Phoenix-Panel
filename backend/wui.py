@@ -62,10 +62,12 @@ class WUI:
         expiry = datetime.now(timezone.utc) + timedelta(days=plan["days"])
         name = account_name(plan.get("username_template"), order,
                             plan.get("buyer_name", ""), "pv-" + order)
+        # quotaBytes 0 means unlimited volume on W-UI.
+        quota = 0 if plan.get("unlimited_traffic") else plan["gb"] * 10**9
         customer = self.request("POST", "clients", json={
             "name": name, "note": "phoenix:" + order,
-            "interfaceIds": [plan["wui_tunnel"]], "quotaBytes": plan["gb"] * 10**9,
-            "expiresAt": expiry.isoformat(), "deviceLimit": 1})
+            "interfaceIds": [plan["wui_tunnel"]], "quotaBytes": quota,
+            "expiresAt": expiry.isoformat(), "deviceLimit": plan.get("device_limit", 1)})
         return self.result(order, customer)
 
     def renew(self, order, external, plan):
@@ -78,9 +80,11 @@ class WUI:
         end = datetime.fromisoformat(customer["expiresAt"].replace("Z", "+00:00"))
         expiry = max(datetime.now(timezone.utc), end) + timedelta(days=plan["days"])
         # status "active" revives a client W-UI auto-disabled on expiry or quota.
-        self.request("PATCH", path, json={"note": "phoenix:" + order, "status": "active",
-                     "expiresAt": expiry.isoformat(),
-                     "quotaBytes": int(customer["quotaBytes"]) + plan["gb"] * 10**9})
+        body = {"note": "phoenix:" + order, "status": "active", "expiresAt": expiry.isoformat()}
+        # Unlimited config keeps quota at 0; a volume config tops its quota up.
+        if not plan.get("unlimited_traffic"):
+            body["quotaBytes"] = int(customer["quotaBytes"]) + plan["gb"] * 10**9
+        self.request("PATCH", path, json=body)
         return self.reconcile(order)
 
     def status(self, external):

@@ -60,6 +60,8 @@ const labels = {observe:"بررسی با ناظر رمزارز",asset:"شناس�
   reseller_meter: "متر پنل نمایندگی",
   user_mode: "شیوهٔ شمارش کاربر",
   sale_max_days: "سقف مدت هر کاربر نماینده (روز، ۰=بدون سقف)",
+  unlimited_traffic: "حجم نامحدود (کانفیگ)",
+  device_limit: "تعداد دستگاه هم‌زمان (کانفیگ)",
   registration: "ثبت نام",
   sales: "فروش",
   maintenance: "تعمیرات",
@@ -85,6 +87,8 @@ const defs = {
     reseller_meter: "traffic",
     user_mode: "open",
     sale_max_days: 0,
+    unlimited_traffic: false,
+    device_limit: 1,
   },
   lesson: { steps: "", target: "", section: "", position: 0, body: "", video: "" },
   coupon: { percent: 20, limit: 1 },
@@ -337,7 +341,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
     if (!id.value) id.value = crypto.randomUUID();
     id.readOnly = true;
     const groups = kind === "plan" ? [
-      ["مشخصات پلن", ["title", "category", "type_id", "days", "gb", "user_limit", "reseller_meter", "user_mode", "sale_max_days", "price", "enabled"]],
+      ["مشخصات پلن", ["title", "category", "type_id", "days", "gb", "unlimited_traffic", "device_limit", "user_limit", "reseller_meter", "user_mode", "sale_max_days", "price", "enabled"]],
       ["نمایش و قوانین", ["old_price", "position", "tag", "section", "body", "faq", "rules", "username_template", "id"]],
     ] : [
       ["مشخصات سرویس", ["title", "category", "tag", "body", "enabled"]],
@@ -356,10 +360,17 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       populate(category);
       select.value = defaults.type_id;
       const limitField = control("user_limit").closest("label");
-      limitField.hidden = category !== "panel";
+      const deviceField = control("device_limit").closest("label");
+      const unlimitedField = control("unlimited_traffic").closest("label");
+      const byCategory = (cat) => {
+        limitField.hidden = cat !== "panel";
+        deviceField.hidden = cat !== "config";
+        unlimitedField.hidden = cat !== "config";
+      };
+      byCategory(category);
       control("category").onchange = e => {
         populate(e.target.value);
-        limitField.hidden = e.target.value !== "panel";
+        byCategory(e.target.value);
       };
     } else {
       control("color").type = "color";

@@ -625,6 +625,13 @@ class Sale(unittest.TestCase):
                                   idem="grant-"+manual["id"][:12])["id"],
                              post(admin,"/api/v1/admin/provision",uid=uid,plan="wg",
                                   idem="grant-"+manual["id"][:12])["id"])
+            # An unlimited-traffic config provisions with quota 0 and the plan's
+            # device limit; a volume config would send a positive quota.
+            cfg=wui.WUI(url,"wuo_local_test").provision(
+                "cfg-"+secrets.token_hex(4),
+                dict(unlimited_traffic=True, device_limit=3, wui_tunnel=7, days=30, gb=1))
+            self.assertTrue(cfg["confirmed"])
+            self.assertEqual((remote["quotaBytes"], remote["deviceLimit"]), (0, 3))
         self.assertAlmostEqual(service["ends"] - shop.now(), 40 * 86400, delta=15)
 
 

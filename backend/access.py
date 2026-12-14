@@ -86,17 +86,15 @@ async def boundary(request: Request, call_next):
                 or request.headers.get("x-pv") != "1"
             ):
                 return Response(status_code=403)
-        upload = request.url.path == "/api/v1/proof"
+        media = request.url.path == "/api/v1/admin/media"
+        upload = request.url.path == "/api/v1/proof" or media
         if request.headers.get("content-type", "").split(";")[0] != (
             "multipart/form-data" if upload else "application/json"
         ):
             return Response(status_code=415)
         size = request.headers.get("content-length", "")
-        if (
-            not size.isdigit()
-            or len(size) > 8
-            or int(size) > (5 * 1024 * 1024 if upload else 65536)
-        ):
+        cap = 32 * 1024 * 1024 if media else 5 * 1024 * 1024 if upload else 65536
+        if not size.isdigit() or len(size) > 9 or int(size) > cap:
             return Response(status_code=413)
     path = request.url.path
     if path.startswith("/api/v1/") or path == "/admin/decision":

@@ -556,6 +556,34 @@ def receipt(id: str, request: Request):
         return Response(bytes(r[0]), media_type="image/jpeg")
 
 
+@router.post("/admin/media")
+def upload_media(request: Request, file: UploadFile | None = None):
+    check(file is not None, "فایلی ارسال نشد.")
+    mime = (file.content_type or "").split(";")[0].strip().lower()
+    check(mime in ("video/mp4", "video/webm", "video/ogg"),
+          "فرمت ویدیو باید mp4، webm یا ogg باشد.", 415)
+    data = file.file.read(30 * 1024 * 1024 + 1)
+    check(0 < len(data) <= 30 * 1024 * 1024,
+          "حجم ویدیو باید حداکثر ۳۰ مگابایت باشد.", 413)
+    with conn(True) as c:
+        uid = actor(c, request, True, True)
+        mid = key()
+        c.execute("INSERT INTO media VALUES(?,?,?,?)", (mid, mime, data, now()))
+        audit(c, uid, "media", mid)
+    return {"id": mid, "url": "/api/v1/media/" + mid}
+
+
+@router.get("/media/{id}")
+def media(id: str, request: Request):
+    with conn() as c:
+        current(c, request)  # any approved session; the middleware already gated it
+        row = c.execute("SELECT mime,bytes FROM media WHERE id=?", (id,)).fetchone()
+        check(row, "یافت نشد.", 404)
+        return Response(bytes(row["bytes"]), media_type=row["mime"],
+                        headers={"Cache-Control": "private, max-age=86400",
+                                 "X-Content-Type-Options": "nosniff"})
+
+
 @router.post("/admin/orders/{id}")
 def decide(id: str, d: Decision, request: Request):
     with conn(True) as c:

@@ -339,6 +339,13 @@ Views.renew = (kind) => {
     if (!value) return "";
     let src = "",
       direct = false;
+    if (/^\/api\/v1\/media\/[A-Za-z0-9_-]+$/.test(value)) {
+      return (
+        '<video class="lessonVideo" controls preload="metadata" playsinline style="width:100%;margin:12px 0;border-radius:12px;background:#000" src="' +
+        esc(value) +
+        '"></video>'
+      );
+    }
     try {
       const u = new URL(value);
       if (u.protocol !== "https:") return "";

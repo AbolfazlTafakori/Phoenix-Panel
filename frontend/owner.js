@@ -1,6 +1,6 @@
 import { renderBots } from "./bots.js";
 import { renderReport } from "./reports.js";
-import { api, money, date, bindModal, fields, form } from "./api.js";
+import { api, money, date, bindModal, fields, form, ownerCheck } from "./api.js";
 const pages = {
   admin: "نمای کلی", users: "کاربران", services: "سرویس‌ها", catalog: "پلن‌ها و قوانین",
   panels:"پنل‌های تأمین‌کننده", finance: "امور مالی", lessons: "آموزش‌ها", telegram: "ربات تلگرام",
@@ -220,6 +220,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       ),
     );
     if (category) arrangeCatalogEditor(extra.kind, defaults, category);
+    enhanceVideoField();
     bindModal(async (f) => {
       const body = { ...extra };
       for (const [k, v] of Object.entries(defaults))
@@ -233,6 +234,54 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       await api("admin/" + path, body);
       location.reload();
     });
+  }
+  async function uploadMedia(file) {
+    const body = new FormData();
+    body.append("file", file);
+    const send = () =>
+      fetch("/api/v1/admin/media", {
+        method: "POST",
+        headers: { "X-PV": "1" },
+        body,
+        cache: "no-store",
+      });
+    let r = await send();
+    if (r.status === 428) {
+      await ownerCheck((await r.json().catch(() => ({}))).otp);
+      r = await send();
+    }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw Error(j.detail || "آپلود ناموفق بود");
+    return j.url;
+  }
+  function enhanceVideoField() {
+    const field = document.querySelector('#pvOnline [name="video"]');
+    if (!field) return;
+    const wrap = document.createElement("div");
+    wrap.className = "stack";
+    wrap.style.marginTop = "6px";
+    wrap.innerHTML =
+      '<input type="file" accept="video/mp4,video/webm,video/ogg" class="pvVideoFile">' +
+      '<button type="button" class="btn btn-sm">آپلود فایل ویدیو (حداکثر ۳۰MB)</button>' +
+      '<output role="status"></output>';
+    field.closest("label").after(wrap);
+    const [picker, button, out] = ["input", "button", "output"].map((s) =>
+      wrap.querySelector(s),
+    );
+    button.onclick = async () => {
+      const file = picker.files[0];
+      if (!file) return void (out.textContent = "یک فایل انتخاب کنید.");
+      button.disabled = true;
+      out.textContent = "در حال آپلود…";
+      try {
+        field.value = await uploadMedia(file);
+        out.textContent = "آپلود شد. برای ثبت، فرم را ذخیره کنید.";
+      } catch (e) {
+        out.textContent = e.message;
+      } finally {
+        button.disabled = false;
+      }
+    };
   }
   function arrangeCatalogEditor(kind, defaults, category) {
     const grid = document.querySelector("#pvOnline .catalogFields");

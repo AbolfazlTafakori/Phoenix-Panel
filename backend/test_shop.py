@@ -535,6 +535,17 @@ class Sale(unittest.TestCase):
             adapter.renew("finite-test", "reseller:31", {"gb":1})
             self.assertEqual(reseller,dict(finite,quotaBytes=finite["quotaBytes"]+1024**3,
                                            note="phoenix:finite-test"))
+            # Owner tutorial-video upload is stored and served back with its type.
+            up=admin.post("/api/v1/admin/media",
+                          files={"file":("clip.mp4", b"\x00\x01\x02\x03", "video/mp4")})
+            self.assertEqual(up.status_code,200)
+            mid=up.json()["id"]
+            self.assertEqual(up.json()["url"], "/api/v1/media/"+mid)
+            got=admin.get("/api/v1/media/"+mid)
+            self.assertEqual((got.status_code,got.content,got.headers["content-type"]),
+                             (200, b"\x00\x01\x02\x03", "video/mp4"))
+            self.assertEqual(admin.post("/api/v1/admin/media",
+                files={"file":("x.txt", b"x", "text/plain")}).status_code, 415)
             post(admin,"/api/v1/admin/resources",kind="plan",id="wg",title="WG",price=0,
                  username_template="shop-{order}")
             post(admin,bind_url,panel=panel["id"],plan="wg",tunnel=7)

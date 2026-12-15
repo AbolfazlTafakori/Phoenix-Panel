@@ -18,6 +18,7 @@ export async function start({
     warn: data.policy.warn || 5,
     auto: !!data.policy.auto,
     freeze: data.policy.sales === false,
+    gateway: !!data.policy.gateway,
   });
   const base = Views.landing;
   Views.landing = () =>
@@ -583,13 +584,14 @@ Views.renew = (kind) => {
     const p = plans.find((x) => x.id === plan);
     const idem = crypto.randomUUID();
     const destinations = data.products.filter(x=>x.kind==="card" || x.kind==="crypto");
-    const methods = [["card","کارت‌به‌کارت","credit-card"],["crypto","رمزارز","bitcoin"],["wallet","کیف پول","wallet"]];
-    let method=destinations.some(x=>x.kind==="card")?"card":destinations.some(x=>x.kind==="crypto")?"crypto":"wallet";
+    const methods = [["gateway","درگاه پرداخت","shopping-bag"],["card","کارت‌به‌کارت","credit-card"],["crypto","رمزارز","bitcoin"],["wallet","کیف پول","wallet"]];
+    const avail=id=>id==="wallet"?true:id==="gateway"?!!db.settings.gateway:destinations.some(x=>x.kind===id);
+    let method=avail("gateway")?"gateway":avail("card")?"card":avail("crypto")?"crypto":"wallet";
     show(service?"تمدید سرویس":"تکمیل سفارش",form(
       `<div class="row"><h3>${esc(p.title)}</h3>${pill((service && p.category==="panel" ? "شارژ حجم" : p.days ? n(p.days)+" روز" : "زمان نامحدود")+" · "+n(p.gb)+" گیگ","cyan")}</div>
       <div class="row"><span>قیمت پلن</span><strong>${money(p.price)}</strong></div>
       <div class="actions coupon">${fields([["coupon","کد تخفیف"]],esc)}</div>
-      <div class="types payTabs">${methods.map(([id,label,glyph])=>btn("paymentMethod",label,glyph,"",id,id!=="wallet"&&!destinations.some(x=>x.kind===id)?"disabled":"")).join("")}</div>
+      <div class="types payTabs">${methods.map(([id,label,glyph])=>btn("paymentMethod",label,glyph,"",id,avail(id)?"":"disabled")).join("")}</div>
       <div class="bill stack"></div><div class="method stack"></div>
       <details><summary>قوانین این سرویس</summary><p>${esc(p.rules)}</p></details>
       <label><input type="checkbox" required> قوانین و شرایط استفاده را مطالعه کرده و می‌پذیرم.</label>`),true);
@@ -600,7 +602,9 @@ Views.renew = (kind) => {
         const on=el.dataset.id===id;
         el.classList.toggle("selected",on);el.setAttribute("aria-pressed",on);
       });
-      host.querySelector(".method").innerHTML=id==="wallet"?'<p>موجودی کیف پول · '+money(subject.wallet)+'</p>':
+      host.querySelector(".method").innerHTML=
+        id==="gateway"?'<p class="dim">به صفحهٔ پرداختِ امنِ «رسید» منتقل می‌شوید و پس از پرداخت خودکار بازمی‌گردید.</p>':
+        id==="wallet"?'<p>موجودی کیف پول · '+money(subject.wallet)+'</p>':
         '<label class="field">مقصد پرداخت<select name="destination">'+destinations.filter(x=>x.kind===id)
           .map(x=>`<option value="${esc(x.id)}">${esc(x.title)}</option>`).join("")+"</select></label>";
     };
@@ -621,6 +625,10 @@ Views.renew = (kind) => {
         location.reload();
         return;
       }
+      if (o.invoice && o.invoice.gateway && o.invoice.gateway.url) {
+        location.href = o.invoice.gateway.url;
+        return;
+      }
       payment(o);
     });
   };
@@ -632,12 +640,18 @@ Views.renew = (kind) => {
         card(
           o.invoice.plan.title + " · " + money(o.amount),
           date(o.expires) +
-            btn("resumeProof", "ثبت واریز قبلی", "receipt-text", "sm", o.id),
+            (o.method === "gateway" && o.invoice.gateway
+              ? btn("resumeGateway", "ادامهٔ پرداخت", "shopping-bag", "sm", o.id)
+              : btn("resumeProof", "ثبت واریز قبلی", "receipt-text", "sm", o.id)),
         ),
       )
       .join("");
   actions.resumeProof = (id) =>
     payment(data.open_quotes.find((o) => o.id === id));
+  actions.resumeGateway = (id) => {
+    const o = data.open_quotes.find((x) => x.id === id);
+    if (o && o.invoice.gateway && o.invoice.gateway.url) location.href = o.invoice.gateway.url;
+  };
   function payment(o) {
     const method = o.method;
     const i = o.invoice,

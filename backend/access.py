@@ -80,7 +80,7 @@ async def boundary(request: Request, call_next):
     if request.headers.get("host") != URL.netloc:
         return Response(status_code=400)
     if request.method == "POST":
-        if request.url.path not in ("/bot/sales", "/bot/backup"):
+        if request.url.path not in ("/bot/sales", "/bot/backup", "/pay/resid"):
             if (
                 request.headers.get("origin") != ORIGIN
                 or request.headers.get("x-pv") != "1"
@@ -730,6 +730,71 @@ def webhook(request: Request, update: dict):
         if result is None:
             return Response(status_code=200)
         return JSONResponse(result)
+
+
+@app.post("/pay/resid")
+async def resid_webhook(request: Request):
+    import json as _json
+    import resid
+    from database import pg
+    from shop import now, notify, audit
+    from stock import allocate
+
+    raw = await request.body()
+    ts = request.headers.get("x-resid-timestamp", "")
+    if not resid.verify_webhook(ts, raw, request.headers.get("x-resid-signature", ""),
+                                os.environ.get("RESID_WEBHOOK_SECRET", "")):
+        return Response(status_code=403)
+    try:
+        envelope = _json.loads(raw)
+    except ValueError:
+        return Response(status_code=400)
+    delivery = (request.headers.get("x-resid-delivery-id")
+                or request.headers.get("x-resid-event-id") or "")
+    event = envelope.get("event", "")
+    data = envelope.get("data") or {}
+    order_ref = data.get("order_ref") or ""
+    lock = " FOR UPDATE" if pg else ""
+    with conn(True) as c:
+        if delivery:
+            try:
+                c.execute("INSERT INTO resid_event(delivery_id,created) VALUES(?,?)",
+                          (delivery, now()))
+            except Exception:
+                return Response(status_code=200)  # replay: already handled
+        if not order_ref:
+            return Response(status_code=200)
+        r = c.execute("SELECT * FROM sale WHERE id=?" + lock, (order_ref,)).fetchone()
+        if not r or r["method"] != "gateway":
+            return Response(status_code=200)
+        gw = (_json.loads(r["snapshot"]).get("gateway") or {})
+        if gw.get("payment_link_id") != data.get("payment_link_id"):
+            return Response(status_code=200)
+        if event in ("payment_link.paid", "payment_link.manual_confirmed"):
+            if int(data.get("total_rial") or 0) < int(gw.get("total_rial") or 0):
+                return Response(status_code=200)
+            if r["state"] in ("quoted", "pending_review") and not r["review_required"] and (
+                c.execute("SELECT 1 FROM member WHERE id=? AND status='approved'" + lock,
+                          (r["uid"],)).fetchone()):
+                c.execute("UPDATE sale SET state='approved',paid=? WHERE id=?", (now(), order_ref))
+                audit(c, None, "approve", order_ref)
+                notify(c, r["uid"], "پرداخت از طریق درگاه تأیید شد.")
+                allocate(c, order_ref)
+        elif event == "payment_link.reversed":
+            if r["state"] in ("quoted", "pending_review"):
+                c.execute("UPDATE sale SET state='expired',reason=? WHERE id=?",
+                          ("واریز برگشت خورد.", order_ref))
+            elif r["state"] == "approved" and r["delivery"] != "delivered":
+                c.execute("UPDATE sale SET state='revoked',reason=? WHERE id=?",
+                          ("واریز درگاه برگشت خورد.", order_ref))
+            elif r["state"] == "approved":
+                for owner in c.execute("SELECT id FROM member WHERE role='admin'"):
+                    notify(c, owner["id"],
+                           "واریزِ یک سفارشِ تحویل‌شده در درگاه برگشت خورد؛ بررسی و لغو دستی لازم است: " + order_ref)
+        elif event in ("payment_link.expired", "payment_link.cancelled", "payment_link.unmatched"):
+            if r["state"] == "quoted":
+                c.execute("UPDATE sale SET state='expired' WHERE id=?", (order_ref,))
+    return Response(status_code=200)
 
 
 import management, compensate, stock, scheduler, wui  # noqa: F401

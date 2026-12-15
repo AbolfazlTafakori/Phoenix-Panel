@@ -241,6 +241,34 @@ class Sale(unittest.TestCase):
                 coin = post(
                     user, "/api/v1/quotes", **dict(crypto, idem=secrets.token_hex(16))
                 )
+        # --- Resid payment gateway ---
+        import resid
+        from unittest.mock import patch as _patch
+        os.environ.update(RESID_API_BASE="https://resid.test", RESID_API_ID="mid",
+                          RESID_API_SECRET="msec", RESID_WEBHOOK_SECRET="whsec")
+        with _patch.object(resid, "create_payment", return_value={
+                "id": "pl_1", "url": "https://resid.test/p/pl_1", "total_amount_rial": 3900000}):
+            gq = post(user, "/api/v1/quotes", plan="cp-32", rules="1", method="gateway",
+                      idem=secrets.token_hex(16))
+        self.assertEqual(gq["state"], "quoted")
+        self.assertEqual(gq["invoice"]["gateway"]["url"], "https://resid.test/p/pl_1")
+        import hmac as _hm, hashlib as _ha, time as _tm, json as _js
+
+        def hook(body, sig=None, delivery="d1"):
+            raw = _js.dumps(body).encode()
+            ts = str(int(_tm.time()))
+            good = "sha256=" + _hm.new(b"whsec", ts.encode() + b"." + raw, _ha.sha256).hexdigest()
+            return user.post("/pay/resid", content=raw, headers={
+                "content-type": "application/json", "x-resid-timestamp": ts,
+                "x-resid-signature": sig or good, "x-resid-delivery-id": delivery})
+        paid = {"id": "ev1", "event": "payment_link.paid", "data": {
+            "payment_link_id": "pl_1", "order_ref": gq["id"], "total_rial": 3900000}}
+        self.assertEqual(hook(paid, sig="sha256=deadbeef").status_code, 403)
+        self.assertEqual(hook(paid).status_code, 200)
+        with a.conn() as c:
+            self.assertEqual(c.execute("SELECT state FROM sale WHERE id=?",
+                                       (gq["id"],)).fetchone()[0], "approved")
+        self.assertEqual(hook(paid).status_code, 200)  # replay ignored
         post(
             admin,
             "/api/v1/admin/resources",

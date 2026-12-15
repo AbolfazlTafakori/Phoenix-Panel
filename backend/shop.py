@@ -181,7 +181,7 @@ class Resource(Input):
 class Quote(Input):
     plan: str
     service: str | None = None
-    method: Literal["wallet", "card", "crypto"]
+    method: Literal["wallet", "card", "crypto", "gateway"]
     destination: str = ""
     coupon: str = ""
     rules: str
@@ -445,7 +445,20 @@ def quote(d: Quote, request: Request):
         snap = {"plan": plan, "discount": discount, "base": base}
         state = "approved" if not base or d.method == "wallet" else "quoted"
         unique = settings(c).get("unique_price", True)
-        if state == "quoted":
+        id = key()
+        if state == "quoted" and d.method == "gateway":
+            import resid, httpx
+            check(resid.configured(), "درگاه پرداخت تنظیم نشده است.", 503)
+            try:
+                link = resid.create_payment(
+                    base * 10, id, os.environ.get("PV_ORIGIN", "") + "/#orders",
+                    customer_ref=uid)
+            except httpx.HTTPError:
+                check(False, "اتصال به درگاه پرداخت ناموفق بود.", 502)
+            snap["gateway"] = {
+                "provider": "resid", "payment_link_id": link["id"], "url": link["url"],
+                "total_rial": int(link["total_amount_rial"])}
+        elif state == "quoted":
             dest = resource(c, d.method, d.destination)
             snap["destination"] = dest
             if d.method == "card" and unique:
@@ -474,7 +487,6 @@ def quote(d: Quote, request: Request):
                         Decimal(1).scaleb(-dest["precision"]), rounding=ROUND_UP
                     )
                 )
-        id = key()
         if state == "approved":
             if total:
                 wallet(c, uid, -total, "purchase/" + id, uid, "خرید")
@@ -989,9 +1001,12 @@ def data(request: Request):
         return dict(
             open_quotes=open_quotes,
             policy={
-                k: policy[k]
-                for k in ("announcement", "priority", "sales", "warn", "auto")
-                if k in policy
+                **{
+                    k: policy[k]
+                    for k in ("announcement", "priority", "sales", "warn", "auto")
+                    if k in policy
+                },
+                "gateway": __import__("resid").configured(),
             },
             stock=list(
                 c.execute(

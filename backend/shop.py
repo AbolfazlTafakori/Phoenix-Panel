@@ -377,7 +377,7 @@ def prepare_plan(c, uid, plan, service=None):
     """Resolve a plan's W-UI binding and buyer into its snapshot, and validate a
     renewal target. Shared by customer quotes and owner-side manual grants."""
     binding = c.execute(
-        "SELECT panel,tunnel FROM wui_plan WHERE plan=?", (plan["id"],)
+        "SELECT panel,tunnel,tunnels FROM wui_plan WHERE plan=?", (plan["id"],)
     ).fetchone()
     if plan["category"] == "panel":
         check(binding, "ابتدا پلن پنل را به ادمین W-UI و سرور نماینده متصل کنید.")
@@ -391,7 +391,8 @@ def prepare_plan(c, uid, plan, service=None):
             check(client_for(c, binding["panel"]).admin,
                   "دسترسی ساخت نماینده برای این پنل تنظیم نشده است.")
             plan.update(wui_reseller=True)
-        plan.update(wui_panel=binding["panel"], wui_tunnel=binding["tunnel"])
+        tunnels = json.loads(binding["tunnels"]) if binding["tunnels"] else [binding["tunnel"]]
+        plan.update(wui_panel=binding["panel"], wui_tunnel=binding["tunnel"], wui_tunnels=tunnels)
         check(settings(c).get("auto"), "تحویل خودکار این پلن فعال نیست.")
     if service:
         compatible(c, uid, service, plan)

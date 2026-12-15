@@ -474,13 +474,14 @@ class Sale(unittest.TestCase):
             path = req.url.path.split("/api/")[1]
             requests.append((req.method, path))
             if path == "operator/servers":
-                value = [{"id": 7, "name": "local", "status": "up"}]
+                value = [{"id": 7, "name": "local", "status": "up"},
+                         {"id": 9, "name": "edge", "status": "up"}]
             elif path == "clients" and req.method == "POST":
                 body = __import__("json").loads(req.content)
                 self.assertLessEqual(set(body), client_create_fields)
                 remote.update(body, id=17, usedBytes=remote.get("usedBytes", 0),
                               status="active")
-                self.assertEqual(remote["interfaceIds"], [7])
+                self.assertEqual(remote["interfaceIds"], [7, 9])
                 value = client_view(remote)
             elif path == "clients/17/subscription":
                 value = {"enabled": True, "link": "https://example.invalid/subscribe/test"}
@@ -502,9 +503,9 @@ class Sale(unittest.TestCase):
             post(admin,endpoint,409,title="test",url=url,token="wui_owner")
             panel=post(admin,endpoint,title="test",url=url,token="wuo_local_test")
             bind_url = "/api/v1/admin/panel-binding"
-            post(admin, bind_url, 409, panel=panel["id"], plan="volume", tunnel=7)
+            post(admin, bind_url, 409, panel=panel["id"], plan="volume", tunnels=[7])
             post(admin,endpoint+"/"+panel["id"]+"/reseller-access",username="test-admin",password="test-only")
-            post(admin,bind_url,panel=panel["id"],plan="volume",tunnel=7)
+            post(admin,bind_url,panel=panel["id"],plan="volume",tunnels=[7])
             purchase=dict(free,plan="volume",idem=secrets.token_hex(16))
             placed=post(user,"/api/v1/quotes",**purchase)
             worker.run(worker.claim())
@@ -575,7 +576,7 @@ class Sale(unittest.TestCase):
                 files={"file":("x.txt", b"x", "text/plain")}).status_code, 415)
             post(admin,"/api/v1/admin/resources",kind="plan",id="wg",title="WG",price=0,
                  username_template="shop-{order}")
-            post(admin,bind_url,panel=panel["id"],plan="wg",tunnel=7)
+            post(admin,bind_url,panel=panel["id"],plan="wg",tunnels=[7,9])
             free=dict(free,plan="wg")
             self.assertNotIn("wuo_local_test",admin.get(endpoint).text)
             order=post(user,"/api/v1/quotes",**dict(free,idem=secrets.token_hex(16)))
@@ -629,7 +630,8 @@ class Sale(unittest.TestCase):
             # device limit; a volume config would send a positive quota.
             cfg=wui.WUI(url,"wuo_local_test").provision(
                 "cfg-"+secrets.token_hex(4),
-                dict(unlimited_traffic=True, device_limit=3, wui_tunnel=7, days=30, gb=1))
+                dict(unlimited_traffic=True, device_limit=3, wui_tunnel=7,
+                     wui_tunnels=[7, 9], days=30, gb=1))
             self.assertTrue(cfg["confirmed"])
             self.assertEqual((remote["quotaBytes"], remote["deviceLimit"]), (0, 3))
             # Admin adjust of a config client: add/remove traffic, time, pause.

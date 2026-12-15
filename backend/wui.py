@@ -21,7 +21,7 @@ class Connection(Input):
 class Binding(Input):
     panel: str
     plan: str
-    tunnel: int = Field(gt=0)
+    tunnels: list[int] = Field(min_length=1, max_length=50)
 
 
 class WUI:
@@ -66,7 +66,7 @@ class WUI:
         quota = 0 if plan.get("unlimited_traffic") else plan["gb"] * 10**9
         customer = self.request("POST", "clients", json={
             "name": name, "note": "phoenix:" + order,
-            "interfaceIds": [plan["wui_tunnel"]], "quotaBytes": quota,
+            "interfaceIds": plan.get("wui_tunnels") or [plan["wui_tunnel"]], "quotaBytes": quota,
             "expiresAt": expiry.isoformat(), "deviceLimit": plan.get("device_limit", 1)})
         return self.result(order, customer)
 
@@ -213,17 +213,24 @@ def bind_plan(d: Binding, request: Request):
     with conn() as c:
         actor(c, request, True)
         client = client_for(c, d.panel)
-    check(any(r["id"] == d.tunnel for r in discover(client)), "این سرور در دسترسی اپراتور نیست.")
+    tunnels = sorted(set(d.tunnels))
+    available = {r["id"] for r in discover(client)}
+    check(all(t > 0 and t in available for t in tunnels),
+          "همهٔ سرورهای انتخابی باید در دسترسی اپراتور باشند.")
     with conn(True) as c:
         uid = actor(c, request, True, True)
         plan = resource(c, "plan", d.plan)
         if plan["category"] == "panel":
             check(client.admin, "ابتدا دسترسی نمایندگان را تنظیم کنید.")
             try:
-                Resellers(client.base.removesuffix("/api/"), client.admin, plan, transport=client.transport).validate(plan.get("user_limit", 0), d.tunnel)
+                reseller = Resellers(client.base.removesuffix("/api/"), client.admin, plan,
+                                     transport=client.transport)
+                for t in tunnels:
+                    reseller.validate(plan.get("user_limit", 0), t)
             except (ValueError, httpx.HTTPError):
-                check(False, "دسترسی نمایندگان، سرور انتخابی یا سقف کاربر ادمین با این پلن سازگار نیست.")
-        c.execute("""INSERT INTO wui_plan VALUES(?,?,?) ON CONFLICT(plan) DO UPDATE SET
-                  panel=excluded.panel,tunnel=excluded.tunnel""", (d.plan,d.panel,d.tunnel))
+                check(False, "دسترسی نمایندگان، سرورهای انتخابی یا سقف کاربر ادمین سازگار نیست.")
+        c.execute("""INSERT INTO wui_plan VALUES(?,?,?,?) ON CONFLICT(plan) DO UPDATE SET
+                  panel=excluded.panel,tunnel=excluded.tunnel,tunnels=excluded.tunnels""",
+                  (d.plan, d.panel, tunnels[0], json.dumps(tunnels)))
         audit(c, uid, "wui-bind", d.plan)
     return {"ok": True}

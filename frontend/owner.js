@@ -881,9 +881,15 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
     const servers=await api("admin/panels/"+encodeURIComponent(panel)+"/servers");
     const plans=data.products.filter(p=>p.kind==="plan" && p.enabled);
     if (!servers.length || !plans.length) return show("اتصال پلن","یک پلن فعال در کاتالوگ و یک سرور اختصاص‌یافته به اپراتور لازم است.");
+    const {bindings}=await api("admin/panels");
+    const current=pid=>{const b=bindings.find(x=>x.plan===pid && x.panel===panel);return b?(b.tunnels?JSON.parse(b.tunnels):[b.tunnel]):[];};
     const select=(key,label,rows)=>`<label class="field">${label}<select name="${key}">${rows.map(([id,text])=>`<option value="${esc(String(id))}">${esc(text)}</option>`).join("")}</select></label>`;
-    show("اتصال پلن به سرور",form(select("plan","پلن فروش",plans.map(p=>[p.id,(data.products.find(t=>t.kind==="type" && t.id===p.type_id)?.title || "")+" · "+p.title]))+select("tunnel","سرور اپراتور",servers.map(r=>[r.id,r.name+" · "+r.status]))));
-    bindModal(async f=>{await api("admin/panel-binding",{panel,plan:f.get("plan"),tunnel:Number(f.get("tunnel"))});location.reload();});
+    const checks=servers.map(r=>`<label class="switchRow"><div><strong>${esc(r.name)}</strong><p>وضعیت: ${esc(r.status)}</p></div><input name="tunnels" type="checkbox" value="${esc(String(r.id))}"></label>`).join("");
+    show("اتصال پلن به سرورها",form(select("plan","پلن فروش",plans.map(p=>[p.id,(data.products.find(t=>t.kind==="type" && t.id===p.type_id)?.title || "")+" · "+p.title]))+`<p class="muted">اینترفیس‌هایی که موقع خرید برای کاربر ساخته می‌شوند را انتخاب کنید (چند مورد مجاز است):</p>`+checks));
+    const dlg=document.querySelector("#pvOnline");
+    const sync=()=>{const set=new Set(current(dlg.plan.value).map(String));dlg.querySelectorAll("input[name=tunnels]").forEach(b=>{b.checked=set.has(b.value);});};
+    dlg.plan.addEventListener("change",sync);sync();
+    bindModal(async f=>{const tunnels=f.getAll("tunnels").map(Number);if(!tunnels.length)throw new Error("حداقل یک اینترفیس انتخاب کنید.");await api("admin/panel-binding",{panel,plan:f.get("plan"),tunnels});location.reload();});
   };
   let renderVersion = 0;
   async function render() {
@@ -924,7 +930,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       if (version!==renderVersion) return;
       const plans=data.products.filter(p=>p.kind==="plan");
       main.innerHTML=widget("اتصال پنل ادمین W-UI",btn("addWui","افزودن پنل","plus","sm primary"))+
-        connections.panels.map(panel=>widget(panel.title,connections.bindings.filter(b=>b.panel===panel.id).map(b=>esc(plans.find(p=>p.id===b.plan)?.title || b.plan)+" · سرور "+Number(b.tunnel)).join("<br>"),
+        connections.panels.map(panel=>widget(panel.title,connections.bindings.filter(b=>b.panel===panel.id).map(b=>esc(plans.find(p=>p.id===b.plan)?.title || b.plan)+" · سرورها "+(b.tunnels?JSON.parse(b.tunnels):[b.tunnel]).map(Number).join("، ")).join("<br>"),
         btn("resellerAccess","دسترسی نمایندگان","key","sm",panel.id)+btn("bindWui","اتصال پلن به سرور","server","sm",panel.id))).join("");
       return;
     }

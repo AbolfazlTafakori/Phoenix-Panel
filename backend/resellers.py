@@ -85,14 +85,17 @@ class Resellers:
                        clientLimit=plan.get("user_limit", 0),
                        userMode=plan.get("user_mode", "open"),
                        saleMaxDays=plan.get("sale_max_days", 0),
-                       interfaceIds=[plan["wui_tunnel"]], expiresAt=expiry.isoformat() if expiry else None)
+                       interfaceIds=plan.get("wui_tunnels") or [plan["wui_tunnel"]],
+                       expiresAt=expiry.isoformat() if expiry else None)
         with self.session() as (client, admin):
             if payload["clientLimit"] == 0 and admin.get("users"):
                 raise ValueError("ادمین بالادست برای تعداد کاربر سقف دارد.")
             response = client.post("admins", json=payload)
             response.raise_for_status()
             row = response.json()
-            if (any(row.get(k) != payload[k] for k in ("clientLimit", "quotaBytes", "interfaceIds"))
+            if (int(row.get("clientLimit", -1)) != payload["clientLimit"]
+                    or int(row.get("quotaBytes", -1)) != payload["quotaBytes"]
+                    or set(row.get("interfaceIds") or []) != set(payload["interfaceIds"])
                     or bool(row.get("expiresAt")) != bool(expiry)):
                 raise ValueError("سقف‌های نماینده تطبیق ندارند.")
             return self.result(row, order)

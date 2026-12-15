@@ -139,6 +139,17 @@ class Ops(unittest.TestCase):
         self.assertIn("PV_KEY=", keys)
         self.assertNotIn("POSTGRES_PASSWORD", keys)
         self.assertNotIn("PV_PORT", keys)
+        # Replace-restore wipes the live data and reloads the backup atomically.
+        with conn(True) as c:
+            c.execute("INSERT INTO media(id,mime,bytes,created) VALUES('stray','x',?,0)",
+                      (b"\xff",))
+        counts = archive.restore_replace(blob)
+        self.assertEqual(counts["media"], 1)
+        with conn() as c:
+            rows = list(c.execute("SELECT id,bytes FROM media"))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][0], "v")
+        self.assertEqual(bytes(rows[0][1]), b"\x00\x01\x02\x03")
 
     def test_bot(self):
         calls = []

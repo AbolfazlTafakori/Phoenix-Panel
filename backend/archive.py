@@ -189,6 +189,26 @@ def restore_rows(rows, db):
         return _load(rows, c, strict_transient=True)
 
 
+def restore_replace(blob):
+    """Wipe the current data and load a backup in its place, in one transaction.
+
+    For restoring onto a server whose keys already match the backup (a rollback,
+    or a new server set up with the source keys). Cross-server key transfer still
+    needs the CLI import. Destructive: callers must confirm with the owner first."""
+    from sqlalchemy import MetaData
+
+    rows = read(blob)
+    with engine.begin() as c:
+        meta = MetaData()
+        meta.reflect(c)
+        # Children before parents: clear sessions/jobs first, then data in reverse
+        # dependency order, so foreign keys never block a delete.
+        for name in ("session", "pairing", "bots", "jobs", "updates", *reversed(tables)):
+            if name in meta.tables:
+                c.execute(meta.tables[name].delete())
+        return _load(rows, c, strict_transient=False)
+
+
 def restore_live(blob):
     """Load a backup into the freshly installed live database of a new server.
 

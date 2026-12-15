@@ -87,13 +87,15 @@ async def boundary(request: Request, call_next):
             ):
                 return Response(status_code=403)
         media = request.url.path == "/api/v1/admin/media"
-        upload = request.url.path == "/api/v1/proof" or media
+        restore = request.url.path == "/api/v1/admin/backup/restore"
+        upload = request.url.path == "/api/v1/proof" or media or restore
         if request.headers.get("content-type", "").split(";")[0] != (
             "multipart/form-data" if upload else "application/json"
         ):
             return Response(status_code=415)
         size = request.headers.get("content-length", "")
-        cap = 32 * 1024 * 1024 if media else 5 * 1024 * 1024 if upload else 65536
+        cap = (256 * 1024**2 if restore else 32 * 1024 * 1024 if media
+               else 5 * 1024 * 1024 if upload else 65536)
         if not size.isdigit() or len(size) > 9 or int(size) > cap:
             return Response(status_code=413)
     path = request.url.path
@@ -774,6 +776,7 @@ def reauthenticate(d: Reauthentication, request: Request):
 import retention
 
 retention.install(sid, confirm_owner_password)
+management.install(confirm_owner_password)
 shop.install(app, current)
 
 

@@ -781,6 +781,22 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
     await api("admin/backup", {});
     await render();
   };
+  actions.restoreUpload = () => {
+    show("بازگردانی از فایل", form(
+      '<div class="notice crimson">'+icon("triangle-alert")+'<div>هشدار: همهٔ داده‌های فعلیِ این سرور پاک و با محتوای فایل جایگزین می‌شود. این کار بازگشت‌ناپذیر است و پس از آن باید دوباره وارد شوی.</div></div>'
+      +'<label class="field"><span>فایلِ بکاپ (.pv) یا بستهٔ مهاجرت (.tgz)</span><input type="file" name="file" accept=".pv,.tgz,.gz" required></label>'
+      +'<label class="field"><span>رمز مالک</span><input type="password" name="password" required autocomplete="current-password" minlength="12"></label>'));
+    bindModal(async f => {
+      const file = f.get("file");
+      if (!file || !file.size) throw new Error("یک فایل انتخاب کنید.");
+      const r = await fetch("/api/v1/admin/backup/restore", {
+        method: "POST", headers: { "X-PV": "1" }, body: f, cache: "no-store" });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "بازگردانی ناموفق بود.");
+      const out = document.querySelector("#pvOnline output");
+      if (out) out.textContent = "بازگردانی کامل شد؛ در حال انتقال به صفحهٔ ورود…";
+      setTimeout(() => { location.href = "/"; }, 1300);
+    });
+  };
   actions.pendingBatch = async () => {
     const query = document.querySelector("[name=lookup]").value;
     if (
@@ -1042,6 +1058,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
           : "کلید پشتیبان تنظیم نشده است.")+
         widget("انتقال داده‌ها",'<div class="actions"><a href="/api/v1/admin/people?download=true">کاربران CSV</a><a href="/api/v1/admin/report?download=true&days=30">گزارش فروش CSV</a></div>')+"</div>"+
         widget("نقاط بازیابی",list(op.jobs.filter(j=>j.kind==="backup"),j=>card(j.state,date(j.due)+" · "+esc(j.result || ""))),op.backup?btn("runBackup","ساخت نقطه بازیابی","plus","sm accent"):"")+
+        widget("بازگردانی از فایل",'<p class="dim" style="margin:0">فایلِ بکاپ یا بستهٔ مهاجرت را آپلود کن تا داده‌ها بازگردانده شوند — بدون ترمینال. همهٔ داده‌های فعلی جایگزین می‌شود، پس روی سروری بزن که می‌خواهی داده‌اش را جایگزین کنی.</p>',op.backup?btn("restoreUpload","بازگردانی از فایل","database-backup","sm accent"):"")+
         widget("زمان‌بندی",op.slots.map(date).join(" · ") || "خاموش",btn("schedule","زمان‌بندی","calendar-clock","sm"))+
         widget("نگهداری و پاک‌سازی",btn("receiptCleanup","پاک‌سازی رسیدهای قدیمی","trash-2","accent")),
 

@@ -2,7 +2,7 @@ import csv, io, os, re
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from typing import Literal
-from fastapi import Request, Response, Query
+from fastapi import Request, Response, Query, UploadFile, File, Form
 from pydantic import Field
 from database import conn
 from shop import router, actor, Input, check, now, key, audit
@@ -274,3 +274,39 @@ def backup_migration(request: Request):
     data = archive.bundle_bytes()
     return Response(data, media_type="application/gzip", headers={
         "Content-Disposition": f'attachment; filename="phoenix-migration-{int(now())}.tgz"'})
+
+
+def install(check_password):
+    """Owner-confirmed restore from an uploaded backup or migration bundle."""
+    import io
+    import tarfile
+    from cryptography.fernet import InvalidToken
+
+    @router.post("/admin/backup/restore")
+    async def backup_restore(request: Request, password: str = Form(),
+                             file: UploadFile = File()):
+        import archive
+
+        check_password(request, password)
+        with conn() as c:
+            actor(c, request, True)
+            check(os.getenv("PV_BACKUP_KEY"), "کلید پشتیبان تنظیم نشده است.")
+        raw = await file.read()
+        check(0 < len(raw) <= 256 * 1024**2, "اندازهٔ فایل نامعتبر است.")
+        if raw[:2] == b"\x1f\x8b":
+            try:
+                with tarfile.open(fileobj=io.BytesIO(raw)) as tar:
+                    member = tar.extractfile("backup.pv")
+                    blob = member.read() if member else b""
+            except (tarfile.TarError, KeyError):
+                blob = b""
+            check(blob, "بستهٔ مهاجرت نامعتبر است.")
+        else:
+            blob = raw
+        try:
+            counts = archive.restore_replace(blob)
+        except InvalidToken:
+            check(False, "این فایل با کلیدِ پشتیبانِ این سرور رمزگشایی نشد.")
+        except ValueError as error:
+            check(False, "بازگردانی ناموفق بود: " + str(error))
+        return {"ok": True, "counts": counts}

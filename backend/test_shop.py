@@ -382,6 +382,12 @@ class Sale(unittest.TestCase):
         import tarfile as _tf, io as _io
         with _tf.open(fileobj=_io.BytesIO(mig.content)) as tar:
             self.assertEqual(set(tar.getnames()), {"backup.pv", "keys.env"})
+        # Panel restore is owner-password gated (wrong password is rejected and
+        # changes nothing).
+        rr = admin.post("/api/v1/admin/backup/restore",
+                        data={"password": "wrong-password"},
+                        files={"file": ("backup.pv", got.content, "application/octet-stream")})
+        self.assertEqual(rr.status_code, 401)
         preview = "/api/v1/admin/receipts/preview"
         cleanup = "/api/v1/admin/receipts/cleanup"
         self.assertEqual(post(admin, preview, days=365)["count"], 0)

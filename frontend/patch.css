@@ -60,3 +60,25 @@
 .ops .empty.sm svg {opacity:.7}
 @media(max-width:640px){.ops .supplierHead .actions{width:100%}.ops .supplierHead .actions .btn{flex:1}}
 .ops .chipWrap .pill-muted {color:#8ea0bd;background:#8ea0bd1a;border:1px solid #8ea0bd33}
+
+/* Interface→plans edit modal (bindWui) */
+#dialog .bindHint {margin:0 0 2px;line-height:1.7}
+#dialog .bindSheet {display:flex;flex-direction:column;gap:11px}
+#dialog .bindIface {border:1px solid var(--pvLine);border-radius:13px;background:#0a142766;padding:0 15px}
+#dialog .bindIface > summary {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 0;cursor:pointer;list-style:none;user-select:none}
+#dialog .bindIface > summary::-webkit-details-marker {display:none}
+#dialog .bindIfaceName {display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap}
+#dialog .bindIfaceName b {color:#dbe6f6;font-weight:650}
+#dialog .bindIfaceName .ifaceState {font-size:11.5px;border:1px solid #c0813a44;color:#c0813a;border-radius:999px;padding:1px 9px;direction:ltr}
+#dialog .bindIfaceName .ifaceState.ok {color:#5bd6a0;border-color:#5bd6a044}
+#dialog .bindIfaceRight {display:flex;align-items:center;gap:12px;white-space:nowrap}
+#dialog .selCount {color:color-mix(in srgb,var(--hue) 70%,#9fb0c8);font-size:12.5px;font-variant-numeric:tabular-nums}
+#dialog .bindEdit {display:inline-flex;align-items:center;gap:5px;color:var(--pvDim);font-size:12.5px}
+#dialog .bindEdit svg {width:16px;height:16px;transition:transform .22s ease}
+#dialog .bindIface[open] > summary .bindEdit svg {transform:rotate(180deg)}
+#dialog .bindPlans {border-top:1px solid var(--pvLine);padding:4px 0 12px}
+#dialog .bindQuick {display:flex;gap:8px;padding:12px 0 6px}
+#dialog .bindQuick button {font:inherit;font-size:12.5px;color:#aab8cf;background:#ffffff0a;border:1px solid var(--pvLine);border-radius:9px;padding:6px 13px;cursor:pointer;transition:.18s}
+#dialog .bindQuick button:hover {color:#fff;border-color:#3a4b67}
+#dialog .bindPlans .switchRow {gap:14px;padding-top:13px;margin-top:13px}
+#dialog .bindPlans .switchRow:first-of-type {border-top:0;margin-top:0}

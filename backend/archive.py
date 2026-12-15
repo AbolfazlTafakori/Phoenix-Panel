@@ -21,6 +21,7 @@ tables = (
     "provider_service",
     "wui_panel",
     "wui_plan",
+    "media",
 )
 
 
@@ -50,16 +51,18 @@ def dump():
                     )
                 if name == "proof" and item["image"]:
                     item["image"] = base64.b64encode(item["image"]).decode()
+                if name == "media" and item["bytes"] is not None:
+                    item["bytes"] = base64.b64encode(item["bytes"]).decode()
                 rows.append(item)
     payload = json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
-    return codec().encrypt(b"PV011" + hashlib.sha256(payload).digest() + payload)
+    return codec().encrypt(b"PV012" + hashlib.sha256(payload).digest() + payload)
 
 
 def read(blob):
     if len(blob) > 256 * 1024**2:
         raise ValueError("اندازه غیرمجاز")
     raw = codec().decrypt(blob)
-    if raw[:5] not in (b"PV008", b"PV010", b"PV011") or not hmac.compare_digest(
+    if raw[:5] not in (b"PV008", b"PV010", b"PV011", b"PV012") or not hmac.compare_digest(
         raw[5:37], hashlib.sha256(raw[37:]).digest()
     ):
         raise ValueError("نسخه نامعتبر")
@@ -68,6 +71,8 @@ def read(blob):
         data["provider_service"] = []
     if raw[:5] in (b"PV008", b"PV010"):
         data.update(wui_panel=[], wui_plan=[])
+    if raw[:5] in (b"PV008", b"PV010", b"PV011"):
+        data["media"] = []
     if set(data) != set(tables):
         raise ValueError("جدول نامعتبر")
     for item in data["proof"]:
@@ -75,6 +80,9 @@ def read(blob):
             item["image"] = base64.b64decode(item["image"], validate=True)
             if hashlib.sha256(item["image"]).hexdigest() != item["checksum"]:
                 raise ValueError("رسید نامعتبر")
+    for item in data["media"]:
+        if item["bytes"] is not None:
+            item["bytes"] = base64.b64decode(item["bytes"], validate=True)
     return data
 
 

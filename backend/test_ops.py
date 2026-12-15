@@ -99,6 +99,8 @@ class Ops(unittest.TestCase):
                 (worker.now() + 86400,),
             )
             c.execute("INSERT INTO session VALUES('ignored','m',999999999)")
+            c.execute("INSERT INTO media(id,mime,bytes,created) VALUES('v','video/mp4',?,0)",
+                      (b"\x00\x01\x02\x03",))
         worker.scan()
         worker.scan()
         blob = archive.dump()
@@ -117,6 +119,9 @@ class Ops(unittest.TestCase):
         db = sqlite3.connect(path)
         self.assertEqual(db.execute("SELECT count(*) FROM notice").fetchone()[0], 2)
         self.assertEqual(db.execute("SELECT count(*) FROM session").fetchone()[0], 0)
+        # Uploaded media now travels with the backup, bytes intact.
+        self.assertEqual(db.execute("SELECT bytes FROM media WHERE id='v'").fetchone()[0],
+                         b"\x00\x01\x02\x03")
         db.close()
 
     def test_bot(self):

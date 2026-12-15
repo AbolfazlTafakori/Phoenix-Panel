@@ -795,6 +795,7 @@ def shared_design(name: str):
         name
         in (
             "brand.png",
+            "brand.webp",
             "fonts.css",
             "access.css",
             "app.css",
@@ -804,9 +805,10 @@ def shared_design(name: str):
         "یافت نشد.",
         404,
     )
+    kinds = {".png": "image/png", ".webp": "image/webp"}
     return Response(
         (ROOT.parent / "frontend" / name).read_bytes(),
-        media_type="image/png" if name.endswith(".png") else "text/css",
+        media_type=next((m for e, m in kinds.items() if name.endswith(e)), "text/css"),
     )
 
 

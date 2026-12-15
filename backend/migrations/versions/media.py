@@ -5,8 +5,8 @@ down_revision = "014"
 
 
 def upgrade():
-    # Tutorial videos uploaded by the owner. Kept out of the logical backup on
-    # purpose (see archive.tables): re-uploadable content, not account data.
+    # Tutorial videos/images uploaded by the owner. Included in the logical
+    # backup (see archive.tables) so a migration carries them along.
     sql = ("CREATE TABLE media(id text PRIMARY KEY,mime text NOT NULL,"
            "bytes bytea NOT NULL,created bigint NOT NULL);")
     if op.get_bind().dialect.name == "sqlite":

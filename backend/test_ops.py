@@ -123,6 +123,9 @@ class Ops(unittest.TestCase):
         self.assertEqual(db.execute("SELECT bytes FROM media WHERE id='v'").fetchone()[0],
                          b"\x00\x01\x02\x03")
         db.close()
+        # Live restore refuses to overwrite a database that already holds data.
+        with self.assertRaises(ValueError):
+            archive.restore_live(blob)
 
     def test_bot(self):
         calls = []

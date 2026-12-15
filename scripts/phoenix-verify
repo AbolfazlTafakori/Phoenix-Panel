@@ -6,7 +6,7 @@ root=$(cd -- "$(dirname -- "$source_path")/.." && pwd -P) || exit 1
 cd "$root" || exit 1
 compose() { docker compose "$@"; }
 usage() {
-  printf '%s\n' 'Phoenix Verify | Server management' 'Usage: phoenix-verify [status|start|stop|restart|logs|follow-logs|owner|reset-password|https|certificate|gateway-logs|backups|backup|verify-backup|rebuild|help]'
+  printf '%s\n' 'Phoenix Verify | Server management' 'Usage: phoenix-verify [status|start|stop|restart|logs|follow-logs|owner|reset-password|https|certificate|gateway-logs|backups|backup|verify-backup|restore|rebuild|help]'
 }
 run_action() {
   local name
@@ -60,6 +60,17 @@ PY
         printf 'Enter a plain file name from the list above.\n' >&2; return 2
       fi
       compose exec -T worker python archive.py "/srv/backups/$name" ;;
+    restore)
+      printf 'Restore loads a backup into the LIVE database. It only works on a fresh\ninstall whose data tables are still empty (it refuses otherwise), so it never\noverwrites existing data. Use the SAME PV_KEY and PV_BACKUP_KEY as the source.\n\n'
+      compose exec -T worker ls -1 -- /srv/backups || return 1
+      read -r -p 'Backup file name to restore: ' name || return 1
+      [[ -n $name ]] || return 0
+      if [[ $name == */* || $name == .* ]]; then
+        printf 'Enter a plain file name from the list above.\n' >&2; return 2
+      fi
+      read -r -p "Type RESTORE to load $name into the live database: " confirm || return 1
+      [[ $confirm == RESTORE ]] || { printf 'Cancelled.\n'; return 0; }
+      compose exec -T worker python archive.py --restore "/srv/backups/$name" ;;
     rebuild) compose up --build -d --wait --wait-timeout 180 ;;
     help|--help|-h) usage ;;
     *) printf 'Unknown command: %s\n' "$1" >&2; return 2 ;;
@@ -113,7 +124,7 @@ while :; do
     1) submenu 'Application services' 'status|Service status' 'logs|Recent logs' 'follow-logs|Follow live logs' 'start|Start services' 'restart|Restart web and worker' 'stop|Stop services' 'rebuild|Update and rebuild' || break ;;
     2) submenu 'Owner access' 'owner|Show or generate owner credentials' 'reset-password|Reset owner password' || break ;;
     3) submenu 'Domain and TLS' 'https|Configure domain and HTTPS' 'certificate|Verify certificate and expiry' 'gateway-logs|Gateway logs' || break ;;
-    4) submenu 'Encrypted backups' 'backup|Create backup' 'backups|List backups' 'verify-backup|Verify a backup file' || break ;;
+    4) submenu 'Encrypted backups' 'backup|Create backup' 'backups|List backups' 'verify-backup|Verify a backup file' 'restore|Restore a backup to a fresh install' || break ;;
     0) break ;;
     *) printf 'Choose a listed number.\n' ;;
   esac

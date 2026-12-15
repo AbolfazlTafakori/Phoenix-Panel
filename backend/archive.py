@@ -111,10 +111,38 @@ def verify(blob, folder):
     return target
 
 
+def _load(rows, c, strict_transient):
+    from sqlalchemy import func
+
+    meta = MetaData()
+    meta.reflect(c)
+    counts = {}
+    for name in tables:
+        table = meta.tables[name]
+        if rows[name]:
+            c.execute(table.insert(), rows[name])
+        counts[name] = c.scalar(select(func.count()).select_from(table))
+        if counts[name] != len(rows[name]):
+            raise ValueError("تعداد رکوردها مطابقت ندارد.")
+    for row in c.execute(select(meta.tables["proof"])).mappings():
+        if row["image"] and hashlib.sha256(row["image"]).hexdigest() != row["checksum"]:
+            raise ValueError("رسید بازیابی‌شده ناسازگار است.")
+    if c.dialect.name == "sqlite" and c.exec_driver_sql("PRAGMA foreign_key_check").first():
+        raise ValueError("رابطه نامعتبر")
+    if c.exec_driver_sql("""SELECT id FROM member WHERE balance !=
+        COALESCE((SELECT SUM(delta) FROM ledger WHERE uid=member.id),0)""").first():
+        raise ValueError("دفتر مالی ناسازگار")
+    if strict_transient:
+        for table in ("session", "pairing", "bots", "jobs", "updates"):
+            if c.scalar(select(func.count()).select_from(meta.tables[table])):
+                raise ValueError("دسترسی یا کار قدیمی بازیابی شده است.")
+    return counts
+
+
 def restore_rows(rows, db):
     from alembic.config import Config
     from alembic import command
-    from sqlalchemy import inspect, func
+    from sqlalchemy import inspect
 
     with db.connect() as c:
         if inspect(c).get_table_names():
@@ -123,35 +151,28 @@ def restore_rows(rows, db):
     cfg.attributes["isolated"] = db
     cfg.attributes["restoring_backup"] = True
     command.upgrade(cfg, "head")
-    counts = {}
     with db.begin() as c:
+        return _load(rows, c, strict_transient=True)
+
+
+def restore_live(blob):
+    """Load a backup into the freshly installed live database of a new server.
+
+    Refuses unless the schema is present and every restorable table is still
+    empty, so it can never overwrite an existing deployment."""
+    from sqlalchemy import inspect, func
+
+    rows = read(blob)
+    with engine.begin() as c:
+        present = set(inspect(c).get_table_names())
+        if any(t not in present for t in tables):
+            raise ValueError("اسکیمای مقصد کامل نیست؛ ابتدا نصب را کامل کنید.")
         meta = MetaData()
-        meta.reflect(c)
+        meta.reflect(c, only=tables)
         for name in tables:
-            table = meta.tables[name]
-            if rows[name]:
-                c.execute(table.insert(), rows[name])
-            counts[name] = c.scalar(select(func.count()).select_from(table))
-            if counts[name] != len(rows[name]):
-                raise ValueError("تعداد رکوردها مطابقت ندارد.")
-        for row in c.execute(select(meta.tables["proof"])).mappings():
-            if (
-                row["image"]
-                and hashlib.sha256(row["image"]).hexdigest() != row["checksum"]
-            ):
-                raise ValueError("رسید بازیابی‌شده ناسازگار است.")
-        if (
-            c.dialect.name == "sqlite"
-            and c.exec_driver_sql("PRAGMA foreign_key_check").first()
-        ):
-            raise ValueError("رابطه نامعتبر")
-        if c.exec_driver_sql("""SELECT id FROM member WHERE balance !=
-            COALESCE((SELECT SUM(delta) FROM ledger WHERE uid=member.id),0)""").first():
-            raise ValueError("دفتر مالی ناسازگار")
-        for table in ("session", "pairing", "bots", "jobs", "updates"):
-            if c.scalar(select(func.count()).select_from(meta.tables[table])):
-                raise ValueError("دسترسی یا کار قدیمی بازیابی شده است.")
-    return counts
+            if c.scalar(select(func.count()).select_from(meta.tables[name])):
+                raise ValueError("دیتابیس مقصد خالی نیست؛ بازگردانی فقط روی نصبِ تازه ممکن است.")
+        return _load(rows, c, strict_transient=False)
 
 
 def verify_postgres(blob, admin_url):
@@ -192,6 +213,9 @@ if __name__ == "__main__":
                 Path(sys.argv[2]).read_bytes(), os.environ["PV_RESTORE_TEST_URL"]
             )
         )
+    elif sys.argv[1:2] == ["--restore"] and len(sys.argv) == 3:
+        counts = restore_live(Path(sys.argv[2]).read_bytes())
+        print("بازگردانی کامل شد:", counts)
     elif len(sys.argv) == 1:
         print(save())
     else:

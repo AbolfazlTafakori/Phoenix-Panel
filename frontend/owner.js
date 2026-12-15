@@ -880,16 +880,25 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
   actions.bindWui = async panel => {
     const servers=await api("admin/panels/"+encodeURIComponent(panel)+"/servers");
     const plans=data.products.filter(p=>p.kind==="plan" && p.enabled);
-    if (!servers.length || !plans.length) return show("اتصال پلن","یک پلن فعال در کاتالوگ و یک سرور اختصاص‌یافته به اپراتور لازم است.");
+    if (!servers.length || !plans.length) return show("اتصال اینترفیس به پلن‌ها","یک پلن فعال در کاتالوگ و یک سرور اختصاص‌یافته به اپراتور لازم است.");
     const {bindings}=await api("admin/panels");
-    const current=pid=>{const b=bindings.find(x=>x.plan===pid && x.panel===panel);return b?(b.tunnels?JSON.parse(b.tunnels):[b.tunnel]):[];};
-    const select=(key,label,rows)=>`<label class="field">${label}<select name="${key}">${rows.map(([id,text])=>`<option value="${esc(String(id))}">${esc(text)}</option>`).join("")}</select></label>`;
-    const checks=servers.map(r=>`<label class="switchRow"><div><strong>${esc(r.name)}</strong><p>وضعیت: ${esc(r.status)}</p></div><input name="tunnels" type="checkbox" value="${esc(String(r.id))}"></label>`).join("");
-    show("اتصال پلن به سرورها",form(select("plan","پلن فروش",plans.map(p=>[p.id,(data.products.find(t=>t.kind==="type" && t.id===p.type_id)?.title || "")+" · "+p.title]))+`<p class="muted">اینترفیس‌هایی که موقع خرید برای کاربر ساخته می‌شوند را انتخاب کنید (چند مورد مجاز است):</p>`+checks));
-    const dlg=document.querySelector("#pvOnline");
-    const sync=()=>{const set=new Set(current(dlg.plan.value).map(String));dlg.querySelectorAll("input[name=tunnels]").forEach(b=>{b.checked=set.has(b.value);});};
-    dlg.plan.addEventListener("change",sync);sync();
-    bindModal(async f=>{const tunnels=f.getAll("tunnels").map(Number);if(!tunnels.length)throw new Error("حداقل یک اینترفیس انتخاب کنید.");await api("admin/panel-binding",{panel,plan:f.get("plan"),tunnels});location.reload();});
+    const current={};plans.forEach(p=>{const b=bindings.find(x=>x.plan===p.id && x.panel===panel);current[p.id]=new Set((b?(b.tunnels?JSON.parse(b.tunnels):[b.tunnel]):[]).map(Number));});
+    const label=p=>(data.products.find(t=>t.kind==="type" && t.id===p.type_id)?.title || "")+" · "+p.title;
+    const section=s=>{const rows=plans.map(p=>`<label class="switchRow"><div><strong>${esc(label(p))}</strong></div><input type="checkbox" data-plan="${esc(p.id)}" data-tunnel="${esc(String(s.id))}" ${current[p.id].has(Number(s.id))?"checked":""}></label>`).join("");
+      return `<details class="glass stack"><summary><strong>اینترفیس: ${esc(s.name)}</strong> · وضعیت ${esc(s.status)}</summary><p class="muted">پلن‌هایی که از این اینترفیس به آن‌ها کانفیگ/پنل داده می‌شود را تیک بزنید:</p>${rows}</details>`;};
+    show("اتصال اینترفیس به پلن‌ها",form(`<p class="muted">هر اینترفیس را باز کنید و پلن‌هایش را تیک بزنید؛ یک پلن می‌تواند روی چند اینترفیس باشد.</p>`+servers.map(section).join("")));
+    bindModal(async ()=>{
+      const dlg=document.querySelector("#pvOnline");
+      const desired={};plans.forEach(p=>desired[p.id]=new Set());
+      dlg.querySelectorAll("input[type=checkbox][data-plan]").forEach(b=>{if(b.checked)desired[b.dataset.plan].add(Number(b.dataset.tunnel));});
+      for(const p of plans){
+        const want=[...desired[p.id]].sort((a,b)=>a-b),have=[...current[p.id]].sort((a,b)=>a-b);
+        if(JSON.stringify(want)===JSON.stringify(have))continue;
+        if(want.length)await api("admin/panel-binding",{panel,plan:p.id,tunnels:want});
+        else await api("admin/panel-unbind",{panel,plan:p.id});
+      }
+      location.reload();
+    });
   };
   let renderVersion = 0;
   async function render() {
@@ -931,7 +940,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       const plans=data.products.filter(p=>p.kind==="plan");
       main.innerHTML=widget("اتصال پنل ادمین W-UI",btn("addWui","افزودن پنل","plus","sm primary"))+
         connections.panels.map(panel=>widget(panel.title,connections.bindings.filter(b=>b.panel===panel.id).map(b=>esc(plans.find(p=>p.id===b.plan)?.title || b.plan)+" · سرورها "+(b.tunnels?JSON.parse(b.tunnels):[b.tunnel]).map(Number).join("، ")).join("<br>"),
-        btn("resellerAccess","دسترسی نمایندگان","key","sm",panel.id)+btn("bindWui","اتصال پلن به سرور","server","sm",panel.id))).join("");
+        btn("resellerAccess","دسترسی نمایندگان","key","sm",panel.id)+btn("bindWui","اتصال اینترفیس به پلن‌ها","server","sm",panel.id))).join("");
       return;
     }
     main.innerHTML = {

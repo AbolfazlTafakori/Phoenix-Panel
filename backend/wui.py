@@ -234,3 +234,17 @@ def bind_plan(d: Binding, request: Request):
                   (d.plan, d.panel, tunnels[0], json.dumps(tunnels)))
         audit(c, uid, "wui-bind", d.plan)
     return {"ok": True}
+
+
+class Unbind(Input):
+    panel: str
+    plan: str
+
+
+@router.post("/admin/panel-unbind")
+def unbind_plan(d: Unbind, request: Request):
+    with conn(True) as c:
+        uid = actor(c, request, True, True)
+        c.execute("DELETE FROM wui_plan WHERE plan=? AND panel=?", (d.plan, d.panel))
+        audit(c, uid, "wui-unbind", d.plan)
+    return {"ok": True}

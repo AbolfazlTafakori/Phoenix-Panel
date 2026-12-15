@@ -577,6 +577,10 @@ class Sale(unittest.TestCase):
             post(admin,"/api/v1/admin/resources",kind="plan",id="wg",title="WG",price=0,
                  username_template="shop-{order}")
             post(admin,bind_url,panel=panel["id"],plan="wg",tunnels=[7,9])
+            # Unbinding clears a plan's interface mapping; re-binding restores it.
+            post(admin,"/api/v1/admin/panel-unbind",panel=panel["id"],plan="wg")
+            self.assertFalse(any(b["plan"]=="wg" for b in admin.get(endpoint).json()["bindings"]))
+            post(admin,bind_url,panel=panel["id"],plan="wg",tunnels=[7,9])
             free=dict(free,plan="wg")
             self.assertNotIn("wuo_local_test",admin.get(endpoint).text)
             order=post(user,"/api/v1/quotes",**dict(free,idem=secrets.token_hex(16)))

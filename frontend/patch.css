@@ -25,3 +25,38 @@
 .ops .catalogGrid .planDescription:empty {display:none}
 
 .catalogPane [hidden] {display:none}
+
+/* Supplier panels (W-UI connections) page */
+.ops .supplierBar {display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:4px}
+.ops .supplierBar p {margin:0;max-width:62ch;line-height:1.7}
+.ops .supplierCard {gap:16px;transition:border-color .22s ease}
+.ops .supplierHead {display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.ops .supplierId {display:flex;align-items:center;gap:13px;min-width:0}
+.ops .supplierMeta {min-width:0;display:flex;flex-direction:column;gap:3px}
+.ops .supplierMeta h3 {margin:0;overflow-wrap:anywhere}
+.ops .supplierStat {display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--pvDim);font-variant-numeric:tabular-nums}
+.ops .supplierStat svg {width:15px;height:15px;color:color-mix(in srgb,var(--hue) 70%,#9fb0c8)}
+.ops .supplierStat.off {color:#c0813a}
+.ops .supplierStat.off svg {color:#c0813a}
+.ops .ifaceGroup {border:1px solid var(--pvLine);border-radius:13px;background:#0a142766;padding:0 15px}
+.ops .ifaceGroup + .ifaceGroup {margin-top:10px}
+.ops .ifaceGroup > summary {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 0;cursor:pointer;list-style:none;user-select:none}
+.ops .ifaceGroup > summary::-webkit-details-marker {display:none}
+.ops .ifaceGroup > summary:hover .ifaceName b {color:#fff}
+.ops .ifaceName {display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap}
+.ops .ifaceName b {font-weight:650;color:#dbe6f6;transition:color .18s}
+.ops .ifaceName bdi.mono {color:#9db0cc;font-size:12.5px}
+.ops .ifaceState {font-size:11.5px;color:#c0813a;border:1px solid #c0813a44;border-radius:999px;padding:1px 9px;direction:ltr}
+.ops .ifaceState.ok {color:#5bd6a0;border-color:#5bd6a044}
+.ops .ifaceCount {display:inline-flex;align-items:center;gap:6px;color:var(--pvDim);font-size:12.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ops .ifaceCount svg {width:16px;height:16px;transition:transform .22s ease}
+.ops .ifaceGroup[open] > summary .ifaceCount svg {transform:rotate(180deg)}
+.ops .chipWrap {display:flex;flex-wrap:wrap;gap:8px;padding:2px 0 15px;border-top:1px solid var(--pvLine)}
+.ops .chipWrap {padding-top:13px}
+.ops .chipWrap .pill {transition:transform .15s ease}
+.ops .chipWrap .pill:hover {transform:translateY(-1px)}
+.ops .statIcon.mini {width:30px;height:30px;border-radius:9px}
+.ops .empty.sm {padding:26px 16px}
+.ops .empty.sm svg {opacity:.7}
+@media(max-width:640px){.ops .supplierHead .actions{width:100%}.ops .supplierHead .actions .btn{flex:1}}
+.ops .chipWrap .pill-muted {color:#8ea0bd;background:#8ea0bd1a;border:1px solid #8ea0bd33}

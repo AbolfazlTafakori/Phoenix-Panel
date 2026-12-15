@@ -937,10 +937,50 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
     if (page==="panels") {
       const connections=await api("admin/panels");
       if (version!==renderVersion) return;
+      const serverLists=await Promise.all(connections.panels.map(p=>
+        api("admin/panels/"+encodeURIComponent(p.id)+"/servers").catch(()=>[])));
+      if (version!==renderVersion) return;
       const plans=data.products.filter(p=>p.kind==="plan");
-      main.innerHTML=widget("اتصال پنل ادمین W-UI",btn("addWui","افزودن پنل","plus","sm primary"))+
-        connections.panels.map(panel=>widget(panel.title,connections.bindings.filter(b=>b.panel===panel.id).map(b=>esc(plans.find(p=>p.id===b.plan)?.title || b.plan)+" · سرورها "+(b.tunnels?JSON.parse(b.tunnels):[b.tunnel]).map(Number).join("، ")).join("<br>"),
-        btn("resellerAccess","دسترسی نمایندگان","key","sm",panel.id)+btn("bindWui","اتصال اینترفیس به پلن‌ها","server","sm",panel.id))).join("");
+      const fa=x=>String(x).replace(/\d/g,d=>"۰۱۲۳۴۵۶۷۸۹"[d]);
+      const planLabel=p=>{const t=data.products.find(x=>x.kind==="type" && x.id===p.type_id);return (t?t.title+" · ":"")+p.title;};
+      const serverMap={};connections.panels.forEach((p,i)=>{serverMap[p.id]={};(serverLists[i]||[]).forEach(s=>{serverMap[p.id][s.id]=s;});});
+      const bar=`<div class="supplierBar">`+
+        `<p class="dim">پنل‌های تأمین‌کنندهٔ W-UI و اتصال اینترفیس‌های هر پنل به پلن‌های فروش.</p>`+
+        btn("addWui","افزودن پنل","plus","primary")+`</div>`;
+      if (!connections.panels.length) {
+        main.innerHTML=bar+`<div class="empty">${icon("plug-zap",36)}<h3>هنوز پنلی متصل نیست</h3>`+
+          `<p class="dim">یک پنل ادمین W-UI اضافه کن تا بتوانی اینترفیس‌هایش را به پلن‌های فروش وصل کنی.</p></div>`;
+        return;
+      }
+      const card=panel=>{
+        const bs=connections.bindings.filter(b=>b.panel===panel.id);
+        const srv=serverMap[panel.id]||{};
+        const byIface={};
+        bs.forEach(b=>{const list=b.tunnels?JSON.parse(b.tunnels):[b.tunnel];const plan=plans.find(p=>p.id===b.plan);
+          list.map(Number).forEach(t=>{(byIface[t]||(byIface[t]=[])).push(plan);});});
+        const ifaceIds=Object.keys(byIface).map(Number).sort((a,b)=>a-b);
+        const planCount=new Set(bs.map(b=>b.plan)).size;
+        const stat=bs.length
+          ? `<span class="supplierStat">${icon("plug-zap",15)} ${fa(ifaceIds.length)} اینترفیس · ${fa(planCount)} پلن متصل</span>`
+          : `<span class="supplierStat off">${icon("plug-zap",15)} بدون اتصال</span>`;
+        const groups=ifaceIds.map(t=>{
+          const meta=srv[t]||{};const list=byIface[t];
+          const chips=list.map(p=>`<span class="pill ${p?(p.enabled?"pill-cyan cyan":"pill-muted"):"pill-crimson crimson"}" title="${esc(p?planLabel(p)+(p.enabled?"":" (غیرفعال)"):"پلن حذف‌شده")}">${esc(p?p.title:"پلن حذف‌شده")}</span>`).join("");
+          return `<details class="ifaceGroup" open><summary><span class="ifaceName"><i class="statIcon mini">${icon("server",17)}</i>`+
+            `<b>اینترفیس ${fa(t)}</b>${meta.name?`<bdi class="mono" dir="ltr">${esc(meta.name)}</bdi>`:""}`+
+            `${meta.status?`<span class="ifaceState ${meta.status==="up"?"ok":""}">${esc(meta.status)}</span>`:""}</span>`+
+            `<span class="ifaceCount">${fa(list.length)} پلن ${icon("chevron-down",16)}</span></summary>`+
+            `<div class="chipWrap">${chips}</div></details>`;
+        }).join("");
+        const body=bs.length?groups:`<div class="empty sm">${icon("server",28)}<h3>اتصالی تعریف نشده</h3>`+
+          `<p class="dim">با «اتصال اینترفیس به پلن‌ها» مشخص کن از هر اینترفیس به کدام پلن‌ها سرویس داده شود.</p></div>`;
+        return `<section class="glass panel stack supplierCard"><div class="supplierHead">`+
+          `<div class="supplierId"><i class="statIcon">${icon("server-cog",22)}</i>`+
+          `<div class="supplierMeta"><h3>${esc(panel.title)}</h3>${stat}</div></div>`+
+          `<div class="actions">${btn("resellerAccess","دسترسی نمایندگان","key","sm",panel.id)}`+
+          `${btn("bindWui","اتصال اینترفیس به پلن‌ها","server","sm primary",panel.id)}</div></div>${body}</section>`;
+      };
+      main.innerHTML=bar+connections.panels.map(card).join("");
       return;
     }
     main.innerHTML = {

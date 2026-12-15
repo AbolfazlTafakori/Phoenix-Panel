@@ -99,6 +99,34 @@ def save():
     return file
 
 
+MIGRATION_KEYS = ("PV_KEY", "PV_BACKUP_KEY", "PV_BOT_KEY")
+
+
+def export_bundle():
+    """One self-contained migration file: the encrypted data backup plus the
+    crypto keys a new server needs to decrypt it. Carries NO database or network
+    settings — those belong to the fresh install. Treat the file as a secret."""
+    import io, tarfile
+
+    blob = dump()
+    read(blob)
+    keys = "".join(f"{k}={os.environ[k]}\n" for k in MIGRATION_KEYS if os.environ.get(k)).encode()
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, data in (("backup.pv", blob), ("keys.env", keys)):
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), 0o600
+            tar.addfile(info, io.BytesIO(data))
+    folder = Path(os.getenv("PV_BACKUPS", "backups"))
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = folder / ("phoenix-migration-" + str(int(time.time())) + ".tgz")
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+        f.write(buf.getvalue())
+        f.flush()
+        os.fsync(f.fileno())
+    return path
+
+
 def verify(blob, folder):
     rows = read(blob)
     target = Path(folder) / ("isolated-" + secrets.token_hex(12) + ".sqlite")
@@ -213,6 +241,8 @@ if __name__ == "__main__":
                 Path(sys.argv[2]).read_bytes(), os.environ["PV_RESTORE_TEST_URL"]
             )
         )
+    elif sys.argv[1:2] == ["--export"] and len(sys.argv) == 2:
+        print(export_bundle())
     elif sys.argv[1:2] == ["--restore"] and len(sys.argv) == 3:
         counts = restore_live(Path(sys.argv[2]).read_bytes())
         print("بازگردانی کامل شد:", counts)

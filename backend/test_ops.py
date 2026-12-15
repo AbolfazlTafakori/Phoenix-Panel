@@ -126,6 +126,19 @@ class Ops(unittest.TestCase):
         # Live restore refuses to overwrite a database that already holds data.
         with self.assertRaises(ValueError):
             archive.restore_live(blob)
+        # Migration bundle = the encrypted backup plus the crypto keys, and
+        # nothing server-specific (no database password).
+        import tarfile
+        with patch.dict(os.environ, PV_BACKUPS=tmp.name, PV_KEY=Fernet.generate_key().decode()):
+            bundle = archive.export_bundle()
+        with tarfile.open(bundle) as tar:
+            self.assertEqual(set(tar.getnames()), {"backup.pv", "keys.env"})
+            self.assertEqual(set(archive.read(tar.extractfile("backup.pv").read())),
+                             set(archive.tables))
+            keys = tar.extractfile("keys.env").read().decode()
+        self.assertIn("PV_KEY=", keys)
+        self.assertNotIn("POSTGRES_PASSWORD", keys)
+        self.assertNotIn("PV_PORT", keys)
 
     def test_bot(self):
         calls = []

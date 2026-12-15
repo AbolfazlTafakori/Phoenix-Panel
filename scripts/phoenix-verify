@@ -6,7 +6,7 @@ root=$(cd -- "$(dirname -- "$source_path")/.." && pwd -P) || exit 1
 cd "$root" || exit 1
 compose() { docker compose "$@"; }
 usage() {
-  printf '%s\n' 'Phoenix Verify | Server management' 'Usage: phoenix-verify [status|start|stop|restart|logs|follow-logs|owner|reset-password|https|certificate|gateway-logs|backups|backup|verify-backup|restore|rebuild|help]'
+  printf '%s\n' 'Phoenix Verify | Server management' 'Usage: phoenix-verify [status|start|stop|restart|logs|follow-logs|owner|reset-password|https|certificate|gateway-logs|backups|backup|verify-backup|restore|export|import|rebuild|help]'
 }
 run_action() {
   local name
@@ -71,6 +71,33 @@ PY
       read -r -p "Type RESTORE to load $name into the live database: " confirm || return 1
       [[ $confirm == RESTORE ]] || { printf 'Cancelled.\n'; return 0; }
       compose exec -T worker python archive.py --restore "/srv/backups/$name" ;;
+    export)
+      compose exec -T worker python archive.py --export || return 1
+      printf '\nMigration bundle created under state/backups/ (phoenix-migration-*.tgz).\n'
+      printf 'It holds your full data AND your encryption keys. Keep it private,\n'
+      printf 'copy it to the new server securely, and delete it afterwards.\n'
+      printf 'On the new server: finish a fresh install, then run: phoenix-verify import\n' ;;
+    import)
+      printf 'Import restores a migration bundle onto THIS fresh install: it copies the\n'
+      printf 'encryption keys into .env, rebuilds, and loads the data. It only works when\n'
+      printf 'the database is still empty (it refuses otherwise), so it never overwrites.\n\n'
+      read -r -p 'Full path to the migration bundle (.tgz) on this server: ' bundle || return 1
+      [[ -n $bundle && -f $bundle ]] || { printf 'File not found.\n' >&2; return 2; }
+      read -r -p 'Type IMPORT to proceed: ' confirm || return 1
+      [[ $confirm == IMPORT ]] || { printf 'Cancelled.\n'; return 0; }
+      tmp=$(mktemp -d) || return 1
+      if ! tar -xzf "$bundle" -C "$tmp" backup.pv keys.env 2>/dev/null; then
+        printf 'Not a valid migration bundle.\n' >&2; rm -rf -- "$tmp"; return 2; fi
+      while IFS= read -r line; do
+        [[ $line == *=* ]] || continue
+        sed -i "\|^${line%%=*}=|d" .env
+        printf '%s\n' "$line" >> .env
+      done < "$tmp/keys.env"
+      mkdir -p state/backups
+      cp -f "$tmp/backup.pv" state/backups/migration-restore.pv
+      rm -rf -- "$tmp"
+      compose up -d --build --wait --wait-timeout 180 || return 1
+      compose exec -T worker python archive.py --restore /srv/backups/migration-restore.pv ;;
     rebuild) compose up --build -d --wait --wait-timeout 180 ;;
     help|--help|-h) usage ;;
     *) printf 'Unknown command: %s\n' "$1" >&2; return 2 ;;
@@ -124,7 +151,7 @@ while :; do
     1) submenu 'Application services' 'status|Service status' 'logs|Recent logs' 'follow-logs|Follow live logs' 'start|Start services' 'restart|Restart web and worker' 'stop|Stop services' 'rebuild|Update and rebuild' || break ;;
     2) submenu 'Owner access' 'owner|Show or generate owner credentials' 'reset-password|Reset owner password' || break ;;
     3) submenu 'Domain and TLS' 'https|Configure domain and HTTPS' 'certificate|Verify certificate and expiry' 'gateway-logs|Gateway logs' || break ;;
-    4) submenu 'Encrypted backups' 'backup|Create backup' 'backups|List backups' 'verify-backup|Verify a backup file' 'restore|Restore a backup to a fresh install' || break ;;
+    4) submenu 'Encrypted backups' 'backup|Create backup' 'backups|List backups' 'verify-backup|Verify a backup file' 'restore|Restore a backup to a fresh install' 'export|Create a migration bundle' 'import|Import a migration bundle' || break ;;
     0) break ;;
     *) printf 'Choose a listed number.\n' ;;
   esac

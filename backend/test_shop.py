@@ -580,7 +580,14 @@ class Sale(unittest.TestCase):
             # Unbinding clears a plan's interface mapping; re-binding restores it.
             post(admin,"/api/v1/admin/panel-unbind",panel=panel["id"],plan="wg")
             self.assertFalse(any(b["plan"]=="wg" for b in admin.get(endpoint).json()["bindings"]))
-            post(admin,bind_url,panel=panel["id"],plan="wg",tunnels=[7,9])
+            # The bulk editor applies a whole desired map in one request: bind, then
+            # unbind with an empty list, then restore — all validated in one session.
+            post(admin,"/api/v1/admin/panel-bindings",panel=panel["id"],bindings={"wg":[9]})
+            bnd=next(b for b in admin.get(endpoint).json()["bindings"] if b["plan"]=="wg")
+            self.assertEqual(__import__("json").loads(bnd["tunnels"]),[9])
+            post(admin,"/api/v1/admin/panel-bindings",panel=panel["id"],bindings={"wg":[]})
+            self.assertFalse(any(b["plan"]=="wg" for b in admin.get(endpoint).json()["bindings"]))
+            post(admin,"/api/v1/admin/panel-bindings",panel=panel["id"],bindings={"wg":[7,9]})
             free=dict(free,plan="wg")
             self.assertNotIn("wuo_local_test",admin.get(endpoint).text)
             order=post(user,"/api/v1/quotes",**dict(free,idem=secrets.token_hex(16)))

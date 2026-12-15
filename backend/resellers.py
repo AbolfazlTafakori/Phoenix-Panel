@@ -41,6 +41,19 @@ class Resellers:
             if limit == 0 and admin.get("users"):
                 raise ValueError("ادمین بالادست برای تعداد کاربر سقف دارد.")
 
+    @classmethod
+    def validate_all(cls, base, credentials, transport, requirements):
+        """Validate many (user_limit, tunnels) pairs in a single admin session."""
+        with cls(base, credentials, {}, transport=transport).session() as (client, admin):
+            client.get("admins").raise_for_status()
+            valid = {row["id"] for row in client.get("operator/servers").raise_for_status().json()}
+            ceiling = bool(admin.get("users"))
+            for limit, tunnels in requirements:
+                if not set(tunnels) <= valid:
+                    raise ValueError("این سرور در دسترسی ادمین نمایندگان نیست.")
+                if limit == 0 and ceiling:
+                    raise ValueError("ادمین بالادست برای تعداد کاربر سقف دارد.")
+
     def account(self, order):
         from naming import account_name
         # The order suffix separates multiple purchases by the same member.

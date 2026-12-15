@@ -884,28 +884,42 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
     const {bindings}=await api("admin/panels");
     const current={};plans.forEach(p=>{const b=bindings.find(x=>x.plan===p.id && x.panel===panel);current[p.id]=new Set((b?(b.tunnels?JSON.parse(b.tunnels):[b.tunnel]):[]).map(Number));});
     const fa=x=>String(x).replace(/\d/g,d=>"۰۱۲۳۴۵۶۷۸۹"[d]);
-    const typeTitle=p=>data.products.find(t=>t.kind==="type" && t.id===p.type_id)?.title || "";
+    // Group plans under their service type so each interface lists tidy categories.
+    const typeList=data.products.filter(t=>t.kind==="type");
+    const groups=[];
+    typeList.forEach(t=>{const ps=plans.filter(p=>p.type_id===t.id);if(ps.length)groups.push([t.title,t.id,ps]);});
+    const orphan=plans.filter(p=>!typeList.some(t=>t.id===p.type_id));
+    if(orphan.length)groups.push(["سایر","__other",orphan]);
     const section=s=>{
+      const sid=esc(String(s.id));
       const sel=plans.filter(p=>current[p.id].has(Number(s.id))).length;
-      const rows=plans.map(p=>`<label class="switchRow"><div><strong>${esc(p.title)}</strong><p>${esc(typeTitle(p))}</p></div><input type="checkbox" data-plan="${esc(p.id)}" data-tunnel="${esc(String(s.id))}" ${current[p.id].has(Number(s.id))?"checked":""}></label>`).join("");
+      const block=([title,tid,ps])=>{
+        const rows=ps.map(p=>`<label class="switchRow"><div><strong>${esc(p.title)}</strong></div><input type="checkbox" data-plan="${esc(p.id)}" data-tunnel="${sid}" ${current[p.id].has(Number(s.id))?"checked":""}></label>`).join("");
+        return `<div class="planGroup" data-type="${esc(tid)}"><div class="planGroupHead"><b>${esc(title)}</b>`+
+          `<button type="button" class="groupAll" data-type="${esc(tid)}">انتخاب همه</button></div>${rows}</div>`;};
       return `<details class="bindIface"><summary><span class="bindIfaceName"><i class="statIcon mini">${icon("server",17)}</i><b dir="ltr">${esc(s.name)}</b><span class="ifaceState ${s.status==="up"?"ok":""}">${esc(s.status)}</span></span>`+
         `<span class="bindIfaceRight"><span class="selCount">${fa(sel)} پلن</span><span class="bindEdit">ویرایش ${icon("chevron-down",16)}</span></span></summary>`+
-        `<div class="bindPlans"><div class="bindQuick"><button type="button" class="bindAll" data-tunnel="${esc(String(s.id))}">انتخاب همه</button><button type="button" class="bindNone" data-tunnel="${esc(String(s.id))}">پاک‌کردن همه</button></div>${rows}</div></details>`;};
+        `<div class="bindPlans"><div class="bindQuick"><button type="button" class="bindAll">انتخاب همه</button><button type="button" class="bindNone">پاک‌کردن همه</button></div>${groups.map(block).join("")}</div></details>`;};
     show("اتصال اینترفیس به پلن‌ها",form(`<p class="dim bindHint">هر اینترفیس را باز کنید و پلن‌هایی را که باید از آن سرویس بگیرند تیک بزنید؛ یک پلن می‌تواند روی چند اینترفیس باشد.</p><div class="bindSheet">`+servers.map(section).join("")+`</div>`));
     const sheet=document.querySelector("#pvOnline");
     const recount=()=>sheet.querySelectorAll(".bindIface").forEach(d=>{d.querySelector(".selCount").textContent=fa(d.querySelectorAll("input[data-plan]:checked").length)+" پلن";});
     sheet.addEventListener("change",e=>{if(e.target.matches("input[data-plan]"))recount();});
-    sheet.querySelectorAll(".bindAll,.bindNone").forEach(b=>b.addEventListener("click",()=>{const on=b.classList.contains("bindAll");b.closest(".bindIface").querySelectorAll("input[data-plan]").forEach(i=>{i.checked=on;});recount();}));
+    const setAll=(boxes,on)=>{boxes.forEach(i=>{i.checked=on;});recount();};
+    sheet.querySelectorAll(".bindAll,.bindNone").forEach(b=>b.addEventListener("click",()=>
+      setAll(b.closest(".bindIface").querySelectorAll("input[data-plan]"),b.classList.contains("bindAll"))));
+    sheet.querySelectorAll(".groupAll").forEach(b=>b.addEventListener("click",()=>{
+      const boxes=[...b.closest(".planGroup").querySelectorAll("input[data-plan]")];
+      setAll(boxes,!boxes.every(i=>i.checked));}));
     bindModal(async ()=>{
       const dlg=document.querySelector("#pvOnline");
       const desired={};plans.forEach(p=>desired[p.id]=new Set());
       dlg.querySelectorAll("input[type=checkbox][data-plan]").forEach(b=>{if(b.checked)desired[b.dataset.plan].add(Number(b.dataset.tunnel));});
+      const payload={};
       for(const p of plans){
         const want=[...desired[p.id]].sort((a,b)=>a-b),have=[...current[p.id]].sort((a,b)=>a-b);
-        if(JSON.stringify(want)===JSON.stringify(have))continue;
-        if(want.length)await api("admin/panel-binding",{panel,plan:p.id,tunnels:want});
-        else await api("admin/panel-unbind",{panel,plan:p.id});
+        if(JSON.stringify(want)!==JSON.stringify(have))payload[p.id]=want;
       }
+      if(Object.keys(payload).length)await api("admin/panel-bindings",{panel,bindings:payload});
       location.reload();
     });
   };

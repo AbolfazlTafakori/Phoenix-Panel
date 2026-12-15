@@ -248,3 +248,44 @@ def unbind_plan(d: Unbind, request: Request):
         c.execute("DELETE FROM wui_plan WHERE plan=? AND panel=?", (d.plan, d.panel))
         audit(c, uid, "wui-unbind", d.plan)
     return {"ok": True}
+
+
+class BulkBinding(Input):
+    panel: str
+    bindings: dict[str, list[int]]
+
+
+@router.post("/admin/panel-bindings")
+def bind_plans(d: BulkBinding, request: Request):
+    with conn() as c:
+        actor(c, request, True)
+        client = client_for(c, d.panel)
+    available = {r["id"] for r in discover(client)}
+    desired = {}
+    for plan_id, tunnels in d.bindings.items():
+        ts = sorted({int(t) for t in tunnels})
+        check(all(t > 0 and t in available for t in ts),
+              "همهٔ سرورهای انتخابی باید در دسترسی اپراتور باشند.")
+        desired[plan_id] = ts
+    with conn(True) as c:
+        uid = actor(c, request, True, True)
+        requirements = []
+        for plan_id, ts in desired.items():
+            if ts and resource(c, "plan", plan_id)["category"] == "panel":
+                requirements.append((resource(c, "plan", plan_id).get("user_limit", 0), ts))
+        if requirements:
+            check(client.admin, "ابتدا دسترسی نمایندگان را تنظیم کنید.")
+            try:
+                Resellers.validate_all(client.base.removesuffix("/api/"), client.admin,
+                                       client.transport, requirements)
+            except (ValueError, httpx.HTTPError):
+                check(False, "دسترسی نمایندگان، سرورهای انتخابی یا سقف کاربر ادمین سازگار نیست.")
+        for plan_id, ts in desired.items():
+            if ts:
+                c.execute("""INSERT INTO wui_plan VALUES(?,?,?,?) ON CONFLICT(plan) DO UPDATE SET
+                          panel=excluded.panel,tunnel=excluded.tunnel,tunnels=excluded.tunnels""",
+                          (plan_id, d.panel, ts[0], json.dumps(ts)))
+            else:
+                c.execute("DELETE FROM wui_plan WHERE plan=? AND panel=?", (plan_id, d.panel))
+        audit(c, uid, "wui-bind-bulk", d.panel)
+    return {"ok": True}

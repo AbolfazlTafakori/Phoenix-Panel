@@ -102,10 +102,10 @@ def save():
 MIGRATION_KEYS = ("PV_KEY", "PV_BACKUP_KEY", "PV_BOT_KEY")
 
 
-def export_bundle():
-    """One self-contained migration file: the encrypted data backup plus the
-    crypto keys a new server needs to decrypt it. Carries NO database or network
-    settings — those belong to the fresh install. Treat the file as a secret."""
+def bundle_bytes():
+    """The migration bundle as bytes: the encrypted data backup plus the crypto
+    keys a new server needs to decrypt it. Carries NO database or network
+    settings — those belong to the fresh install. Treat the bytes as a secret."""
     import io, tarfile
 
     blob = dump()
@@ -117,11 +117,17 @@ def export_bundle():
             info = tarfile.TarInfo(name)
             info.size, info.mode = len(data), 0o600
             tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def export_bundle():
+    """Write the migration bundle to a file for the CLI; treat it as a secret."""
+    data = bundle_bytes()
     folder = Path(os.getenv("PV_BACKUPS", "backups"))
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = folder / ("phoenix-migration-" + str(int(time.time())) + ".tgz")
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
-        f.write(buf.getvalue())
+        f.write(data)
         f.flush()
         os.fsync(f.fileno())
     return path

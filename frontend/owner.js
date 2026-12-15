@@ -1034,7 +1034,12 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
           btn("ownerPage","مدیریت پنل‌های تأمین‌کننده","server","sm","panels"),
         ),
       backup: () =>
-        '<div class="two">'+widget("نسخهٔ رمزدار سرور",op.backup?"کلید پشتیبان تنظیم شده است.":"کلید پشتیبان تنظیم نشده است.")+
+        '<div class="two">'+widget("نسخهٔ رمزدار سرور",op.backup
+          ? '<p class="dim" style="margin:0 0 11px">کلید پشتیبان تنظیم شده است. همین‌جا دانلود کن؛ نیازی به ترمینال نیست.</p>'
+            +'<div class="actions"><a class="btn primary sm" href="/api/v1/admin/backup/download">'+icon("download",17)+'دانلود بکاپ کامل</a>'
+            +'<a class="btn sm" href="/api/v1/admin/backup/migration">'+icon("download",17)+'بستهٔ مهاجرت</a></div>'
+            +'<p class="dim" style="margin:11px 0 0">«بستهٔ مهاجرت» شاملِ کلیدهای رمز است؛ محرمانه نگه‌دار. بازگردانی روی سرور جدید با دستور <bdi dir="ltr" class="mono">phoenix-verify import</bdi>.</p>'
+          : "کلید پشتیبان تنظیم نشده است.")+
         widget("انتقال داده‌ها",'<div class="actions"><a href="/api/v1/admin/people?download=true">کاربران CSV</a><a href="/api/v1/admin/report?download=true&days=30">گزارش فروش CSV</a></div>')+"</div>"+
         widget("نقاط بازیابی",list(op.jobs.filter(j=>j.kind==="backup"),j=>card(j.state,date(j.due)+" · "+esc(j.result || ""))),op.backup?btn("runBackup","ساخت نقطه بازیابی","plus","sm accent"):"")+
         widget("زمان‌بندی",op.slots.map(date).join(" · ") || "خاموش",btn("schedule","زمان‌بندی","calendar-clock","sm"))+

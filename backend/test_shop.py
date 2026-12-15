@@ -373,6 +373,15 @@ class Sale(unittest.TestCase):
             1,
         )
         check.close()
+        # Owner can download a full backup and a migration bundle from the panel.
+        got = admin.get("/api/v1/admin/backup/download")
+        self.assertEqual(got.status_code, 200)
+        self.assertEqual(set(archive.read(got.content)), set(archive.tables))
+        mig = admin.get("/api/v1/admin/backup/migration")
+        self.assertEqual(mig.status_code, 200)
+        import tarfile as _tf, io as _io
+        with _tf.open(fileobj=_io.BytesIO(mig.content)) as tar:
+            self.assertEqual(set(tar.getnames()), {"backup.pv", "keys.env"})
         preview = "/api/v1/admin/receipts/preview"
         cleanup = "/api/v1/admin/receipts/cleanup"
         self.assertEqual(post(admin, preview, days=365)["count"], 0)

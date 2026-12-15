@@ -250,3 +250,27 @@ def backup(request: Request):
         )
         audit(c, uid, "backup", id)
         return {"id": id}
+
+
+@router.get("/admin/backup/download")
+def backup_download(request: Request):
+    import archive
+
+    with conn() as c:
+        actor(c, request, True)
+        check(os.getenv("PV_BACKUP_KEY"), "کلید پشتیبان تنظیم نشده است.")
+    blob = archive.dump()
+    return Response(blob, media_type="application/octet-stream", headers={
+        "Content-Disposition": f'attachment; filename="phoenix-backup-{int(now())}.pv"'})
+
+
+@router.get("/admin/backup/migration")
+def backup_migration(request: Request):
+    import archive
+
+    with conn() as c:
+        actor(c, request, True)
+        check(os.getenv("PV_BACKUP_KEY"), "کلید پشتیبان تنظیم نشده است.")
+    data = archive.bundle_bytes()
+    return Response(data, media_type="application/gzip", headers={
+        "Content-Disposition": f'attachment; filename="phoenix-migration-{int(now())}.tgz"'})

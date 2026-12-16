@@ -567,7 +567,7 @@ const statusTag = (s, person = false) =>
 const by = (list, k) => list.find((x) => x.id === k),
   dayLeft = (s) => s.end === 0 ? Infinity : Math.max(0, Math.ceil((s.end - now()) / DAY)),
   active = (s) =>
-    s.status === "active" && dayLeft(s) > 0 && s.totalGb > s.usedGb;
+    s.status === "active" && dayLeft(s) > 0 && (s.unlimited || s.totalGb > s.usedGb);
 const account = (k) => by(db.users, k),
   service = (k) => by(db.services, k),
   transaction = (k) => by(db.tx, k);
@@ -889,14 +889,14 @@ function pvServices() {
      ? `<div class="pvItems">${sorted
          .slice(5 * pvPage, 5 * pvPage + 5)
          .map((s) => {
-           const used = Math.min(Math.round((100 * s.usedGb) / s.totalGb), 100),
+           const used = s.unlimited ? 0 : Math.min(Math.round((100 * s.usedGb) / s.totalGb), 100),
              left = dayLeft(s),
              soon = closeToEnd(s);
            return `<button class="pvItem" data-a="pvService" data-id="${esc(s.id)}">
  <span class="pvItemName">${pvPict(s.kind === "config" ? "network" : "server", s.kind === "config" ? "sky" : "lilac")}<span><b>${esc(s.name)}</b>${mono(s.id)}</span></span>
  <span class="deskType"><small>نوع سرویس</small><b>${kinds[s.kind]}</b></span>
- <span class="pvUsage ${used >= 80 ? "gold" : "sky"}"><small>مصرف <bdi dir="ltr">${n(s.usedGb)} / ${n(s.totalGb)} GB</bdi></small><i><em style="width:${used}%"></em></i></span>
- <span class="deskLeft"><small>حجم باقی‌مانده</small><bdi dir="ltr">${n(Math.max(0, s.totalGb - s.usedGb))} GB</bdi></span>
+ <span class="pvUsage ${used >= 80 ? "gold" : "sky"}"><small>مصرف ${s.unlimited ? "نامحدود" : `<bdi dir="ltr">${n(s.usedGb)} / ${n(s.totalGb)} GB</bdi>`}</small><i><em style="width:${s.unlimited ? 100 : used}%"></em></i></span>
+ <span class="deskLeft"><small>حجم باقی‌مانده</small>${s.unlimited ? "نامحدود" : `<bdi dir="ltr">${n(Math.max(0, s.totalGb - s.usedGb))} GB</bdi>`}</span>
  <span class="pvExpiry ${!active(s) ? "expired" : soon ? "attention" : ""}"><b>${active(s) ? (s.end ? n(left) + " روز مانده" : "زمان نامحدود") : (s.status==="suspended"?"معلق":"پایان اعتبار")}</b><small>${s.end ? dayFormat(s.end, { day: "numeric", month: "long", year: "numeric" }) : ""}</small></span>
  <span class="deskDetails">جزئیات ${icon("chevron-left", 16)}</span></button>`;
          })

@@ -76,7 +76,20 @@ def notify(c, uid, message):
     if user:
         c.execute(
             "INSERT INTO jobs(id,kind,body,due) VALUES(?,?,?,?)",
-            (id, "alert", json.dumps(user), now()),
+            (id, "alert", json.dumps(dict(user, body=message)), now()),
+        )
+
+
+WAITING = "📦 سفارش پرداخت‌شده منتظر تحویل شماست: {}"
+
+
+def tell_owner(c, message):
+    """A Telegram message to the owner through the sales bot, when one is connected."""
+    bot = c.execute("SELECT identity FROM bots WHERE kind='sales'").fetchone()
+    if bot and bot["identity"]:
+        c.execute(
+            "INSERT INTO jobs(id,kind,body,due) VALUES(?,?,?,?)",
+            ("owner/" + key(), "owner", json.dumps({"bot": bot["identity"], "body": message}), now()),
         )
 
 
@@ -468,110 +481,116 @@ def prepare_plan(c, uid, plan, service=None, manual=False):
 @router.post("/quotes")
 def quote(d: Quote, request: Request):
     with conn(True) as c:
-        uid = actor(c, request, write=True)
-        fingerprint = hashlib.sha256(d.model_dump_json().encode()).hexdigest()
-        expire(c)
-        previous = c.execute(
-            "SELECT * FROM sale WHERE uid=? AND idem=?", (uid, d.idem)
-        ).fetchone()
-        if previous:
-            check(previous["request_hash"] == fingerprint)
-            return output(previous)
-        check(settings(c).get("sales", True), "فروش متوقف است.")
-        plan = resource(c, "plan", d.plan)
-        prepare_plan(c, uid, plan, d.service)
-        check(d.rules == plan["rules"])
-        discount = 0
-        if d.coupon:
-            c.execute(
-                "SELECT id FROM resource WHERE kind='coupon' AND id=?" + lock,
-                (d.coupon,),
-            ).fetchone()
-            code = resource(c, "coupon", d.coupon)
-            used = c.execute(
-                "SELECT count(*) FROM sale WHERE coupon=? AND state IN ('quoted','pending_review','approved','revoked')",
-                (d.coupon,),
-            ).fetchone()[0]
-            check(used < code["limit"], "ظرفیت تخفیف تمام شده است.")
-            discount = (plan["price"] * code["percent"] + 50) // 100
-        base = plan["price"] - discount
-        total = base
-        snap = {"plan": plan, "discount": discount, "base": base}
-        state = "approved" if not base or d.method == "wallet" else "quoted"
-        unique = settings(c).get("unique_price", True)
-        id = key()
-        if state == "quoted" and d.method == "gateway":
-            import resid, httpx
-            check(resid.configured(), "درگاه پرداخت تنظیم نشده است.", 503)
-            try:
-                link = resid.create_payment(
-                    base * 10, id, os.environ.get("PV_ORIGIN", "") + "/#orders",
-                    customer_ref=uid)
-            except httpx.HTTPError:
-                check(False, "اتصال به درگاه پرداخت ناموفق بود.", 502)
-            snap["gateway"] = {
-                "provider": "resid", "payment_link_id": link["id"], "url": link["url"],
-                "total_rial": int(link["total_amount_rial"])}
-        elif state == "quoted":
-            dest = resource(c, d.method, d.destination)
-            snap["destination"] = dest
-            if d.method == "card" and unique:
-                if pg:
-                    c.execute("SELECT pg_advisory_xact_lock(70214)")
-                taken = {
-                    r[0]
-                    for r in c.execute(
-                        "SELECT amount FROM sale WHERE method='card' AND state IN ('quoted','pending_review') AND amount BETWEEN ? AND ?",
-                        (base + 1, base + 999),
-                    )
-                }
-                start = extra()
-                total = next(
-                    (
-                        base + 1 + (start + i - 1) % 999
-                        for i in range(999)
-                        if base + 1 + (start + i - 1) % 999 not in taken
-                    ),
-                    None,
-                )
-                check(total, "مبلغ آزاد وجود ندارد.")
-            elif d.method == "crypto":
-                snap["units"] = str(
-                    (Decimal(base) / dest["price"]).quantize(
-                        Decimal(1).scaleb(-dest["precision"]), rounding=ROUND_UP
-                    )
-                )
-        if state == "approved":
-            if total:
-                wallet(c, uid, -total, "purchase/" + id, uid, "خرید")
-            notify(c, uid, "خرید ثبت شد و در انتظار تحویل است.")
-        row = c.execute(
-            """INSERT INTO sale(id,uid,requested,snapshot,amount,coupon,expires,method,state,created,paid,request_hash,idem,unique_price)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *""",
-            (
-                id,
-                uid,
-                d.service,
-                json.dumps(snap),
-                total,
-                d.coupon,
-                now() + 900,
-                d.method,
-                state,
-                now(),
-                now() if state == "approved" else None,
-                fingerprint,
-                d.idem,
-                int(unique),
-            ),
-        ).fetchone()
-        if state == "approved":
-            from stock import allocate
+        return place(c, actor(c, request, write=True), d)
 
-            if allocate(c, id):
-                row = c.execute("SELECT * FROM sale WHERE id=?", (id,)).fetchone()
-        audit(c, uid, state, id)
-        return output(row)
+
+def place(c, uid, d):
+    """One order, for the site and the sales bot alike."""
+    fingerprint = hashlib.sha256(d.model_dump_json().encode()).hexdigest()
+    expire(c)
+    previous = c.execute(
+        "SELECT * FROM sale WHERE uid=? AND idem=?", (uid, d.idem)
+    ).fetchone()
+    if previous:
+        check(previous["request_hash"] == fingerprint)
+        return output(previous)
+    check(settings(c).get("sales", True), "فروش متوقف است.")
+    plan = resource(c, "plan", d.plan)
+    prepare_plan(c, uid, plan, d.service)
+    check(d.rules == plan["rules"])
+    discount = 0
+    if d.coupon:
+        c.execute(
+            "SELECT id FROM resource WHERE kind='coupon' AND id=?" + lock,
+            (d.coupon,),
+        ).fetchone()
+        code = resource(c, "coupon", d.coupon)
+        used = c.execute(
+            "SELECT count(*) FROM sale WHERE coupon=? AND state IN ('quoted','pending_review','approved','revoked')",
+            (d.coupon,),
+        ).fetchone()[0]
+        check(used < code["limit"], "ظرفیت تخفیف تمام شده است.")
+        discount = (plan["price"] * code["percent"] + 50) // 100
+    base = plan["price"] - discount
+    total = base
+    snap = {"plan": plan, "discount": discount, "base": base}
+    state = "approved" if not base or d.method == "wallet" else "quoted"
+    unique = settings(c).get("unique_price", True)
+    id = key()
+    if state == "quoted" and d.method == "gateway":
+        import resid, httpx
+        check(resid.configured(), "درگاه پرداخت تنظیم نشده است.", 503)
+        try:
+            link = resid.create_payment(
+                base * 10, id, os.environ.get("PV_ORIGIN", "") + "/#orders",
+                customer_ref=uid)
+        except httpx.HTTPError:
+            check(False, "اتصال به درگاه پرداخت ناموفق بود.", 502)
+        snap["gateway"] = {
+            "provider": "resid", "payment_link_id": link["id"], "url": link["url"],
+            "total_rial": int(link["total_amount_rial"])}
+    elif state == "quoted":
+        dest = resource(c, d.method, d.destination)
+        snap["destination"] = dest
+        if d.method == "card" and unique:
+            if pg:
+                c.execute("SELECT pg_advisory_xact_lock(70214)")
+            taken = {
+                r[0]
+                for r in c.execute(
+                    "SELECT amount FROM sale WHERE method='card' AND state IN ('quoted','pending_review') AND amount BETWEEN ? AND ?",
+                    (base + 1, base + 999),
+                )
+            }
+            start = extra()
+            total = next(
+                (
+                    base + 1 + (start + i - 1) % 999
+                    for i in range(999)
+                    if base + 1 + (start + i - 1) % 999 not in taken
+                ),
+                None,
+            )
+            check(total, "مبلغ آزاد وجود ندارد.")
+        elif d.method == "crypto":
+            snap["units"] = str(
+                (Decimal(base) / dest["price"]).quantize(
+                    Decimal(1).scaleb(-dest["precision"]), rounding=ROUND_UP
+                )
+            )
+    if state == "approved":
+        if total:
+            wallet(c, uid, -total, "purchase/" + id, uid, "خرید")
+        notify(c, uid, "خرید ثبت شد و در انتظار تحویل است.")
+    row = c.execute(
+        """INSERT INTO sale(id,uid,requested,snapshot,amount,coupon,expires,method,state,created,paid,request_hash,idem,unique_price)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *""",
+        (
+            id,
+            uid,
+            d.service,
+            json.dumps(snap),
+            total,
+            d.coupon,
+            now() + 900,
+            d.method,
+            state,
+            now(),
+            now() if state == "approved" else None,
+            fingerprint,
+            d.idem,
+            int(unique),
+        ),
+    ).fetchone()
+    if state == "approved":
+        from stock import allocate
+
+        if allocate(c, id):
+            row = c.execute("SELECT * FROM sale WHERE id=?", (id,)).fetchone()
+        else:
+            tell_owner(c, WAITING.format(id))
+    audit(c, uid, state, id)
+    return output(row)
 
 
 @router.post("/admin/provision")
@@ -724,52 +743,60 @@ def proof(
     data = image_bytes(file) if file else None
     with conn(True) as c:
         uid = actor(c, request, write=True)
-        row = c.execute(
-            "SELECT * FROM sale WHERE uid=? AND id=?" + lock, (uid, id)
+        check(len(last4) == 4 and last4.isascii() and last4.isdigit() or not last4)
+        return record_proof(c, uid, id, tracking, last4, data, True)
+
+
+def record_proof(c, uid, id, tracking, last4, data, strict=False):
+    """A receipt or transaction id for an order. The bot takes a card receipt without
+    the last four digits; the picture is what gets reviewed."""
+    row = c.execute(
+        "SELECT * FROM sale WHERE uid=? AND id=?" + lock, (uid, id)
+    ).fetchone()
+    check(row and row["state"] in ("quoted", "expired") and tracking.strip())
+    card = row["method"] == "card"
+    check((card and data and (last4 or not strict)) or (not card and not last4))
+    check(not data or not c.execute(
+        "SELECT 1 FROM proof WHERE checksum=?", (hashlib.sha256(data).hexdigest(),)).fetchone(),
+        "این رسید قبلاً ثبت شده است.")
+    c.execute(
+        "INSERT INTO proof VALUES(?,?,?,?,?)",
+        (
+            id,
+            tracking.strip(),
+            last4,
+            data,
+            hashlib.sha256(data).hexdigest() if data else None,
+        ),
+    )
+    late = row["expires"] <= now()
+    snap = json.loads(row["snapshot"])
+
+    def unchanged(kind, item):
+        item_row = c.execute(
+            "SELECT body FROM resource WHERE kind=? AND id=? AND enabled=1",
+            (kind, item["id"]),
         ).fetchone()
-        check(row and row["state"] in ("quoted", "expired") and tracking.strip())
-        card = row["method"] == "card"
-        check(
-            (card and data and len(last4) == 4 and last4.isascii() and last4.isdigit())
-            or (not card and not last4)
-        )
-        c.execute(
-            "INSERT INTO proof VALUES(?,?,?,?,?)",
-            (
-                id,
-                tracking.strip(),
-                last4,
-                data,
-                hashlib.sha256(data).hexdigest() if data else None,
-            ),
-        )
-        late = row["expires"] <= now()
-        snap = json.loads(row["snapshot"])
+        return item_row and json.loads(item_row[0]) == item
 
-        def unchanged(kind, item):
-            item_row = c.execute(
-                "SELECT body FROM resource WHERE kind=? AND id=? AND enabled=1",
-                (kind, item["id"]),
-            ).fetchone()
-            return item_row and json.loads(item_row[0]) == item
+    changed = not (
+        settings(c).get("sales", True)
+        and unchanged("plan", snap["plan"])
+        and unchanged(row["method"], snap["destination"])
+    )
+    if changed or late:
+        c.execute("UPDATE sale SET review_required=1 WHERE id=?", (id,))
+    c.execute(
+        "UPDATE sale SET state='pending_review',reason=?,late=? WHERE id=?",
+        ("تطبیق واریز دیرهنگام" if late else None, int(late), id),
+    )
+    if row["method"] == "crypto" and not late and not changed:
+        from integrations import queue
 
-        changed = not (
-            settings(c).get("sales", True)
-            and unchanged("plan", snap["plan"])
-            and unchanged(row["method"], snap["destination"])
-        )
-        if changed or late:
-            c.execute("UPDATE sale SET review_required=1 WHERE id=?", (id,))
-        c.execute(
-            "UPDATE sale SET state='pending_review',reason=?,late=? WHERE id=?",
-            ("تطبیق واریز دیرهنگام" if late else None, int(late), id),
-        )
-        if row["method"] == "crypto" and not late and not changed:
-            from integrations import queue
-
-            queue(c, "observer", id)
-        audit(c, uid, "proof", id)
-        return {"late": late}
+        queue(c, "observer", id)
+    audit(c, uid, "proof", id)
+    tell_owner(c, f"🧾 رسید تازه برای بررسی: {snap['plan']['title']} · {row['amount']:,} تومان")
+    return {"late": late}
 
 
 @router.get("/proof/{id}")

@@ -6,7 +6,7 @@ from decimal import Decimal
 from importlib.metadata import entry_points
 from database import conn
 from providers import Transfer, matches
-from shop import audit, check, compatible, deliver, lock, notify, now, settings
+from shop import audit, check, compatible, deliver, lock, notify, now, settings, tell_owner, WAITING
 
 
 def configured(kind):
@@ -98,7 +98,8 @@ def payment(job):
         notify(c, r["uid"], "پرداخت پس از تطبیق تراکنش تأیید شد.")
         from stock import allocate
 
-        allocate(c, id)
+        if not allocate(c, id):
+            tell_owner(c, WAITING.format(id))
     return "done"
 
 
@@ -207,8 +208,10 @@ def fulfill(job):
         return "done"
     except Exception:
         with conn(True) as c:
-            c.execute(
+            stuck = c.execute(
                 "UPDATE sale SET delivery='needs_review' WHERE id=? AND delivery='processing' AND EXISTS (SELECT id FROM jobs WHERE id=? AND lease=?)",
                 (id, job["id"], job["lease"]),
-            )
+            ).rowcount
+            if stuck:
+                tell_owner(c, f"⚠️ ساخت خودکار سفارش {id} ناموفق بود؛ در مرکز مالی بررسی کنید.")
         return "review"

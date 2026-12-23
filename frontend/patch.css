@@ -261,3 +261,7 @@ body.is-admin .ops .opsMain[data-section=services] .tableWrap :is(td,th) {paddin
 .backupWhen {display:grid;gap:3px;min-width:0}
 .backupWhen small {color:var(--dim);font-size:12px}
 @media(max-width:760px){.backupList {max-height:none}.backupList li {grid-template-columns:1fr auto}.backupList .actions {grid-column:1/-1;display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.backupList .btn {width:100%;min-width:0;padding-inline:6px}}
+
+/* Bot setup */
+.botSteps {margin:0;padding:12px 32px 12px 14px;border:1px solid var(--pvLine);border-radius:12px;color:var(--pvDim);font-size:13px;line-height:2}
+.tgMode::after {content:none !important}

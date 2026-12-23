@@ -150,7 +150,7 @@ class TestGate(unittest.TestCase):
                 PV_BOT_KEY=Fernet.generate_key().decode(),
                 PV_VERIFY_BOTS="yes",
             ),
-            patch("bots.Bot.call", return_value=True) as calls,
+            patch("bots.Bot.call", side_effect=lambda method, **f: {"entities": []} if method == "sendMessage" else {"stickers": []} if method == "getStickerSet" else True) as calls,
             patch(
                 "bots.Bot.identify", return_value={"id": 123, "username": "ExampleBot"}
             ),
@@ -161,7 +161,9 @@ class TestGate(unittest.TestCase):
             self.assertEqual(
                 self.admin.post("/api/v1/admin/bots", json=data).status_code, 200
             )
-            calls.assert_called_once_with("setWebhook", url="https://testserver/bot/sales", secret_token=hook, allowed_updates='["message"]')
+            calls.assert_any_call("setWebhook", url="https://testserver/bot/sales", secret_token=hook, allowed_updates='["message","callback_query"]')
+            self.assertEqual([x.args[0] for x in calls.call_args_list], ["setWebhook", "setMyCommands", "getStickerSet", "getStickerSet", "sendMessage"])
+            self.assertEqual(calls.call_args.kwargs["chat_id"], 901)
             result = self.admin.get("/api/v1/admin/bots")
             self.assertNotIn(raw, result.text)
             self.assertNotIn(hook, result.text)
@@ -176,6 +178,251 @@ class TestGate(unittest.TestCase):
                 self.assertEqual(
                     self.admin.post("/api/v1/admin/bots", json=data).status_code, 409
                 )
+
+    def test_bot_setup_without_hook(self):
+        """The owner gives a token and a number; the rest is made here."""
+        from cryptography.fernet import Fernet
+        from telegram import Unavailable
+
+        def clean():
+            with gate.conn(True) as c:
+                c.execute("DELETE FROM bots")
+
+        self.addCleanup(clean)
+        self.enter()
+        sent = []
+
+        def call(bot, method, **fields):
+            sent.append((method, fields))
+            if method == "sendMessage":
+                raise Unavailable()
+            return True
+
+        data = dict(kind="sales", owner_id="901", token="1:" + secrets.token_urlsafe(24))
+        with (
+            patch.dict(os.environ, PV_BOT_KEY=Fernet.generate_key().decode(), PV_VERIFY_BOTS="yes"),
+            patch("bots.Bot.call", call),
+            patch("bots.Bot.identify", return_value={"id": 123, "username": "ExampleBot"}),
+        ):
+            post = lambda **x: self.admin.post("/api/v1/admin/bots", json=dict(data, **x))
+            self.assertEqual(post(owner_id="123").status_code, 409)
+            saved = post()
+            self.assertEqual(saved.json(), {"ok": True, "username": "ExampleBot", "reached": False, "premium": False})
+            made = next(f["secret_token"] for m, f in sent if m == "setWebhook")
+            self.assertGreaterEqual(len(made), 32)
+            self.secret = {"x-telegram-bot-api-secret-token": made}
+            self.assertIn("رسید", self.send(self.update("/start", peer=901)).json()["text"])
+            version = lambda: self.admin.get("/api/v1/admin/bots").json()["sales"]["version"]
+
+            # The saved token is enough to try again, now with Premium on the owner's side.
+            def premium(bot, method, **fields):
+                sent.append((method, fields))
+                if method == "getStickerSet":
+                    return {"stickers": [{"emoji": "🌐", "custom_emoji_id": "77"}, {"emoji": "✅", "custom_emoji_id": "78"}]}
+                return {"entities": [{"type": "custom_emoji"}]} if method == "sendMessage" else True
+
+            with patch("bots.Bot.call", premium):
+                again = post(token="", version=version(), pack="https://t.me/addemoji/Mine").json()
+            self.assertEqual((again["reached"], again["premium"]), (True, True))
+            self.assertIn("Mine", [f.get("name") for m, f in sent if m == "getStickerSet"])
+            self.secret = {"x-telegram-bot-api-secret-token": [f for m, f in sent if m == "setWebhook"][-1]["secret_token"]}
+            site = self.send(self.update("/start", peer=901)).json()["reply_markup"]["inline_keyboard"][0][1]
+            self.assertEqual((site["icon_custom_emoji_id"], site["text"]), ("77", "پنل مدیریت"))
+            self.assertEqual(post(token="", version=version(), disconnect=True).status_code, 200)
+            self.assertEqual(sent[-1][0], "deleteWebhook")
+            self.assertEqual(self.send(self.update("/start", peer=901)).status_code, 403)
+
+    def test_bot_menu_and_messages(self):
+        import io
+        import json
+        import worker
+        from PIL import Image
+        from cryptography.fernet import Fernet
+        from telegram import Refused
+
+        def clean():
+            with gate.conn(True) as c:
+                for table in ("provider_service", "proof", "ledger", "sale", "service", "resource", "jobs", "bots"):
+                    c.execute("DELETE FROM " + table)
+
+        self.addCleanup(clean)
+        self.enter()
+        plan = lambda **x: json.dumps(dict(dict(category="config", days=30, gb=50, price=120000, type_id="t", rules="قوانین <تست>"), **x))
+        with patch.dict(os.environ, PV_KEY=Fernet.generate_key().decode()):
+            with gate.conn(True) as c:
+                c.execute("DELETE FROM resource")
+                c.execute("DELETE FROM jobs")
+                c.execute("INSERT INTO bots(kind,identity,owner_id,version) VALUES('sales',?,'901','1') ON CONFLICT(kind) DO UPDATE SET identity=excluded.identity,owner_id='901'",
+                          (os.environ["PV_BOT_NAME"],))
+                c.execute("UPDATE member SET peer='123',bot=?,linkedAt=1,alerts=0 WHERE id=?", (os.environ["PV_BOT_NAME"], self.key))
+                for kind, id, body, on in [
+                    ("type", "t", json.dumps(dict(title="اکونومی", category="config")), 1),
+                    ("type", "off", json.dumps(dict(title="خاموش", category="config")), 0),
+                    ("plan", "a", plan(title="پنجاه"), 1), ("plan", "b", plan(title="پنهان", type_id="off"), 1),
+                    ("plan", "z", plan(title="بسته"), 0),
+                    ("plan", "p", plan(title="یک ترا", category="panel", type_id="", gb=1024), 1)]:
+                    c.execute("INSERT INTO resource VALUES(?,?,?,?)", (kind, id, json.dumps(dict(json.loads(body), id=id)), on))
+                add = "INSERT INTO service(id,uid,kind,title,credential,ends,capacity,used,archived) VALUES(?,?,'config',?,'secret-link',?,?,?,?)"
+                now = gate.now()
+                c.execute(add, ("s1", self.key, "گوشی", now + 5 * 86400, 50 * 10**9, 125 * 10**8, 0))
+                c.execute(add, ("s2", self.key, "نامحدود", 0, 0, 3 * 10**9, 0))
+                c.execute(add, ("s3", self.key, "قدیمی", now - 5, 10**9, 0, 0))
+                c.execute(add, ("s4", self.key, "بایگانی", 0, 0, 0, 1))
+                c.execute("INSERT INTO sale(id,uid,service_id,method,amount,snapshot,state,delivery,created,expires,idem,request_hash) VALUES('o',?,'s1','wallet',120000,?,'approved','delivered',?,0,'i','h')",
+                          (self.key, json.dumps({"plan": dict(json.loads(plan(title="پنجاه")), id="a")}), now - 3 * 86400))
+                c.execute("UPDATE member SET balance=130000 WHERE id=?", (self.key,))
+                for kind, id, body in [("card", "k", dict(title="ملت", destination="6104330000000000")),
+                                       ("crypto", "u", dict(title="تتر", destination="Taddress", network="TRC20", price=60000, precision=2))]:
+                    c.execute("INSERT INTO resource VALUES(?,?,?,1)", (kind, id, json.dumps(dict(body, id=id))))
+            pages = []
+
+            def see(answer):
+                out = answer.json()
+                pages.append(out)
+                return out
+
+            def press(action, peer=123):
+                body = self.update(peer=peer)
+                msg = body.pop("message")
+                body["callback_query"] = {"id": "1", "from": msg["from"], "data": action,
+                                          "message": {"message_id": 5, "chat": msg["chat"]}}
+                return self.send(body)
+
+            def tap(out, label):
+                found = [b for row in out["reply_markup"]["inline_keyboard"] for b in row if label in b["text"]]
+                self.assertTrue(found, (label, out))
+                return see(press(found[0]["callback_data"]))
+
+            flat = lambda out: [b["text"] for row in out["reply_markup"]["inline_keyboard"] for b in row]
+            say = lambda text: see(self.send(self.update(text)))
+            count = lambda: gate_count("SELECT count(*) FROM sale")
+
+            def gate_count(query):
+                with gate.conn() as c:
+                    return c.execute(query).fetchone()[0]
+
+            with patch("bots.valid_hook", return_value=True), patch("bots.client") as client:
+                menu = say("/start")
+                self.assertEqual(menu["method"], "sendMessage")
+                self.assertIn("۲</b> از ۳", menu["text"])
+                mine = tap(menu, "سرویس‌های من")
+                self.assertEqual((mine["method"], mine["message_id"]), ("editMessageText", 5))
+                client.return_value.call.assert_called_with("answerCallbackQuery", callback_query_id="1")
+                self.assertNotIn("بایگانی", str(mine))
+                one = tap(mine, "گوشی")
+                for part in ("🟢 فعال", "۱۲٫۵ گیگابایت", "▰▰▱", "۲۵٪", "۵ روز مانده"):
+                    self.assertIn(part, one["text"])
+                self.assertNotIn("secret-link", str(one))
+                self.assertIn("خاموش", str(tap(one, "هشدار")))
+
+                # Renewal offers its own type only, and paying twice is one order.
+                choices = tap(one, "تمدید")
+                self.assertEqual([x for x in flat(choices) if "تومان" in x], ["⭐ پلن فعلی · پنجاه · ۱۲۰٬۰۰۰ تومان"])
+                page = tap(choices, "پنجاه")
+                sure = tap(page, "کیف پول")
+                self.assertEqual(count(), 1)
+                paid = tap(sure, "بله")
+                self.assertIn("پرداخت شد", paid["text"])
+                tap(sure, "بله")
+                self.assertEqual(count(), 2)
+                self.assertEqual(gate_count("SELECT balance FROM member WHERE role='user'"), 10000)
+                self.assertEqual(gate_count("SELECT requested FROM sale WHERE method='wallet' AND idem<>'i'"), "s1")
+
+                # A new purchase by card, its receipt sent as a photo.
+                kinds = tap(menu, "خرید")
+                self.assertEqual(flat(kinds), ["💎 اکونومی", "💎 پنل نمایندگی", "🏠 منوی اصلی"])
+                self.assertIn("۱ ترابایت", tap(kinds, "پنل")["text"])
+                page = tap(tap(kinds, "اکونومی"), "پنجاه")
+                self.assertNotIn("کیف پول", str(flat(page)))
+                self.assertNotIn("آنلاین", str(flat(page)))
+                bill = tap(page, "کارت به کارت")
+                self.assertIn("<code>6104330000000000</code>", bill["text"])
+                self.assertEqual(bill["reply_markup"]["inline_keyboard"][0][0]["copy_text"], {"text": "6104330000000000"})
+                picture = io.BytesIO()
+                Image.new("RGB", (8, 8), "red").save(picture, "PNG")
+                client.return_value.download.return_value = picture.getvalue()
+                body = self.update("")
+                body["message"].pop("text")
+                body["message"].update(photo=[{"file_id": "small"}, {"file_id": "big"}], caption="کارت ۱۲۳۴", forward_origin={})
+                self.assertIn("رسید دریافت شد", see(self.send(body))["text"])
+                client.return_value.download.assert_called_with("big")
+                self.assertEqual(gate_count("SELECT last4 FROM proof"), "1234")
+                self.assertEqual(gate_count("SELECT count(*) FROM sale WHERE state='pending_review'"), 1)
+                body["update_id"] += 1000
+                self.assertIn("در انتظار رسید ندارید", see(self.send(body))["text"])
+
+                # Crypto by transaction id; a cancelled order takes nothing more.
+                bill = tap(tap(tap(kinds, "اکونومی"), "پنجاه"), "تتر")
+                self.assertIn("<b>2.00</b>", bill["text"])
+                self.assertIn("لغو شد", tap(bill, "لغو")["text"])
+                self.assertIn("در انتظار رسید ندارید", say("a" * 64)["text"])
+                tap(tap(tap(kinds, "اکونومی"), "پنجاه"), "تتر")
+                self.assertIn("تراکنش ثبت شد", say("a" * 64)["text"])
+
+                # The gateway gives a link; a price changed meanwhile is shown first.
+                with patch("resid.configured", return_value=True), patch(
+                        "resid.create_payment", return_value={"id": "L", "url": "https://pay.test/L", "total_amount_rial": 1200000}) as pay:
+                    page = tap(tap(kinds, "اکونومی"), "پنجاه")
+                    link = tap(page, "آنلاین")
+                    self.assertEqual(link["reply_markup"]["inline_keyboard"][0][0]["url"], "https://pay.test/L")
+                    self.assertNotIn("لغو", str(flat(link)))
+                    page = tap(tap(kinds, "اکونومی"), "پنجاه")
+                    with gate.conn(True) as c:
+                        c.execute("UPDATE resource SET body=? WHERE kind='plan' AND id='a'", (plan(title="پنجاه", price=150000, id="a"),))
+                    before = count()
+                    self.assertIn("تغییر کرده", tap(page, "آنلاین")["text"])
+                    self.assertEqual((count(), pay.call_count), (before, 1))
+
+                history = tap(menu, "سفارش")
+                self.assertIn("✅ پنجاه · ۳ روز پیش", flat(history))
+                self.assertIn("🔔 اعلان: روشن", flat(tap(menu, "اعلان: خاموش")))
+                tap(menu, "اطلاعیه")
+                self.assertIn("متوجه نشدم", say("سلام")["text"])
+                self.assertEqual(press("+h").json()["method"], "sendMessage")
+                self.assertIn("در دسترس نیست", see(press("v:00000000"))["text"])
+                see(press("zz:1:2"))
+                self.silent("/admin")
+                self.assertEqual(press("h", peer=567).content, b"")
+                self.assertEqual(press("x" * 65).content, b"")
+
+            # Telegram refuses a whole message for one bad tag or an overlong button.
+            import re
+
+            for out in pages:
+                self.assertEqual(out["parse_mode"], "HTML")
+                self.assertLessEqual(len(out["text"]), 4096)
+                self.assertFalse(re.sub(r"</?(b|i|s|code)>", "", out["text"]).count("<"))
+                for tag in ("b", "i", "s", "code"):
+                    self.assertEqual(out["text"].count(f"<{tag}>"), out["text"].count(f"</{tag}>"))
+                for row in out["reply_markup"]["inline_keyboard"]:
+                    for b in row:
+                        self.assertLessEqual(len(b.get("callback_data", "").encode()), 64)
+                        self.assertIn(b.get("style", "primary"), ("primary", "success", "danger"))
+
+            with gate.conn(True) as c:
+                c.execute("UPDATE member SET alerts=1 WHERE id=?", (self.key,))
+                c.execute("UPDATE bots SET emoji=? WHERE kind='sales'", (json.dumps({"🔔": "9"}),))
+                c.execute("DELETE FROM jobs")
+            # What happens on the site reaches both sides in Telegram.
+            with gate.conn(True) as c:
+                gate.shop.notify(c, self.key, "پرداخت تأیید شد.")
+                gate.shop.tell_owner(c, "رسید تازه")
+            sent = []
+
+            class Fake:
+                def identify(self):
+                    return {"id": os.environ["PV_BOT_NAME"]}
+
+                def call(self, method, **fields):
+                    if "tg-emoji" in fields["text"]:
+                        raise Refused()  # The owner's Premium has ended.
+                    sent.append((fields["chat_id"], fields["text"]))
+
+            with patch("bots.client", return_value=Fake()):
+                while job := worker.claim():
+                    worker.run(job)
+            self.assertEqual(sorted(sent), [(123, "🔔 پرداخت تأیید شد."), (901, "رسید تازه")])
+            self.assertIsNone(gate_count("SELECT emoji FROM bots WHERE kind='sales'"))
 
     def test_alert_recheck(self):
         import worker
@@ -195,7 +442,6 @@ class TestGate(unittest.TestCase):
         self.assertIsNone(worker.claim())
         self.assertEqual(self.decide("approved", "rejected").status_code, 200)
         with (
-            patch.dict(os.environ, PV_ALLOW_SEND="yes"),
             patch("bots.client") as client,
         ):
             worker.run(job)
@@ -334,7 +580,7 @@ class TestGate(unittest.TestCase):
             self.assertEqual(
                 self.user.post(path, json=body).json(), {"plan": "sel", "service": None}
             )
-            with patch("bot_selection.now", return_value=gate.now() + 601):
+            with patch("bot_selection.now", return_value=gate.now() + 86401):
                 self.assertEqual(self.user.post(path, json=body).status_code, 409)
         obj = self.update()
         self.assertEqual(self.send(obj).json()["chat_id"], 123)

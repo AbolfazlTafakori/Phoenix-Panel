@@ -7,7 +7,6 @@ x-app: &app
     PV_BACKUP_KEY: ${PV_BACKUP_KEY:?}
     PV_BOT_KEY: ${PV_BOT_KEY:-}
     PV_VERIFY_BOTS: ${PV_VERIFY_BOTS:-yes}
-    PV_ALLOW_SEND: "no"
     PV_BACKUPS: /srv/backups
     PV_SCHEDULE: ${PV_SCHEDULE:-}
     PV_TOTP: ${PV_TOTP:-}

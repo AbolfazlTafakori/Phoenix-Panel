@@ -44,7 +44,7 @@ def handoff(c, uid, plan_id, sid):
 @router.post("/bot-selection")
 def resolve(d: Selection, request: Request):
     try:
-        raw = cipher().decrypt_at_time(d.token.encode(), ttl=600, current_time=now())
+        raw = cipher().decrypt_at_time(d.token.encode(), ttl=86400, current_time=now())
         payload = json.loads(raw)
     except (InvalidToken, ValueError):
         check(False, "مهلت انتخاب پایان یافته است.")
@@ -75,7 +75,7 @@ def command(c, uid, text, origin):
         sid, plan_id = (None, parts[1]) if parts[0] == "/buy" else (parts[1], parts[2])
         token = handoff(c, uid, plan_id, sid)
         return (
-            "انتخاب شما تا 10 دقیقه معتبر است. برای تأیید نهایی وارد حساب خود شوید.\n"
+            "انتخاب شما تا 24 ساعت معتبر است. برای تأیید نهایی وارد حساب خود شوید.\n"
             + origin
             + "/?selection="
             + token

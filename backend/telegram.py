@@ -5,6 +5,10 @@ class Unavailable(Exception):
     pass
 
 
+class Refused(Unavailable):
+    """Telegram read the message and would not take it; nothing was sent."""
+
+
 class Bot:
     def __init__(self, token, transport=None):
         if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]{20,}", token):
@@ -26,9 +30,26 @@ class Bot:
                 result = response.json()
                 if response.status_code == 200 and result["ok"]:
                     return result["result"]
+                if response.status_code == 400:
+                    raise Refused("تلگرام این درخواست را نپذیرفت.")
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             pass
         raise Unavailable("ارتباط با تلگرام موفق نبود.")
+
+    def download(self, file_id, limit=10_000_000):
+        path = self.call("getFile", file_id=file_id).get("file_path") or ""
+        try:
+            with httpx.Client(timeout=15, transport=self.transport, trust_env=False) as client:
+                with client.stream("GET", "https://api.telegram.org/file/bot" + self.token + "/" + path) as response:
+                    response.raise_for_status()
+                    data = b""
+                    for part in response.iter_bytes():
+                        data += part
+                        if len(data) > limit:
+                            raise Unavailable("فایل بزرگ است.")
+                    return data
+        except httpx.HTTPError:
+            raise Unavailable("ارتباط با تلگرام موفق نبود.")
 
     def identify(self):
         info = self.call("getMe")

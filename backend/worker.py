@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 from database import conn, pg
 from shop import now, key, expire, settings
 from telegram import Unavailable
-import archive, bots, scheduler
+import archive, bots, salesbot, scheduler
 
 
 def slots(at, mode, hour=0, minute=0, weekday=6, zone="Asia/Tehran"):
@@ -119,7 +119,7 @@ def claim():
     with conn(True) as c:
         at = now()
         c.execute(
-            "UPDATE jobs SET state='review' WHERE state='running' AND due<=? AND kind IN ('alert','webhook','backup')",
+            "UPDATE jobs SET state='review' WHERE state='running' AND due<=? AND kind IN ('alert','owner','webhook','backup')",
             (at,),
         )
         c.execute(
@@ -188,8 +188,6 @@ def run(job):
             with conn() as c:
                 target = bots.get(c, "backup")
                 primary = bots.get(c, "sales")
-            # The owner set this private group up for exactly this file, so it does
-            # not wait for PV_ALLOW_SEND, which is about messages to customers.
             if target and target["identity"]:
                 try:
                     planned = json.loads(job["body"]).get("target")
@@ -220,7 +218,7 @@ def run(job):
             d = json.loads(job["body"])
             with conn() as c:
                 config = allowed(c, d)
-            if not config or os.getenv("PV_ALLOW_SEND") != "yes":
+            if not config:
                 return finish(job, "cancelled", "")
             bot = bots.client(config)
             info = bot.identify()
@@ -232,15 +230,16 @@ def run(job):
                 or valid["version"] != config["version"]
             ):
                 return finish(job, "cancelled", "")
-            origin = os.getenv("PV_ORIGIN", "")
-            fields = {"chat_id": int(d["peer"]),
-                      "text": d.get("body") or "اعلان تازه‌ای در حساب شما ثبت شد."}
-            if origin.startswith("https://"):
-                # Telegram wants reply_markup as a JSON string over form data.
-                fields["reply_markup"] = json.dumps(
-                    {"inline_keyboard": [[{"text": "ورود به پنل کاربری", "url": origin}]]}
-                )
-            bot.call("sendMessage", **fields)
+            screen = salesbot.alert(d.get("body") or "اعلان تازه‌ای در حساب شما ثبت شد.",
+                                    d.get("id"), os.getenv("PV_ORIGIN", ""))
+            bots.deliver(config, d["peer"], screen)
+        elif job["kind"] == "owner":
+            d = json.loads(job["body"])
+            with conn() as c:
+                config = bots.get(c, "sales")
+            if not config or config["identity"] != d["bot"]:
+                return finish(job, "cancelled", "")
+            bots.deliver(config, config["owner_id"], bots.owner_screen(d["body"]))
         else:
             state = "failed"
     except Exception as error:
@@ -249,7 +248,7 @@ def run(job):
             result = (getattr(error, "strerror", None) or str(error) or type(error).__name__)[:200]
         state = (
             "review"
-            if job["kind"] in ("alert", "webhook")
+            if job["kind"] in ("alert", "owner", "webhook")
             else "failed"
             if job["attempts"] >= 4
             else "ready"

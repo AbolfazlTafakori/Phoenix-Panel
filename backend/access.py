@@ -15,6 +15,7 @@ import json
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.background import BackgroundTask
 
 ROOT = Path(__file__).resolve().parent
 DB = os.getenv("PV_DB", str(ROOT / "members.sqlite3"))
@@ -65,7 +66,7 @@ def derive(password, salt):
     ).hex()
 
 
-import shop, bots, bot_selection
+import shop, bots, bot_selection, salesbot
 from database import conn
 from sqlalchemy.exc import IntegrityError
 from argon2 import PasswordHasher
@@ -301,6 +302,7 @@ def register(d: Signup, request: Request, response: Response):
         with conn(True) as c:
             shop.check(shop.settings(c).get("registration", True), "ثبت‌نام متوقف است.")
             uid = create(c, d, salt, hashed)
+            shop.tell_owner(c, f"👤 درخواست عضویت تازه: {d.username.lower()}")
             return enter(c, request, response, uid)
     except IntegrityError:
         raise HTTPException(409, "امکان ثبت با این مشخصات وجود ندارد.")
@@ -548,7 +550,7 @@ def confirm(d: Peer, request: Request):
             raise HTTPException(409, "درخواست اتصال معتبر نیست.")
         try:
             c.execute(
-                "UPDATE member SET peer=?,bot=?,linkedAt=? WHERE id=?",
+                "UPDATE member SET peer=?,bot=?,linkedAt=?,alerts=1 WHERE id=?",
                 (d.peer, BOT, now(), u["id"]),
             )
         except IntegrityError:
@@ -580,64 +582,113 @@ def permitted_peer(c, peer):
     ).fetchone()
 
 
+def person(user, chat):
+    """The id of a human writing in their own private chat with the bot, else None."""
+    if not isinstance(user, dict) or not isinstance(chat, dict):
+        return None
+    id = user.get("id")
+    if (
+        user.get("is_bot") is not False
+        or type(id) != int
+        or not 0 < id < 2**52
+        or chat.get("type") != "private"
+        or type(chat.get("id")) != int
+        or chat["id"] != id
+    ):
+        return None
+    return id
+
+
+def pressed(query):
+    """(who, message to change, event) of a button press."""
+    msg = query.get("message") if isinstance(query, dict) else None
+    data = query.get("data") if msg else None
+    if not isinstance(msg, dict) or not isinstance(data, str) or not 0 < len(data) <= 64:
+        return None, None, None
+    fresh = data.startswith("+")
+    edit = None if fresh or type(msg.get("message_id")) != int else msg["message_id"]
+    return person(query.get("from"), msg.get("chat")), edit, {"data": data.lstrip("+")}
+
+
+def written(msg):
+    """(who, event) of a typed message or a receipt photo."""
+    if not isinstance(msg, dict) or "sender_chat" in msg or "via_bot" in msg:
+        return None, None
+    told = msg.get("reply_to_message")
+    told = told.get("text") if isinstance(told, dict) else None
+    event = {"told": told if isinstance(told, str) else ""}
+    photo = msg.get("photo")
+    if isinstance(photo, list) and photo and isinstance(photo[-1], dict) and isinstance(photo[-1].get("file_id"), str):
+        # Bank apps' receipts are often forwarded, so a photo may be.
+        caption = msg.get("caption")
+        event.update(photo=photo[-1]["file_id"], text=caption[:180] if isinstance(caption, str) else "")
+    else:
+        text = msg.get("text")
+        if not isinstance(text, str) or len(text) > 180 or "forward_origin" in msg:
+            return None, None
+        event["text"] = text
+    return person(msg.get("from"), msg.get("chat")), event
+
+
+def fetch_photo(row):
+    def download(file_id):
+        import io
+        from types import SimpleNamespace
+
+        try:
+            blob = bots.client(row).download(file_id)
+        except bots.Unavailable:
+            raise HTTPException(502, "عکس از تلگرام دریافت نشد؛ دوباره بفرستید.")
+        return shop.image_bytes(SimpleNamespace(file=io.BytesIO(blob)))
+
+    return download
+
+
 def sales_update(c, update):
     """No Telegram method (including chat action/callback) until authorization."""
     BOT, _, OWNER = bots.sales(c)
     if not isinstance(update, dict) or not BOT:
         return
-    msg = update.get("message")
-    update_id = update.get("update_id")
-    if not isinstance(msg, dict) or type(update_id) != int or update_id < 0:
+    update_id, edit = update.get("update_id"), None
+    if type(update_id) != int or update_id < 0:
         return
-    user, chat = msg.get("from"), msg.get("chat")
-    if not isinstance(user, dict) or not isinstance(chat, dict):
-        return
-    recipient = user.get("id")
-    if (
-        user.get("is_bot") is not False
-        or type(recipient) != int
-        or not 0 < recipient < 2**52
-        or chat.get("type") != "private"
-        or type(chat.get("id")) != int
-        or chat["id"] != recipient
-        or "sender_chat" in msg
-        or "via_bot" in msg
-        or "forward_origin" in msg
-    ):
+    if "callback_query" in update:
+        recipient, edit, event = pressed(update["callback_query"])
+    else:
+        recipient, event = written(update.get("message"))
+    if not recipient:
         return
     sender = str(recipient)
-    text = msg.get("text")
-    if not isinstance(text, str) or len(text) > 180:
-        return
     c.execute("DELETE FROM updates WHERE at<?", (now() - 172800,))
     if not c.execute(
         "INSERT INTO updates VALUES(?,?) ON CONFLICT DO NOTHING",
         (f"{BOT}/{update_id}", now()),
     ).rowcount:
         return
+    row = bots.get(c, "sales")
+
+    def show(screen):
+        out = salesbot.message(recipient, screen, salesbot.icons(row))
+        if edit is None:
+            return dict(out, method="sendMessage")
+        return dict(out, method="editMessageText", message_id=edit)
+
     if sender == OWNER:
         if (
-            text not in ("/start", "/admin")
+            event.get("text") not in ("/start", "/admin") and event.get("data") != "h"
             or not c.execute(
                 "SELECT 1 FROM member WHERE role='admin' AND status='approved'"
             ).fetchone()
         ):
             return
-        count = c.execute(
-            "SELECT count(*) FROM member WHERE status='pending'"
-        ).fetchone()[0]
-        return {
-            "method": "sendMessage",
-            "chat_id": recipient,
-            "text": f"به پنل مدیریت فونیکس خوش آمدید.\nدر انتظار تأیید · {count}\n{ORIGIN}",
-        }
+        return show(salesbot.owner(c, ORIGIN))
     if shop.settings(c).get("maintenance"):
         return
-    token = re.fullmatch(r"/start ([A-Za-z0-9_-]{43})", text)
+    token = re.fullmatch(r"/start ([A-Za-z0-9_-]{43})", event.get("text", ""))
     if token:
-        if permitted_peer(c, sender):
-            return {"method": "sendMessage", "chat_id": recipient,
-                    "text": "حساب شما از قبل به ربات متصل است."}
+        member = permitted_peer(c, sender)
+        if member:
+            return show(salesbot.home(c, member["id"], ORIGIN))
         c.execute("DELETE FROM pairing WHERE expires<=?", (now(),))
         matched = c.execute(
             """UPDATE pairing SET peer=? WHERE ticket=? AND bot=? AND peer IS NULL
@@ -648,9 +699,9 @@ def sales_update(c, update):
         # Confirm only to an approved customer whose one-time code matched. An
         # invalid, expired or unapproved start stays silent on purpose.
         if matched:
-            return {"method": "sendMessage", "chat_id": recipient,
-                    "text": "✅ شناسهٔ شما دریافت شد.\nبه صفحهٔ سایت برگردید؛ اتصال طی چند لحظه کامل می‌شود.",
-                    "reply_markup": {"inline_keyboard": [[{"text": "بازگشت به پنل کاربری", "url": ORIGIN}]]}}
+            return show((
+                "✅ <b>شناسهٔ شما دریافت شد.</b>\n\nبه صفحهٔ سایت برگردید و اتصال را تأیید کنید.",
+                [[("🌐 بازگشت به سایت", ORIGIN, "primary")]]))
         return
     # The bot answers only an approved member whose Telegram is linked; anyone
     # else (not approved, not linked) gets no reply at all.
@@ -659,58 +710,12 @@ def sales_update(c, update):
         return
     uid = member["id"]
     try:
-        choice = bot_selection.command(c, uid, text, ORIGIN)
+        choice = bot_selection.command(c, uid, event.get("text", ""), ORIGIN)
     except HTTPException as error:
         choice = error.detail
-    if choice:
-        lines = [choice]
-    elif text in ("/start", "/status", "/services"):
-        lines = ["سرویس‌های من"]
-        for r in c.execute(
-            "SELECT * FROM service WHERE uid=? ORDER BY ends DESC LIMIT 10", (uid,)
-        ):
-            left = max(0, r["capacity"] - r["used"]) / r["bytes_per_gb"]
-            days = max(0, (r["ends"] - now() + 86399) // 86400)
-            term = f"{days} روز" if r["ends"] else "نامحدود"
-            lines.append(
-                f"{r['label'] or r['title']} · {left:g} GB · {term} · {r['id']}"
-            )
-        lines.append(
-            "/orders  /plans  /mute  /unmute\n/renew SERVICE PLAN\n/label SERVICE NAME"
-        )
-    elif text == "/orders":
-        lines = ["سفارش‌های من"] + [
-            r["id"] + " · " + r["state"] + " · " + r["delivery"]
-            for r in c.execute(
-                "SELECT * FROM sale WHERE uid=? AND state NOT IN ('expired','quoted') ORDER BY created DESC LIMIT 10",
-                (uid,),
-            )
-        ]
-    elif text == "/plans":
-        plans = [
-            json.loads(r[0])
-            for r in c.execute(
-                "SELECT body FROM resource WHERE kind='plan' AND enabled=1 LIMIT 10"
-            )
-        ]
-        lines = (
-            ["پلن‌ها"]
-            + [f"{p['title']} · {p['price']:,} تومان · /buy {p['id']}" for p in plans]
-            + [ORIGIN]
-        )
-    elif text in ("/mute", "/unmute"):
-        c.execute(
-            "UPDATE member SET alerts=? WHERE id=?", (int(text == "/unmute"), uid)
-        )
-        lines = ["تنظیم اعلان ثبت شد."]
-    else:
-        return
-    return {
-        "method": "sendMessage",
-        "chat_id": recipient,
-        "text": "\n".join(lines)[:3900],
-        "reply_markup": {"inline_keyboard": [[{"text": "پنل کاربری", "url": ORIGIN}]]},
-    }
+    screen = ((salesbot.esc(choice), [[salesbot.HOME]]) if choice
+              else salesbot.member(c, uid, event, ORIGIN, fetch_photo(row)))
+    return show(screen) if screen else None
 
 
 @app.post("/bot/backup")
@@ -729,7 +734,10 @@ def webhook(request: Request, update: dict):
         result = sales_update(c, update)
         if result is None:
             return Response(status_code=200)
-        return JSONResponse(result)
+        query, row = update.get("callback_query"), bots.get(c, "sales")
+    # The new screen is the reply itself; this only stops the button's spinner.
+    done = BackgroundTask(bots.pressed, row, query.get("id")) if query else None
+    return JSONResponse(result, background=done)
 
 
 @app.post("/pay/resid")
@@ -779,7 +787,10 @@ async def resid_webhook(request: Request):
                 c.execute("UPDATE sale SET state='approved',paid=? WHERE id=?", (now(), order_ref))
                 audit(c, None, "approve", order_ref)
                 notify(c, r["uid"], "پرداخت از طریق درگاه تأیید شد.")
-                allocate(c, order_ref)
+                if not allocate(c, order_ref):
+                    shop.tell_owner(c, shop.WAITING.format(order_ref))
+            elif r["state"] == "expired":
+                shop.tell_owner(c, "⚠️ مشتری بعد از پایان مهلت در درگاه پرداخت کرد؛ دستی رسیدگی کنید: " + order_ref)
         elif event == "payment_link.reversed":
             if r["state"] in ("quoted", "pending_review"):
                 c.execute("UPDATE sale SET state='expired',reason=? WHERE id=?",

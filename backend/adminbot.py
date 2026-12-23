@@ -10,6 +10,7 @@ import re
 import secrets
 from fastapi import HTTPException
 import management
+import chains
 import shop
 from salesbot import (ago, amount, BUY, catalog, esc, GO, jalali, KINDS, own, pick,
                       short, site, size, state, status, STOP, term, volume)
@@ -132,11 +133,19 @@ def order(c, admin, origin, ref):
         lines.append(f"📋 پیگیری: <code>{esc(proof['tracking'])}</code>")
     if proof and proof["last4"]:
         lines.append(f"💳 چهار رقم آخر کارت: <code>{esc(proof['last4'])}</code>")
+    dest = snap.get("destination") or {}
+    if snap.get("units"):
+        lines.append(f"🪙 <b>{esc(snap['units'])}</b> {esc(dest['title'])} · {esc(dest['network'])}")
     if r["reason"]:
         lines.append("علت: " + esc(r["reason"]))
-    if r["review_required"] and r["state"] == "pending_review":
-        lines += ["", "⚠️ واریز دیرهنگام بوده یا شرایط پلن تغییر کرده است؛ با حساب خودتان تطبیق دهید."]
+    if r["state"] == "pending_review" and r["review_required"]:
+        lines += ["", "⚠️ این واریز خودکار پذیرفته نشد؛ با کیف پول خودتان تطبیق دهید." if dest.get("verify") else
+                  "⚠️ واریز دیرهنگام بوده یا شرایط پلن تغییر کرده است؛ با حساب خودتان تطبیق دهید."]
+    elif r["state"] == "pending_review" and dest.get("verify"):
+        lines += ["", "🔄 شبکه در حال بررسی خودکار است و نیازی به کار شما نیست."]
     rows = []
+    if proof and dest.get("coin"):
+        rows.append([("🌐 دیدن تراکنش در شبکه", chains.page(dest["coin"], proof["tracking"]), GO)])
     if proof and proof["photo"]:
         rows.append([("📸 دیدن رسید", "z:" + ref, GO)])
     if r["state"] == "pending_review":
@@ -154,7 +163,7 @@ def order(c, admin, origin, ref):
 def approve_ask(c, admin, origin, ref):
     r = rows_of(c, "sale", ref)
     check(r["state"] == "pending_review", "این رسید دیگر منتظر بررسی نیست.")
-    late = ("\n\n⚠️ <b>واریز دیرهنگام بوده یا شرایط پلن تغییر کرده است.</b> فقط اگر مبلغ را در حساب خود دیده‌اید تأیید کنید."
+    late = ("\n\n⚠️ <b>واریز دیرهنگام بوده، شرایط پلن تغییر کرده یا تراکنش خودکار پذیرفته نشده است.</b> فقط اگر مبلغ را در حساب خود دیده‌اید تأیید کنید."
             if r["review_required"] else "")
     return (f"✅ تأیید پرداخت <b>{amount(r['amount'])}</b> از {name(c, r['uid'])}؟\n\nبا تأیید، سفارش آماده و تحویل می‌شود." + late,
             [[("✅ بله، تأیید کن", f"K:{ref}:{r['review_required']}", BUY)], [("🔙 بازگشت", "i:" + ref)]])

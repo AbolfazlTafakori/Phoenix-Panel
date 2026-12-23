@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 from database import conn, pg
 from shop import now, key, expire, settings
 from telegram import Unavailable
-import archive, bots, salesbot, scheduler
+import archive, bots, chains, integrations, salesbot, scheduler
 
 
 def slots(at, mode, hour=0, minute=0, weekday=6, zone="Asia/Tehran"):
@@ -172,8 +172,6 @@ def run(job):
     state, result = "done", ""
     try:
         if job["kind"] in ("provider", "observer"):
-            import integrations
-
             state = (
                 integrations.fulfill(job)
                 if job["kind"] == "provider"
@@ -253,6 +251,11 @@ def run(job):
             if job["attempts"] >= 4
             else "ready"
         )
+    if state == "wait":
+        with conn(True) as c:
+            c.execute("UPDATE jobs SET state='ready',attempts=0,due=?,lease=NULL WHERE id=? AND lease=?",
+                      (now() + 20, job["id"], job["lease"]))
+        return
     finish(job, state, result)
 
 
@@ -273,6 +276,22 @@ if __name__ == "__main__":
         scan()
         enforce()
         bots.refresh_emoji()
-        while job := claim():
+        try:
+            chains.refresh()
+        except Exception:
+            pass  # Prices grow old and the coin is not offered until they return.
+        try:
+            with conn(True) as c:
+                integrations.resume(c)
+        except Exception as error:
+            print("resume:", type(error).__name__, flush=True)
+        # A slow network must not keep prices, alerts and usage waiting behind it.
+        until = time.monotonic() + 60
+        while busy := time.monotonic() < until:
+            job = claim()
+            if not job:
+                break
             run(job)
+        if not busy:
+            continue
         time.sleep(30)

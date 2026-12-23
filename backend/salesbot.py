@@ -13,6 +13,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 import botemoji
+import chains
 import shop
 from bot_selection import handoff
 from shop import bought, check, now, renewal_block, settings
@@ -295,11 +296,18 @@ def methods(c, action):
     import resid
 
     rows = [[("💳 پرداخت آنلاین", action.format("g:-"), BUY)]] if resid.configured() else []
+    coins = []
     for r in c.execute("SELECT kind,id,body FROM resource WHERE kind IN ('card','crypto') AND enabled=1 ORDER BY kind,id"):
-        d, card = json.loads(r["body"]), r["kind"] == "card"
-        label = f"💳 کارت به کارت · {d['title']}" if card else f"🪙 {d['title']} · {d['network']}"
-        rows.append([(label, action.format(("c:" if card else "x:") + short(r["id"])), GO)])
-    return rows
+        d = json.loads(r["body"])
+        if r["kind"] == "card":
+            rows.append([(f"💳 کارت به کارت · {d['title']}", action.format("c:" + short(r["id"])), GO)])
+        elif chains.rate(c, d, now()):
+            known = list(chains.COINS)
+            place = known.index(d["coin"]) if d.get("coin") else len(known)
+            name = chains.COINS[d["coin"]]["symbol"] if d.get("coin") else d["title"]
+            coins.append((place, (f"🪙 {name} · {d['network']}", action.format("x:" + short(r["id"])), GO)))
+    coins = [button for _, button in sorted(coins, key=lambda x: x[0])]
+    return rows + [coins[i:i + 2] for i in range(0, len(coins), 2)]
 
 
 def destination(c, method, dest):
@@ -493,9 +501,13 @@ def order(c, uid, origin, ref):
                       "دقیقاً همین مبلغ را واریز کنید، بعد 📸 <b>عکس رسید</b> را همین‌جا بفرستید."]
             rows = [[("📋 کپی شماره کارت", "copy:" + dest["destination"], GO), ("📋 کپی مبلغ", f"copy:{r['amount']}", GO)]]
         else:
-            lines += ["", f"🪙 <b>{esc(snap['units'])}</b> {esc(dest.get('asset') or dest['title'])} · شبکهٔ {esc(dest['network'])}",
-                      f"<code>{esc(dest['destination'])}</code>", "",
-                      "بعد از واریز، <b>شناسهٔ تراکنش (TXID)</b> را همین‌جا بفرستید."]
+            coin = chains.COINS.get(dest.get("coin"))
+            lines += ["", f"🪙 <b>{esc(snap['units'])}</b> {esc(coin['symbol'] if coin else dest.get('asset') or dest['title'])} · شبکهٔ {esc(dest['network'])}",
+                      f"<code>{esc(dest['destination'])}</code>", ""]
+            if coin:
+                lines += ["⚠️ فقط روی همین شبکه بفرستید و مقداری که به مقصد می‌رسد دقیقاً همین عدد باشد؛ کارمزد برداشت را جدا حساب کنید.", ""]
+            lines.append("بعد از واریز، <b>شناسهٔ تراکنش (TXID)</b> را همین‌جا بفرستید."
+                         + (" پرداخت خودکار تأیید می‌شود." if dest.get("verify") else ""))
             rows = [[("📋 کپی آدرس", "copy:" + dest["destination"], GO), ("📋 کپی مقدار", "copy:" + snap["units"], GO)]]
         if r["method"] != "gateway":
             rows.append([("❌ لغو سفارش", "x:" + ref, STOP)])
@@ -621,8 +633,9 @@ def receipt(c, uid, origin, event, download):
 def transaction(c, uid, origin, event):
     r = waiting(c, uid, ("crypto",), event.get("told"))
     check(not c.execute("SELECT 1 FROM proof WHERE tracking=?", (event["text"],)).fetchone(), "این تراکنش قبلاً ثبت شده است.")
-    shop.record_proof(c, uid, r["id"], event["text"], "", None)
-    return "✅ <b>تراکنش ثبت شد.</b>\n\nبعد از تأیید، نتیجه را همین‌جا خبر می‌دهیم.", [
+    done = shop.record_proof(c, uid, r["id"], event["text"], "", None)
+    return "✅ <b>تراکنش ثبت شد.</b>\n\n" + ("در حال بررسی خودکار روی شبکه است؛ معمولاً چند دقیقه طول می‌کشد. نتیجه را همین‌جا خبر می‌دهیم."
+                                            if done.get("checking") else "بعد از تأیید، نتیجه را همین‌جا خبر می‌دهیم."), [
         [("🧾 وضعیت سفارش", "i:" + short(r["id"]), GO)], [HOME]]
 
 
@@ -638,7 +651,7 @@ def act(c, uid, event, origin, download):
     text = event["text"].strip()
     if text in COMMANDS:
         return ROUTES[COMMANDS[text]][0](c, uid, origin)
-    if re.fullmatch(r"[0-9A-Za-z]{40,100}", text):
+    if re.fullmatch(r"[0-9A-Za-z]{40,100}|(https?://)?[\w+/=.#%:-]{43,250}", text, re.A):
         return transaction(c, uid, origin, event)
     typed = re.sub(r"[\s,٬،]|تومان", "", text).translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789"))
     if re.fullmatch(r"[0-9]{4,12}", typed):

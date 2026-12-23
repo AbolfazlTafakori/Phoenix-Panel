@@ -15,7 +15,7 @@ const types = {
   lesson: "آموزش",
   settings: "تنظیمات",
 };
-const labels = {observe:"بررسی با ناظر رمزارز",asset:"شناسه دارایی یا قرارداد",confirmations:"تعداد تأیید",webhook:"ارسال رویداد به مقصد مجاز",
+const labels = {coin:"رمزارز و شبکه",live:"نرخ لحظه‌ای بازار",markup:"حاشیهٔ امن نرخ (درصد)",verify:"تأیید خودکار از روی شبکه",observe:"بررسی با ناظر رمزارز",asset:"شناسه دارایی یا قرارداد",confirmations:"تعداد تأیید",webhook:"ارسال رویداد به مقصد مجاز",
   type_id: "شناسه نوع سرویس",
   color: "رنگ",
   steps: "مراحل (هر خط یک مرحله)",
@@ -86,6 +86,15 @@ const targets = {
   panel: "خرید پنل", "renew-config": "تمدید کانفیگ", "renew-panel": "تمدید پنل",
 };
 const payMethods = { gateway: "درگاه پرداخت", card: "کارت‌به‌کارت", crypto: "رمزارز", wallet: "کیف پول" };
+// The same names as chains.COINS; "" is a coin the owner prices and confirms by hand.
+const coinChoices = {
+  "usdt-tron": ["تتر USDT · ترون (TRC20)", "T…"], "usdt-bsc": ["تتر USDT · BSC (BEP20)", "0x…"], "usdt-ton": ["تتر USDT · TON", "UQ…"],
+  trx: ["ترون TRX", "T…"], bnb: ["بی‌ان‌بی BNB · BSC (BEP20)", "0x…"], gram: ["گرام GRAM (تون‌کوین) · TON", "UQ…"],
+  "": ["رمزارز دیگر (دستی)", ""],
+};
+const explorers = { tron: "https://tronscan.org/#/transaction/", trx: "https://tronscan.org/#/transaction/", bsc: "https://bscscan.com/tx/",
+  bnb: "https://bscscan.com/tx/", ton: "https://tonviewer.com/transaction/", gram: "https://tonviewer.com/transaction/" };
+const explorer = (coin, txid) => explorers[coin.split("-").pop()] + encodeURIComponent(txid);
 const defs = {
   type: { tag: "", body: "", features: [], important_notice: "", color: "#FF0000", position: 0 },
   plan: {
@@ -111,7 +120,7 @@ const defs = {
   lesson: { body: "", steps: "", video: "", section: "", target: "", position: 0 },
   coupon: { percent: 20, limit: 1 },
   card: { destination: "" },
-  crypto: { destination: "", network: "", price: 1, precision: 6, asset: "", confirmations: 12 },
+  crypto: { coin: "usdt-tron", destination: "", network: "", price: 1, precision: 6, asset: "", confirmations: 12, live: true, markup: 0, verify: true },
   settings: {observe:false,webhook:false,
     unique_price: true,
     warn: 5,
@@ -259,6 +268,9 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
                   )
                   .join("") +
                 "</select></label>"
+            : k === "coin"
+              ? '<label class="field">' + names[k] + '<select name="coin">' + Object.entries(coinChoices)
+                  .map(([id, [text]]) => `<option value="${id}" ${id === v ? "selected" : ""}>${text}</option>`).join("") + "</select></label>"
             : k === "credential"
               ? deliveryFields(extra.kindOf || "config")
             : k === "target"
@@ -308,6 +320,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       sync();
     }
     if (category) arrangeCatalogEditor(extra.kind, defaults, category);
+    if (extra.kind === "crypto") arrangeWallet();
     enhanceVideoField();
     bindModal(async (f) => {
       const body = { ...extra };
@@ -402,6 +415,37 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       }
     };
   }
+  // A known coin needs only its address; the rest is for a coin entered by hand.
+  function arrangeWallet() {
+    const control = name => document.querySelector(`#pvOnline [name="${name}"]`);
+    const row = name => control(name).closest("label");
+    const only = (name, shown) => { row(name).hidden = !shown; };
+    const note = document.createElement("p");
+    note.className = "dim";
+    row("destination").after(note);
+    row("title").before(row("coin"));
+    control("destination").dir = "ltr";
+    for (const [name, least, most] of [["markup", 0, 30], ["price", 1, 1000000000000], ["precision", 0, 18]])
+      Object.assign(control(name), { min: least, max: most, step: 1 });
+    const sync = () => {
+      const coin = control("coin").value, live = control("live").checked;
+      for (const name of ["title", "network", "precision", "asset", "confirmations"]) only(name, !coin);
+      for (const name of ["live", "verify"]) only(name, !!coin);
+      only("markup", !!coin && live);
+      only("price", !coin || !live);
+      // 1 is only the empty form's number, never a real rate.
+      if (coin) control("price").value = live ? control("price").value || 1 : control("price").value === "1" ? "" : control("price").value;
+      control("price").required = !coin || !live;
+      if (coin) control("title").value = coinChoices[coin][0];
+      else if (Object.values(coinChoices).some(x => x[0] === control("title").value)) control("title").value = "";
+      control("destination").placeholder = coinChoices[coin][1];
+      note.textContent = coin
+        ? "فقط آدرس دریافت را وارد کنید؛ کلید خصوصی یا عبارت بازیابی هیچ‌وقت لازم نیست. آدرسی بگذارید که مال خودتان است، نه آدرس واریز صرافی که ممکن است عوض شود."
+        : "نرخ و تأیید پرداخت این رمزارز با خودتان است.";
+    };
+    control("coin").onchange = control("live").onchange = sync;
+    sync();
+  }
   function arrangeCatalogEditor(kind, defaults, category) {
     const grid = document.querySelector("#pvOnline .catalogFields");
     const control = name => grid.querySelector(`[name="${name}"]`);
@@ -486,6 +530,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       ...defs[kind],
     };
     if (kind === "plan" && catalogTab === "panel") item.days = 0;
+    if (old && kind === "crypto") Object.assign(item, { coin: "", live: false, verify: false });
     if (old) for (const k in item) item[k] = old[k] ?? item[k];
     edit(
       (old ? "ویرایش " : "ثبت ") + types[kind],
@@ -903,7 +948,8 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
     crypto: (p) => [
       ["شبکه", esc(p.network)],
       ["آدرس کیف پول", '<bdi dir="ltr" class="mono">' + esc(p.destination) + "</bdi>"],
-      ["نرخ هر واحد", money(p.price)],
+      ["نرخ هر واحد", p.rate ? money(p.rate) + (p.live ? " · لحظه‌ای" : "") : '<span class="amber">نرخ بازار نرسیده؛ فعلاً به مشتری نشان داده نمی‌شود</span>'],
+      ["تأیید پرداخت", p.verify ? "خودکار" : "دستی"],
     ],
     coupon: (p) => [
       ["کد", '<bdi dir="ltr" class="mono">' + esc(p.id) + "</bdi>"],
@@ -992,12 +1038,15 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
         ["شماره پیگیری", o.tracking ? copy(o.tracking) : ""],
         ["4 رقم آخر کارت", esc(o.last4 || "")],
         ["مقصد پرداخت", o.invoice.destination ? '<bdi dir="ltr">' + esc(o.invoice.destination.destination) + "</bdi>" : ""],
-        ["مقدار ارز", esc(o.invoice.units || "")],
+        ["مقدار ارز", o.invoice.units ? '<bdi dir="ltr">' + esc(o.invoice.units) + "</bdi> " + esc(o.invoice.destination.title) + " · " + esc(o.invoice.destination.network) : ""],
         ["دلیل", esc(o.reason || "")],
         ["یادداشت محرمانه", esc(o.private_note || "")],
       ]) +
       (o.review_required ? '<div class="notice amber"><div>این سفارش به تطبیق دستی نیاز دارد.</div></div>' : "") +
+      (o.state === "pending_review" && !o.review_required && o.invoice.destination?.verify
+        ? '<div class="notice"><div>شبکه در حال بررسی خودکار است و نیازی به کار شما نیست.</div></div>' : "") +
       '<div class="actions">' +
+      (o.tracking && o.invoice.destination?.coin ? `<a class="btn btn-glass sm" target="_blank" rel="noopener noreferrer" href="${esc(explorer(o.invoice.destination.coin, o.tracking))}">دیدن تراکنش در شبکه</a>` : "") +
       (o.receipt ? '<a class="btn btn-glass sm" target="_blank" rel="noopener" href="/api/v1/proof/' + o.id + '">مشاهدهٔ رسید</a>' : "") +
       (o.state === "pending_review"
         ? act("approve", "تأیید پرداخت") + act("reject", "رد پرداخت")
@@ -1313,7 +1362,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       ? widget("کنترل اضطراری",toggle("maintenance","تعمیرات سامانه","دسترسی کاربران تا پایان تعمیرات محدود می‌شود.")+
           toggle("sales","توقف فروش و تمدید","دسترسی به سرویس‌های قبلی باز می‌ماند.",true)+toggle("registration","توقف ثبت‌نام","ثبت درخواست عضویت جدید متوقف می‌شود.",true))+
         widget("اطلاعیه سراسری",`<label>سطح پیام<select name="priority">${["info","warning","critical"].map((k,i)=>`<option value="${k}" ${k===settings.priority?"selected":""}>${["اطلاع‌رسانی","هشدار","بحران فوری"][i]}</option>`).join("")}</select></label><label>متن اطلاعیه<textarea name="announcement" maxlength="500">${esc(settings.announcement)}</textarea></label>`)
-      : widget("پرداخت و تحویل",toggle("auto","تحویل خودکار","با خاموش شدن، مدیر سرویس را از بخش مالی تحویل می‌دهد.")+toggle("unique_price","مبلغ یکتای واریز","مبلغ یکتا برای پرداخت کارت‌به‌کارت.")+toggle("observe","بررسی پرداخت رمزارز","تأیید پرداخت از طریق ناظر پیکربندی‌شده انجام می‌شود."))+
+      : widget("پرداخت و تحویل",toggle("auto","تحویل خودکار","با خاموش شدن، مدیر سرویس را از بخش مالی تحویل می‌دهد.")+toggle("unique_price","مبلغ یکتای واریز","مبلغ یکتا برای پرداخت کارت‌به‌کارت.")+toggle("observe","بررسی پرداخت رمزارز","فقط برای رمزارز دستی، وقتی ناظر جداگانه‌ای روی سرور نصب شده است. تتر، ترون، BNB و گرام به این گزینه نیاز ندارند."))+
         widget("عضویت و اتصال",toggle("webhook","ارسال وب‌هوک","ارسال رویداد به مقصد مجاز سرور.")+`<label class="field">آستانه هشدار انقضا (روز)<input name="warn" type="number" min="1" max="90" value="${Number(settings.warn)}"></label>`);
     return `<form id="policyForm" class="stack">${content}<div class="actions">${btn("savePolicy","ذخیره تنظیمات","check","primary",crisis?"crisis":"automation")}</div></form>`;
   }

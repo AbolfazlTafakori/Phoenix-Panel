@@ -102,7 +102,7 @@
 .orderOpen.orderPay:hover {background:#3b0000;border-color:#ad0000}
 
 /* Shared form and dialog details */
-.btn[hidden],.field[hidden],.filePick[hidden] {display:none}
+.btn[hidden],.field[hidden],.filePick[hidden],#pvOnline label[hidden] {display:none}
 .facts {margin:0;display:grid;min-width:0}
 .facts > div {display:flex;align-items:center;justify-content:space-between;gap:18px;padding:9px 0;border-bottom:1px solid var(--pvLine);font-size:13.5px;line-height:1.75}
 .facts > div:last-child {border-bottom:0}
@@ -127,6 +127,7 @@
 .noticeList p {margin:0;overflow-wrap:anywhere}
 .noticeList small {color:var(--pvDim);font-size:12px}
 .payTabs .btn {min-width:0}
+.coinTabs .btn {min-width:0;flex-direction:column;gap:2px}
 @media(max-width:480px){.payTabs {flex-wrap:nowrap;gap:7px}}
 .rulesBox > summary::after {content:"مشاهده";font-size:12.5px;font-weight:500;color:var(--pvDim)}
 .rulesBox[open] > summary::after {content:"بستن"}

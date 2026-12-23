@@ -29,9 +29,13 @@ def queue(c, kind, id):
     if kind == "provider":
         row = c.execute("SELECT snapshot FROM sale WHERE id=?", (id,)).fetchone()
         name = provider_name(json.loads(row[0])["plan"])
+    if kind == "observer":
+        row = c.execute("SELECT snapshot FROM sale WHERE id=?", (id,)).fetchone()
+        if json.loads(row[0])["destination"].get("verify"):
+            name = "chain"
+        elif not name or not settings(c).get("observe"):
+            return False
     if not name:
-        return False
-    if kind == "observer" and not settings(c).get("observe"):
         return False
     if kind == "provider":
         requested = c.execute(
@@ -47,7 +51,7 @@ def queue(c, kind, id):
             return False
     c.execute(
         "INSERT INTO jobs(id,kind,body,due) VALUES(?,?,?,?) ON CONFLICT DO NOTHING",
-        (kind + "/" + id, kind, json.dumps({"id": id, "adapter": name}), now()),
+        (kind + "/" + id, kind, json.dumps({"id": id, "adapter": name, "at": now()}), now()),
     )
     return True
 
@@ -55,6 +59,8 @@ def queue(c, kind, id):
 def payment(job):
     payload = json.loads(job["body"])
     id, name = payload["id"], payload["adapter"]
+    if name == "chain":
+        return on_chain(id, payload["at"])
     with conn() as c:
         if name != configured("observer") or not settings(c).get("observe"):
             return "cancelled"
@@ -93,13 +99,66 @@ def payment(job):
             "SELECT id FROM member WHERE id=? AND status='approved'" + lock, (r["uid"],)
         ).fetchone():
             return "review"
-        c.execute("UPDATE sale SET state='approved',paid=? WHERE id=?", (now(), id))
-        audit(c, None, "approve", id)
-        notify(c, r["uid"], "پرداخت پس از تطبیق تراکنش تأیید شد.")
-        from stock import allocate
+        paid(c, r)
+    return "done"
 
-        if not allocate(c, id):
-            tell_owner(c, WAITING.format(id), ("📦 دیدن سفارش", "i", id))
+
+def paid(c, r):
+    from stock import allocate
+
+    c.execute("UPDATE sale SET state='approved',paid=? WHERE id=?", (now(), r["id"]))
+    audit(c, None, "approve", r["id"])
+    notify(c, r["uid"], "پرداخت پس از تطبیق تراکنش تأیید شد.")
+    if not allocate(c, r["id"]):
+        tell_owner(c, WAITING.format(r["id"]), ("📦 دیدن سفارش", "i", r["id"]))
+
+
+PATIENCE = 40 * 60
+
+
+def resume(c):
+    """Restoring a backup drops the jobs; payments still to be read from the chain get theirs back."""
+    for r in list(c.execute("""SELECT id,snapshot FROM sale WHERE state='pending_review' AND method='crypto' AND review_required=0
+            AND NOT EXISTS(SELECT 1 FROM jobs WHERE jobs.id='observer/'||sale.id)""")):
+        if json.loads(r["snapshot"])["destination"].get("verify"):
+            queue(c, "observer", r["id"])
+
+
+def on_chain(id, since):
+    """Confirm a payment from the chain itself; "wait" asks to be run again shortly."""
+    import chains
+
+    with conn() as c:
+        r = c.execute("SELECT sale.*,tracking FROM sale JOIN proof ON sale_id=sale.id WHERE sale.id=?", (id,)).fetchone()
+    if not r or r["state"] != "pending_review" or r["review_required"]:
+        return "cancelled"
+    snap = json.loads(r["snapshot"])
+    doubt = own = None
+    try:
+        own = chains.confirm(snap["destination"]["coin"], snap["destination"]["destination"], r["tracking"],
+                             snap["units"], r["created"] - 120, r["expires"] + 300)
+    except chains.Mismatch as error:
+        doubt = str(error)
+    except Exception as error:
+        # Not final yet, or a public service that answers badly today.
+        if now() - since < PATIENCE:
+            return "wait"
+        doubt = str(error) if isinstance(error, chains.Waiting) else "شبکه جواب درستی نداد."
+    with conn(True) as c:
+        r = c.execute("SELECT * FROM sale WHERE id=?" + lock, (id,)).fetchone()
+        if r["state"] != "pending_review" or r["review_required"]:
+            return "cancelled"
+        if not doubt and c.execute("SELECT 1 FROM proof WHERE tracking=? AND sale_id<>?", (own, id)).fetchone():
+            doubt = "این تراکنش قبلاً برای سفارش دیگری استفاده شده است."
+        if not doubt and not c.execute("SELECT id FROM member WHERE id=? AND status='approved'" + lock, (r["uid"],)).fetchone():
+            doubt = "حساب این کاربر فعال نیست."
+        if doubt:
+            c.execute("UPDATE sale SET review_required=1,reason=? WHERE id=?", (doubt, id))
+            notify(c, r["uid"], "تراکنش شما خودکار تأیید نشد و مدیر آن را بررسی می‌کند. دوباره پرداخت نکنید.")
+            tell_owner(c, "🧾 پرداخت رمزارز نیاز به بررسی شما دارد: " + doubt, ("🧾 بررسی سفارش", "i", id))
+            return "review"
+        c.execute("UPDATE proof SET tracking=? WHERE sale_id=?", (own, id))
+        paid(c, r)
     return "done"
 
 

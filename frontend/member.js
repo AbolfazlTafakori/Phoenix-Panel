@@ -720,10 +720,24 @@ Views.renew = (kind) => {
       });
       host.querySelector(".method").innerHTML=
         id==="gateway"?'<p class="dim">به صفحهٔ پرداختِ امنِ «رسید» منتقل می‌شوید و پس از پرداخت خودکار بازمی‌گردید.</p>':
+        id==="crypto"?coins():
         id==="wallet"?'<p class="dim">موجودی کیف پول: '+money(subject.wallet)+(subject.wallet<p.price?" · برای این پلن کافی نیست.":"")+'</p>':
-        '<label class="field">'+(id==="card"?"کارت مقصد":"رمزارز و شبکه")+'<select name="destination">'+destinations.filter(x=>x.kind===id)
-          .map(x=>`<option value="${esc(x.id)}">${esc(x.title)}${x.network?" · "+esc(x.network):""}</option>`).join("")+"</select></label>";
+        '<label class="field">کارت مقصد<select name="destination">'+destinations.filter(x=>x.kind===id)
+          .map(x=>`<option value="${esc(x.id)}">${esc(x.title)}</option>`).join("")+"</select></label>";
     };
+    // Coin first, then only the networks the shop takes that coin on.
+    const wallets = destinations.filter(x=>x.kind==="crypto"), coinOf = x => x.symbol || x.title;
+    const order = ["USDT","TRX","BNB","GRAM"], place = x => (order.indexOf(coinOf(x)) + 1) || 9;
+    wallets.sort((a,b)=>place(a)-place(b));
+    let coin = wallets.length ? coinOf(wallets[0]) : "";
+    const coins = () => {
+      const nets = wallets.filter(x=>coinOf(x)===coin);
+      return `<div class="field"><span>رمزارز</span><div class="types coinTabs">${[...new Map(wallets.map(x=>[coinOf(x),x])).values()].map(x=>
+        `<button type="button" class="btn btn-glass ${coinOf(x)===coin?"selected":""}" data-a="payCoin" data-id="${esc(coinOf(x))}" aria-pressed="${coinOf(x)===coin}">${esc(x.title)}${x.symbol?` <bdi dir="ltr">${esc(x.symbol)}</bdi>`:""}</button>`).join("")}</div></div>
+        <label class="field">شبکهٔ انتقال<select name="destination">${nets.map(x=>`<option value="${esc(x.id)}">${esc(x.network)}</option>`).join("")}</select></label>
+        <p class="dim">نرخ هر ${esc(nets[0].title)}: ${money(nets[0].rate)}؛ این نرخ تا پایان مهلت پرداخت برای شما ثابت می‌ماند.</p>`;
+    };
+    actions.payCoin = id => { coin = id; document.querySelector("#pvOnline .method").innerHTML = coins(); };
     actions.paymentMethod(method);
     bindModal(async f => {
       const destination=f.get("destination") || "";
@@ -771,6 +785,7 @@ Views.renew = (kind) => {
           facts([
             [method === "card" ? "کارت مقصد" : "رمزارز", esc(d.title)],
             ["شبکه", esc(d.network || "")],
+            ["نرخ هر واحد", d.coin && i.rate ? money(i.rate) : ""],
             [
               method === "card" ? "شماره کارت" : "آدرس کیف پول",
               copyable(
@@ -790,6 +805,9 @@ Views.renew = (kind) => {
             ],
             ["مهلت پرداخت", date(o.expires)],
           ]) +
+          (d.coin
+            ? `<div class="notice amber"><div>فقط روی شبکهٔ ${esc(d.network)} بفرستید و مقداری که به مقصد می‌رسد دقیقاً <b dir="ltr">${esc(i.units)}</b> باشد؛ کارمزد برداشت کیف پول یا صرافی را جدا حساب کنید.${d.verify ? " پس از ثبت شناسهٔ تراکنش، پرداخت خودکار تأیید می‌شود." : ""}</div></div>`
+            : "") +
           fields(
             [
               ["tracking", method === "card" ? "شماره پیگیری" : "شناسه تراکنش (TXID)", "text", "", 'required dir="ltr" autocomplete="off"'],
@@ -799,16 +817,16 @@ Views.renew = (kind) => {
             ],
             esc,
           ) +
-          fileField(
+          (d.verify ? "" : fileField(
             method === "card" ? "تصویر رسید" : "تصویر رسید (اختیاری)",
             'accept="image/png,image/jpeg,image/webp" ' + (method === "card" ? "required" : ""),
-          ) +
+          )) +
           '<img hidden style="max-width:100%" alt="پیش‌نمایش رسید">',
         "ثبت واریز",
       ),
     );
     const input = document.querySelector("#pvOnline input[type=file]");
-    prepare(input);
+    if (input) prepare(input);
     bindModal(async (proof) => {
       proof.set("id", o.id);
       if (proof.has("last4"))

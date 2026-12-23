@@ -7,6 +7,7 @@ from cryptography.fernet import Fernet
 from fastapi import APIRouter, HTTPException, Request, Response, UploadFile, Form
 from pydantic import BaseModel, ConfigDict, Field
 from database import conn, pg
+import chains
 
 router = APIRouter(prefix="/api/v1")
 lock = " FOR UPDATE" if pg else ""
@@ -190,6 +191,12 @@ class Resource(Input):
     tag: str = ""
     old_price: int = Field(default=0, ge=0, le=10**14)
     maintenance: bool = False
+    # A coin the shop knows (chains.COINS); empty is a wallet the owner prices and
+    # confirms by hand. markup: percent taken off the live rate against swings.
+    coin: str = Field(default="", max_length=20)
+    live: bool = False
+    markup: int = Field(default=0, ge=0, le=30)
+    verify: bool = False
 
 
 class Quote(Input):
@@ -315,7 +322,13 @@ def actor(c, request, admin=False, write=False):
 
 @router.post("/admin/resources")
 def save(d: Resource, request: Request):
+    found = {}
+    if d.kind == "crypto" and d.coin and d.live:
+        with conn() as c:
+            actor(c, request, True)
+        found = chains.prices()
     with conn(True) as c:
+        chains.keep(c, found, now())
         store(c, actor(c, request, True, True), d)
         return {"ok": True}
 
@@ -346,8 +359,21 @@ def store(c, uid, d):
         )
     if d.kind == "card":
         check(d.destination.strip())
-    if d.kind == "crypto":
+    if d.kind == "crypto" and d.coin:
+        known = chains.COINS.get(d.coin)
+        check(known, "رمزارز ناشناخته است.")
+        d.destination = d.destination.strip()
+        try:
+            chains.account(known["chain"], d.destination)
+        except ValueError:
+            check(False, f"این آدرس، آدرس معتبر شبکهٔ {known['network']} نیست.")
+        d.title, d.network, d.asset, d.precision = known["title"], known["network"], known["asset"], known["shown"]
+        check(not d.enabled or chains.rate(c, d.model_dump(), now()),
+              "نرخ لحظه‌ای این رمزارز الان دریافت نشد؛ کمی بعد دوباره ذخیره کنید یا نرخ دستی بگذارید." if d.live
+              else "نرخ هر واحد را وارد کنید.")
+    elif d.kind == "crypto":
         check(d.network and d.destination and d.price)
+        d.live = d.verify = False
     if d.kind == "settings":
         check(d.id == "main")
         if d.observe:
@@ -530,12 +556,41 @@ def bill(c, uid, id, base, method, destination, snap, unique):
             )
             check(total, "مبلغ آزاد وجود ندارد.")
         elif method == "crypto":
-            snap["units"] = str(
-                (Decimal(base) / dest["price"]).quantize(
-                    Decimal(1).scaleb(-dest["precision"]), rounding=ROUND_UP
-                )
-            )
+            price = snap["rate"] = chains.rate(c, dest, now())
+            check(price, "نرخ این رمزارز الان در دسترس نیست؛ کمی بعد دوباره امتحان کنید یا روش دیگری انتخاب کنید.")
+            step = Decimal(1).scaleb(-dest["precision"])
+            units = (Decimal(base) / price).quantize(step, rounding=ROUND_UP)
+            snap["units"] = f"{own_units(c, dest, units, step) if dest.get('coin') else units:f}"
     return total
+
+
+def own_units(c, dest, units, step):
+    """The amount with an ending no other recent order to this wallet has, so that
+    a transfer seen by everybody on the chain pays only the order it was meant for."""
+    if pg:
+        c.execute("SELECT pg_advisory_xact_lock(70215)")
+    # One address can be written in more than one way.
+    same = lambda d: (d["coin"], chains.account(chains.COINS[d["coin"]]["chain"], d["destination"]))
+    taken, mine = set(), same(dest)
+    for r in c.execute(
+        "SELECT snapshot FROM sale WHERE method='crypto' AND state IN ('quoted','expired','pending_review') AND created>?",
+        (now() - 3 * 86400,),
+    ):
+        old = json.loads(r[0])
+        if old["destination"].get("coin") and same(old["destination"]) == mine:
+            taken.add(Decimal(old["units"]))
+    for most in (99, 9999):
+        start = secrets.randbelow(most)
+        for i in range(most):
+            value = units + step * ((start + i) % most + 1)
+            if value not in taken:
+                return value
+    check(False, "مبلغ آزاد وجود ندارد.")
+
+
+def deadline(snap):
+    # Leaving an exchange takes longer than a card transfer.
+    return now() + (1800 if (snap.get("destination") or {}).get("coin") else 900)
 
 
 TOPUP = 10_000, 200_000_000
@@ -553,7 +608,7 @@ def topup(c, uid, amount, method, destination, idem):
     c.execute(
         """INSERT INTO sale(id,uid,snapshot,amount,coupon,expires,method,state,created,request_hash,idem,unique_price)
         VALUES(?,?,?,?,'',?,?,'quoted',?,?,?,?)""",
-        (id, uid, json.dumps(snap), total, now() + 900, method, now(), "topup", idem, int(unique)))
+        (id, uid, json.dumps(snap), total, deadline(snap), method, now(), "topup", idem, int(unique)))
     audit(c, uid, "quoted", id)
     return id
 
@@ -607,7 +662,7 @@ def place(c, uid, d):
             json.dumps(snap),
             total,
             d.coupon,
-            now() + 900,
+            deadline(snap),
             d.method,
             state,
             now(),
@@ -794,6 +849,13 @@ def record_proof(c, uid, id, tracking, last4, data, strict=False):
     check(row and row["state"] in ("quoted", "expired") and tracking.strip())
     card = row["method"] == "card"
     check((card and data and (last4 or not strict)) or (not card and not last4))
+    snap = json.loads(row["snapshot"])
+    dest = snap.get("destination") or {}
+    tracking = tracking.strip()
+    if dest.get("coin"):
+        tracking = chains.reference(dest["coin"], tracking)
+        check(tracking, "این شناسهٔ تراکنش (TXID) درست نیست؛ آن را کامل از کیف پول یا صرافی کپی کنید.")
+        check(not c.execute("SELECT 1 FROM proof WHERE tracking=?", (tracking,)).fetchone(), "این تراکنش قبلاً ثبت شده است.")
     check(not data or not c.execute(
         "SELECT 1 FROM proof WHERE checksum=?", (hashlib.sha256(data).hexdigest(),)).fetchone(),
         "این رسید قبلاً ثبت شده است.")
@@ -801,14 +863,13 @@ def record_proof(c, uid, id, tracking, last4, data, strict=False):
         "INSERT INTO proof VALUES(?,?,?,?,?)",
         (
             id,
-            tracking.strip(),
+            tracking,
             last4,
             data,
             hashlib.sha256(data).hexdigest() if data else None,
         ),
     )
     late = row["expires"] <= now()
-    snap = json.loads(row["snapshot"])
 
     def unchanged(kind, item):
         item_row = c.execute(
@@ -822,6 +883,10 @@ def record_proof(c, uid, id, tracking, last4, data, strict=False):
          or settings(c).get("sales", True) and unchanged("plan", snap["plan"]))
         and unchanged(row["method"], snap["destination"])
     )
+    # The chain itself tells when the money came, however late its id is sent to us.
+    alone = bool(dest.get("verify")) and not changed
+    if alone:
+        late = False
     if changed or late:
         c.execute("UPDATE sale SET review_required=1 WHERE id=?", (id,))
     c.execute(
@@ -833,6 +898,8 @@ def record_proof(c, uid, id, tracking, last4, data, strict=False):
 
         queue(c, "observer", id)
     audit(c, uid, "proof", id)
+    if alone:
+        return {"late": False, "checking": True}
     tell_owner(c, f"🧾 رسید تازه برای بررسی: {snap['plan']['title']} · {row['amount']:,} تومان",
                ("🧾 بررسی رسید", "i", id))
     return {"late": late}
@@ -1186,6 +1253,12 @@ def data(request: Request):
                 or not p.get("type_id")
                 or p["type_id"] in available
             ]
+        for p in products:
+            if p.get("kind") == "crypto":
+                p["rate"] = chains.rate(c, p, now())
+                p["symbol"] = chains.COINS[p["coin"]]["symbol"] if p.get("coin") else ""
+        if not admin:
+            products = [p for p in products if p["kind"] != "crypto" or p["rate"]]
         products.sort(key=lambda p: (p.get("position", 0), p.get("id", "")))
         policy = settings(c)
         orders = []

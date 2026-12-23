@@ -180,12 +180,17 @@ def run(job):
                 else integrations.payment(job)
             )
         elif job["kind"] == "backup":
-            file = archive.save()
+            by_hand = job["id"].startswith("manual/")
+            with conn() as c:
+                keep = scheduler.schedule(c).keep
+            file = archive.save("manual" if by_hand else "auto", None if by_hand else keep)
             result = file.name
             with conn() as c:
                 target = bots.get(c, "backup")
                 primary = bots.get(c, "sales")
-            if os.getenv("PV_ALLOW_SEND") == "yes" and target and target["identity"]:
+            # The owner set this private group up for exactly this file, so it does
+            # not wait for PV_ALLOW_SEND, which is about messages to customers.
+            if target and target["identity"]:
                 try:
                     planned = json.loads(job["body"]).get("target")
                     if planned != target["version"]:
@@ -238,7 +243,10 @@ def run(job):
             bot.call("sendMessage", **fields)
         else:
             state = "failed"
-    except Exception:
+    except Exception as error:
+        if job["kind"] == "backup":
+            # Shown to the owner: a full disk or a missing key is theirs to fix.
+            result = (getattr(error, "strerror", None) or str(error) or type(error).__name__)[:200]
         state = (
             "review"
             if job["kind"] in ("alert", "webhook")
@@ -259,6 +267,10 @@ def finish(job, state, result):
 
 if __name__ == "__main__":
     while True:
+        try:
+            archive.announce()
+        except OSError as error:
+            print("backup folder:", error, flush=True)
         scan()
         enforce()
         while job := claim():

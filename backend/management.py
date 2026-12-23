@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from typing import Literal
 from fastapi import Request, Response, Query, UploadFile, File, Form
+from fastapi.responses import FileResponse
 from pydantic import Field
 from database import conn
 from shop import router, actor, Input, check, now, key, audit
@@ -212,23 +213,40 @@ def batch(d: Batch, request: Request):
         return {"count": len(set(d.ids))}
 
 
-@router.get("/admin/operations")
-def operations(request: Request):
+def ready():
+    check(os.getenv("PV_BACKUP_KEY"), "کلید پشتیبان تنظیم نشده است.")
+
+
+@router.get("/admin/backups")
+def backups(request: Request):
+    import archive
+    import bots
     from scheduler import schedule, preview
 
     with conn() as c:
         actor(c, request, True)
         plan = schedule(c)
-        return {
-            "jobs": list(
-                c.execute(
-                    "SELECT kind,state,result,due,attempts FROM jobs ORDER BY due DESC LIMIT 50"
-                )
-            ),
-            "backup": bool(os.getenv("PV_BACKUP_KEY")),
-            "schedule": plan.model_dump(),
-            "slots": preview(plan, now()),
-        }
+        target = bots.get(c, "backup") or {}
+        ran = list(c.execute(
+            "SELECT state,result,due,attempts FROM jobs WHERE kind='backup' AND attempts>0 AND state NOT IN ('running','cancelled') ORDER BY due DESC LIMIT 50"
+        ))
+        waiting = c.execute(
+            "SELECT 1 FROM jobs WHERE kind='backup' AND (state='running' OR (state='ready' AND due<=?)) LIMIT 1",
+            (now(),),
+        ).fetchone()
+    # worker.finish() moves `due` ahead by the wait before the next try.
+    last = max(ran, key=lambda j: j["due"] - 60 * 2 ** j["attempts"], default=None)
+    shared = archive.shared()
+    return {
+        "key": bool(os.getenv("PV_BACKUP_KEY")),
+        "shared": shared,
+        "points": archive.points() if shared else [],
+        "working": bool(waiting),
+        "last": last and {k: last[k] for k in ("state", "result")},
+        "telegram": target.get("username") or "",
+        "schedule": plan.model_dump(),
+        "slots": preview(plan, now()),
+    }
 
 
 @router.post("/admin/backup")
@@ -237,7 +255,14 @@ def backup(request: Request):
 
     with conn(True) as c:
         uid = actor(c, request, True, True)
-        check(os.getenv("PV_BACKUP_KEY"), "کلید پشتیبان تنظیم نشده است.")
+        ready()
+        waiting = c.execute(
+            "SELECT id FROM jobs WHERE id LIKE 'manual/%' AND kind='backup' AND state IN ('ready','running')"
+        ).fetchone()
+        if waiting:
+            # One that failed and waits for its next try goes now.
+            c.execute("UPDATE jobs SET due=?,attempts=0 WHERE id=? AND state='ready'", (now(), waiting[0]))
+            return {"id": waiting[0]}
         id = "manual/" + key()
         import bots
 
@@ -258,55 +283,90 @@ def backup_download(request: Request):
 
     with conn() as c:
         actor(c, request, True)
-        check(os.getenv("PV_BACKUP_KEY"), "کلید پشتیبان تنظیم نشده است.")
-    blob = archive.dump()
-    return Response(blob, media_type="application/octet-stream", headers={
+    ready()
+    return Response(archive.dump(), media_type="application/octet-stream", headers={
         "Content-Disposition": f'attachment; filename="phoenix-backup-{int(now())}.pv"'})
 
 
-@router.get("/admin/backup/migration")
+@router.post("/admin/backup/migration")
 def backup_migration(request: Request):
+    """A POST, so the owner has just confirmed who they are: the bundle holds the keys."""
     import archive
 
-    with conn() as c:
-        actor(c, request, True)
-        check(os.getenv("PV_BACKUP_KEY"), "کلید پشتیبان تنظیم نشده است.")
-    data = archive.bundle_bytes()
-    return Response(data, media_type="application/gzip", headers={
+    with conn(True) as c:
+        uid = actor(c, request, True, True)
+        ready()
+        audit(c, uid, "migration-export", "keys")
+    return Response(archive.bundle_bytes(), media_type="application/gzip", headers={
         "Content-Disposition": f'attachment; filename="phoenix-migration-{int(now())}.tgz"'})
 
 
+def stored(name):
+    import archive
+
+    try:
+        return archive.point(name)
+    except ValueError as error:
+        check(False, str(error), 404)
+
+
+@router.get("/admin/backups/{name}")
+def backup_file(name: str, request: Request):
+    with conn() as c:
+        actor(c, request, True)
+    return FileResponse(stored(name), media_type="application/octet-stream", filename=name)
+
+
+@router.post("/admin/backups/{name}/delete")
+def backup_delete(name: str, request: Request):
+    with conn(True) as c:
+        uid = actor(c, request, True, True)
+        stored(name).unlink(missing_ok=True)
+        audit(c, uid, "backup-delete", name)
+    return {"ok": True}
+
+
 def install(check_password):
-    """Owner-confirmed restore from an uploaded backup or migration bundle."""
-    import io
-    import tarfile
-    from cryptography.fernet import InvalidToken
+    """Owner-confirmed restore from a stored point, an uploaded backup or a migration bundle."""
 
     @router.post("/admin/backup/restore")
-    async def backup_restore(request: Request, password: str = Form(),
-                             file: UploadFile = File()):
+    def backup_restore(request: Request, password: str = Form(""), commit: bool = Form(True),
+                       name: str = Form(""), file: UploadFile | None = File(None)):
         import archive
+        from sqlalchemy.exc import SQLAlchemyError
 
-        check_password(request, password)
+        if commit:
+            check_password(request, password)
         with conn() as c:
-            actor(c, request, True)
-            check(os.getenv("PV_BACKUP_KEY"), "کلید پشتیبان تنظیم نشده است.")
-        raw = await file.read()
-        check(0 < len(raw) <= 256 * 1024**2, "اندازهٔ فایل نامعتبر است.")
-        if raw[:2] == b"\x1f\x8b":
-            try:
-                with tarfile.open(fileobj=io.BytesIO(raw)) as tar:
-                    member = tar.extractfile("backup.pv")
-                    blob = member.read() if member else b""
-            except (tarfile.TarError, KeyError):
-                blob = b""
-            check(blob, "بستهٔ مهاجرت نامعتبر است.")
-        else:
-            blob = raw
+            uid = actor(c, request, True)
+        ready()
+        check(name or file, "یک فایل انتخاب کنید.")
+        raw = stored(name).read_bytes() if name else file.file.read(archive.LIMIT + 1)
+        check(0 < len(raw) <= archive.LIMIT, "اندازهٔ فایل نامعتبر است.")
         try:
-            counts = archive.restore_replace(blob)
-        except InvalidToken:
-            check(False, "این فایل با کلیدِ پشتیبانِ این سرور رمزگشایی نشد.")
+            rows, at = archive.prepare(raw)
+            # Tried on a throwaway copy first; the site's own data is not touched yet.
+            archive.rehearse(rows)
         except ValueError as error:
-            check(False, "بازگردانی ناموفق بود: " + str(error))
-        return {"ok": True, "counts": counts}
+            check(False, str(error), 422)
+        except SQLAlchemyError:
+            check(False, "این فایل با نسخهٔ فعلی سایت سازگار نیست؛ شاید با نسخهٔ تازه‌تری ساخته شده است.", 422)
+        about = dict(at=at, members=sum(m["role"] == "user" for m in rows["member"]),
+                     services=sum(not s["archived"] for s in rows["service"]), orders=len(rows["sale"]))
+        if not commit:
+            return dict(about, shared=archive.shared())
+        check(any(m["role"] == "admin" for m in rows["member"]), "در این فایل حساب مالک نیست.", 422)
+        undo = ""
+        if archive.shared():
+            try:
+                undo = archive.save("before-restore").name
+            except OSError:
+                check(False, "نسخهٔ احتیاطی از دادهٔ فعلی ذخیره نشد (فضای دیسک را بررسی کنید)؛ چیزی عوض نشد.", 422)
+        try:
+            archive.restore_replace(rows)
+        except SQLAlchemyError:
+            check(False, "بازگردانی انجام نشد و دادهٔ فعلی دست‌نخورده ماند. چند لحظهٔ دیگر دوباره امتحان کنید.", 422)
+        with conn(True) as c:
+            same = c.execute("SELECT id FROM member WHERE id=?", (uid,)).fetchone()
+            audit(c, uid if same else None, "restore", undo or name or "file")
+        return dict(about, ok=True, undo=undo)

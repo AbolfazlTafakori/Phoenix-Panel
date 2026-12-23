@@ -1,9 +1,9 @@
 """Authenticated logical export. Verify restores in a new SQLite file or a separate PostgreSQL database."""
 
-import base64, hashlib, hmac, json, os, secrets, time
+import base64, hashlib, hmac, io, json, os, re, secrets, tarfile, threading, time
 from pathlib import Path
 from cryptography.fernet import Fernet
-from sqlalchemy import MetaData, create_engine, select
+from sqlalchemy import MetaData, create_engine, select, text
 from database import engine
 
 tables = (
@@ -25,7 +25,12 @@ tables = (
 )
 
 
-def codec():
+LIMIT = 256 * 1024**2
+
+
+def codec(key=None):
+    if key:
+        return Fernet(key)
     key = os.environ["PV_BACKUP_KEY"]
     if key == os.getenv("PV_KEY"):
         raise ValueError("کلید پشتیبان باید جدا باشد.")
@@ -58,10 +63,10 @@ def dump():
     return codec().encrypt(b"PV012" + hashlib.sha256(payload).digest() + payload)
 
 
-def read(blob):
-    if len(blob) > 256 * 1024**2:
+def read(blob, key=None):
+    if len(blob) > LIMIT:
         raise ValueError("اندازه غیرمجاز")
-    raw = codec().decrypt(blob)
+    raw = codec(key).decrypt(blob)
     if raw[:5] not in (b"PV008", b"PV010", b"PV011", b"PV012") or not hmac.compare_digest(
         raw[5:37], hashlib.sha256(raw[37:]).digest()
     ):
@@ -86,17 +91,65 @@ def read(blob):
     return data
 
 
-def save():
-    folder = Path(os.getenv("PV_BACKUPS", "backups"))
+def store():
+    return Path(os.getenv("PV_BACKUPS", "backups"))
+
+
+def save(kind="manual", keep=None):
+    """Write one restore point; with `keep`, drop the oldest of its kind beyond that.
+
+    Files from before this naming have no kind and are never dropped here."""
+    folder = store()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    file = folder / (str(int(time.time())) + "-" + secrets.token_hex(8) + ".pv")
     blob = dump()
     read(blob)
-    with file.open("xb") as f:
-        f.write(blob)
-        f.flush()
-        os.fsync(f.fileno())
+    file = folder / f"{kind}-{int(time.time())}-{secrets.token_hex(4)}.pv"
+    part = file.with_suffix(".part")
+    try:
+        with part.open("xb") as f:
+            f.write(blob)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(part, file)
+    finally:
+        # A full disk must not leave half a backup that looks like one.
+        part.unlink(missing_ok=True)
+    if keep:
+        for old in [p for p in points() if p["kind"] == kind][keep:]:
+            (folder / old["name"]).unlink(missing_ok=True)
     return file
+
+
+def points():
+    """Restore points on the server, newest first."""
+    out = []
+    folder = store()
+    for file in folder.glob("*.pv") if folder.is_dir() else ():
+        named = re.fullmatch(r"(auto|manual|before-restore)-(\d+)-[0-9a-f]+", file.stem)
+        try:
+            info = file.stat()
+        except FileNotFoundError:
+            continue
+        out.append(dict(name=file.name, size=info.st_size, kind=named[1] if named else "",
+                        at=int(named[2]) if named else int(info.st_mtime)))
+    return sorted(out, key=lambda p: (p["at"], p["name"]), reverse=True)
+
+
+def point(name):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,120}\.pv", name) or not (store() / name).is_file():
+        raise ValueError("این نسخه روی سرور پیدا نشد.")
+    return store() / name
+
+
+def announce():
+    """The worker owns the folder; its mark tells the website it sees the same one."""
+    folder = store()
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (folder / ".worker").touch()
+
+
+def shared():
+    return (store() / ".worker").is_file()
 
 
 MIGRATION_KEYS = ("PV_KEY", "PV_BACKUP_KEY", "PV_BOT_KEY")
@@ -106,8 +159,6 @@ def bundle_bytes():
     """The migration bundle as bytes: the encrypted data backup plus the crypto
     keys a new server needs to decrypt it. Carries NO database or network
     settings — those belong to the fresh install. Treat the bytes as a secret."""
-    import io, tarfile
-
     blob = dump()
     read(blob)
     keys = "".join(f"{k}={os.environ[k]}\n" for k in MIGRATION_KEYS if os.environ.get(k)).encode()
@@ -134,7 +185,7 @@ def export_bundle():
 
 
 def verify(blob, folder):
-    rows = read(blob)
+    rows = read(blob) if isinstance(blob, bytes) else blob
     target = Path(folder) / ("isolated-" + secrets.token_hex(12) + ".sqlite")
     target.touch(mode=0o600, exist_ok=False)
     db = create_engine("sqlite:///" + target.resolve().as_posix(), hide_parameters=True)
@@ -189,44 +240,121 @@ def restore_rows(rows, db):
         return _load(rows, c, strict_transient=True)
 
 
+def unpack(raw):
+    """A backup file as (encrypted data, the source server's keys when it carries them)."""
+    if raw[:2] != b"\x1f\x8b":
+        return raw, {}
+    try:
+        with tarfile.open(fileobj=io.BytesIO(raw)) as tar:
+            parts = {}
+            for name, most in (("backup.pv", LIMIT), ("keys.env", 65536)):
+                item = tar.getmember(name)
+                if not item.isfile() or item.size > most:
+                    raise ValueError
+                parts[name] = tar.extractfile(item).read()
+        lines = parts["keys.env"].decode().splitlines()
+    except (tarfile.TarError, KeyError, ValueError, EOFError, OSError):
+        raise ValueError("بستهٔ مهاجرت ناقص یا نامعتبر است.") from None
+    return parts["backup.pv"], dict(line.split("=", 1) for line in lines if "=" in line)
+
+
+SEALED = (("service", "credential"), ("stock", "credential"), ("wui_panel", "token"))
+
+
+def prepare(raw):
+    """Open an uploaded or stored backup for this server: (rows, when it was made).
+
+    A migration bundle was sealed with another server's keys. Its secrets are sealed
+    again with this server's, so nothing in .env has to change."""
+    from cryptography.fernet import InvalidToken
+
+    blob, keys = unpack(raw)
+    source = keys.get("PV_BACKUP_KEY")
+    try:
+        rows = read(blob, source)
+        at = codec(source).extract_timestamp(blob)
+    except (InvalidToken, KeyError):
+        raise ValueError("این فایل با کلید این سرور باز نمی‌شود. اگر از سرور دیگری است، «بستهٔ انتقال» همان سرور را بیاورید."
+                         if not keys else "بستهٔ انتقال خراب است.") from None
+    here, there = Fernet(os.environ["PV_KEY"]), Fernet(keys.get("PV_KEY") or os.environ["PV_KEY"])
+    foreign = keys.get("PV_KEY", os.environ["PV_KEY"]) != os.environ["PV_KEY"]
+    opened = failed = 0
+    for table, column in SEALED:
+        for row in rows[table]:
+            try:
+                value = there.decrypt(row[column].encode())
+            except InvalidToken:
+                failed += 1
+                continue
+            opened += 1
+            if foreign:
+                row[column] = here.encrypt(value).decode()
+                if table == "stock":
+                    row["fingerprint"] = hmac.digest(os.environ["PV_KEY"].encode(), value, "sha256").hex()
+    if failed and not opened:
+        raise ValueError("اطلاعات سرویس‌ها در این فایل با کلید سرور دیگری رمز شده است. «بستهٔ انتقال» همان سرور را بیاورید.")
+    return rows, at
+
+
+_trial = threading.Lock()
+
+
+def rehearse(rows):
+    """Load the backup into a throwaway database, so a bad one is found before the real one is touched."""
+    import tempfile
+
+    with _trial, tempfile.TemporaryDirectory() as folder:
+        verify(rows, folder)
+
+
 def restore_replace(blob):
-    """Wipe the current data and load a backup in its place, in one transaction.
+    """Wipe the current data and load a backup (or prepare()'s rows) in one transaction.
 
-    For restoring onto a server whose keys already match the backup (a rollback,
-    or a new server set up with the source keys). Cross-server key transfer still
-    needs the CLI import. Destructive: callers must confirm with the owner first."""
-    from sqlalchemy import MetaData
-
-    rows = read(blob)
+    What belongs to this server and is not in a backup is kept: the bots, and the
+    Telegram link of every member who is in the backup too. Destructive: callers
+    must confirm with the owner first."""
+    rows = read(blob) if isinstance(blob, bytes) else blob
     with engine.begin() as c:
-        meta = MetaData()
-        meta.reflect(c)
-        # Children before parents: clear sessions/jobs first, then data in reverse
-        # dependency order, so foreign keys never block a delete.
-        for name in ("session", "pairing", "bots", "jobs", "updates", *reversed(tables)):
-            if name in meta.tables:
-                c.execute(meta.tables[name].delete())
-        return _load(rows, c, strict_transient=False)
+        if c.dialect.name == "postgresql":
+            # The app's own role may never delete from the ledger; migrate.py leaves
+            # it this one way, which also holds everyone else out until we are done.
+            c.exec_driver_sql("SET LOCAL lock_timeout = '20s'")
+            links = _links(c)
+            c.exec_driver_sql("SELECT phoenix_wipe()")
+        else:
+            c.exec_driver_sql("BEGIN IMMEDIATE")
+            links = _links(c)
+            for name in ("owner_check", "pairing", "session", "jobs", *reversed(tables)):
+                c.exec_driver_sql("DELETE FROM " + name)
+        counts = _load(rows, c, strict_transient=False)
+        for link in links:
+            c.execute(text("""UPDATE member SET peer=:peer,bot=:bot,"linkedAt"=:linked,alerts=:alerts,last_otp=:otp
+                WHERE id=:id AND username=:username"""), link)
+        return counts
+
+
+def _links(c):
+    return [dict(row) for row in c.execute(text(
+        'SELECT id,username,peer,bot,"linkedAt" AS linked,alerts,last_otp AS otp FROM member')).mappings()]
 
 
 def restore_live(blob):
     """Load a backup into the freshly installed live database of a new server.
 
-    Refuses unless the schema is present and every restorable table is still
-    empty, so it can never overwrite an existing deployment."""
-    from sqlalchemy import inspect, func
+    A fresh install has its owner and the sample plans and nothing else. Refuses
+    once there is a customer, a service, an order or any money, so it can never
+    overwrite an existing deployment."""
+    from sqlalchemy import inspect
 
     rows = read(blob)
-    with engine.begin() as c:
-        present = set(inspect(c).get_table_names())
-        if any(t not in present for t in tables):
+    with engine.connect() as c:
+        if set(tables) - set(inspect(c).get_table_names()):
             raise ValueError("اسکیمای مقصد کامل نیست؛ ابتدا نصب را کامل کنید.")
-        meta = MetaData()
-        meta.reflect(c, only=tables)
-        for name in tables:
-            if c.scalar(select(func.count()).select_from(meta.tables[name])):
-                raise ValueError("دیتابیس مقصد خالی نیست؛ بازگردانی فقط روی نصبِ تازه ممکن است.")
-        return _load(rows, c, strict_transient=False)
+        if any(c.scalar(text(query)) for query in (
+                "SELECT count(*) FROM member WHERE role='user'", "SELECT count(*) FROM service",
+                "SELECT count(*) FROM sale", "SELECT count(*) FROM ledger")):
+            raise ValueError("دیتابیس مقصد خالی نیست؛ بازگردانی فقط روی نصبِ تازه ممکن است.")
+    return restore_replace(rows)
 
 
 def verify_postgres(blob, admin_url):

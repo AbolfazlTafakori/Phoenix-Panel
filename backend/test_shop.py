@@ -405,7 +405,7 @@ class Sale(unittest.TestCase):
         got = admin.get("/api/v1/admin/backup/download")
         self.assertEqual(got.status_code, 200)
         self.assertEqual(set(archive.read(got.content)), set(archive.tables))
-        mig = admin.get("/api/v1/admin/backup/migration")
+        mig = admin.post("/api/v1/admin/backup/migration", json={})
         self.assertEqual(mig.status_code, 200)
         import tarfile as _tf, io as _io
         with _tf.open(fileobj=_io.BytesIO(mig.content)) as tar:

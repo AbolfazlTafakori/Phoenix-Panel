@@ -6,7 +6,7 @@ const deeds = {
   grant:"اختصاص سرویس به کاربر", link:"انتقال سرویس از W-UI", retry:"تلاش دوباره برای ساخت", service:"تغییر سرویس", archive:"بایگانی سرویس", transfer:"واگذاری سرویس", compensate:"جبران گروهی", stock:"افزودن سرویس آماده",
   readonly:"مشاهدهٔ پروندهٔ کاربر", password:"تغییر رمز", reauth:"تأیید هویت مدیر", "local-password-reset":"بازنشانی رمز از سرور", contact:"تغییر اطلاعات تماس", "edit-user":"ویرایش کاربر",
   type:"ویرایش نوع سرویس", plan:"ویرایش پلن", card:"ویرایش کارت", crypto:"ویرایش رمزارز", coupon:"ویرایش کد تخفیف", lesson:"ویرایش آموزش", settings:"تغییر تنظیمات", media:"بارگذاری ویدیو",
-  backup:"ثبت نقطه بازیابی", schedule:"تغییر زمان‌بندی پشتیبان", "receipt-cleanup":"پاک‌سازی رسیدها", configure:"تنظیم ربات", disconnect:"قطع اتصال ربات",
+  backup:"ثبت نقطه بازیابی", schedule:"تغییر زمان‌بندی پشتیبان", "backup-delete":"حذف نسخهٔ پشتیبان", "migration-export":"دریافت بستهٔ انتقال", restore:"بازگردانی نسخهٔ پشتیبان", "receipt-cleanup":"پاک‌سازی رسیدها", configure:"تنظیم ربات", disconnect:"قطع اتصال ربات",
   "wui-connect":"اتصال پنل", "wui-bind":"اتصال پلن به پنل", "wui-bind-bulk":"اتصال گروهی پلن‌ها", "wui-unbind":"قطع پلن از پنل", "wui-reseller-access":"تغییر دسترسی نماینده",
 };
 export async function renderReport(main, actions, icon, esc, show, snapshot) {

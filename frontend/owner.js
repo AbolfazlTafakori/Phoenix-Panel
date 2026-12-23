@@ -1054,14 +1054,15 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
           select("weekday", "روز هفته", [
             ["6", "شنبه"], ["0", "یکشنبه"], ["1", "دوشنبه"], ["2", "سه‌شنبه"],
             ["3", "چهارشنبه"], ["4", "پنجشنبه"], ["5", "جمعه"],
-          ]),
+          ]) +
+          fields([["keep", "چند نسخهٔ خودکار آخر بماند؟", "number", s.keep, 'required min="1" max="500"']], esc),
         "بررسی نوبت‌ها",
       ),
     );
     const plan = document.querySelector("#pvOnline");
     const relevant = () => {
       const mode = plan.elements.mode.value;
-      for (const [name, shown] of [["zone", mode], ["hour", mode], ["minute", mode], ["weekday", mode === "weekly"]])
+      for (const [name, shown] of [["zone", mode], ["hour", mode], ["minute", mode], ["weekday", mode === "weekly"], ["keep", mode]])
         plan.elements[name].closest("label").hidden = !shown;
     };
     plan.elements.mode.onchange = relevant;
@@ -1075,7 +1076,8 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       );
       bindModal(async () => {
         await api("admin/schedule?commit=true", body);
-        location.reload();
+        document.querySelector("dialog[open]")?.close();
+        await render();
       });
     });
   };
@@ -1104,26 +1106,177 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       });
     });
   };
-  actions.runBackup = async () => {
-    await api("admin/backup", {});
-    await render();
+  // A backup action that is not plain JSON: ask who the owner is when needed, then go on.
+  const confirmed = async (path, body) => {
+    const send = () =>
+      fetch("/api/v1/admin/" + path, {
+        method: "POST",
+        headers: { "X-PV": "1", ...(body instanceof FormData ? {} : { "Content-Type": "application/json" }) },
+        body: body instanceof FormData ? body : "{}",
+        cache: "no-store",
+      });
+    let r = await send();
+    if (r.status === 428) {
+      await ownerCheck((await r.json().catch(() => ({}))).otp);
+      r = await send();
+    }
+    if (!r.ok) throw Error((await r.json().catch(() => ({}))).detail || (r.status === 413 ? "فایل از 256 مگابایت بزرگ‌تر است." : "درخواست انجام نشد."));
+    return r;
+  };
+  const size = (bytes) =>
+    '<bdi dir="ltr">' + (bytes < 1048576 ? Math.max(1, Math.round(bytes / 1024)) + " KB" : (bytes / 1048576).toFixed(1) + " MB") + "</bdi>";
+  const backupKinds = { auto: ["خودکار", "cyan"], manual: ["دستی", "emerald"], "before-restore": ["پیش از بازگردانی", "amber"], "": ["قدیمی", "muted"] };
+  const backupTrouble = (last) =>
+    ["failed", "ready"].includes(last?.state) ? "آخرین پشتیبان‌گیری ناموفق بود" + (last.result ? ": " + last.result : "") + (last.state === "ready" ? " — چند دقیقهٔ دیگر خودکار دوباره امتحان می‌شود." : "")
+      : last?.state === "review" ? (last.result ? "آخرین نسخه ساخته شد ولی به گروه تلگرام نرسید." : "آخرین پشتیبان‌گیری نیمه‌کاره ماند.") : "";
+  // The worker writes the file; look again until it is done.
+  let watching = false;
+  const watchBackup = async () => {
+    if (watching) return;
+    watching = true;
+    try {
+      for (let i = 0; i < 90; i++) {
+        await new Promise((next) => setTimeout(next, 1500));
+        const state = await api("admin/backups");
+        if (!state.working) return state;
+      }
+    } finally {
+      watching = false;
+    }
+  };
+  const followBackup = async () => {
+    const state = await watchBackup().catch(() => null);
+    if (state && main.closest("[data-section]")?.dataset.section === "backup") await render();
+    return state;
+  };
+  actions.runBackup = async (id, el) => {
+    if (el) el.disabled = true;
+    try {
+      await confirmed("backup");
+      if (main.closest("[data-section]")?.dataset.section === "backup") {
+        await render();
+        return;
+      }
+      show("نقطهٔ بازیابی", "نسخهٔ پشتیبان در حال ساخت است…");
+      const state = await followBackup();
+      if (!document.querySelector("dialog[open]")) return;
+      show("نقطهٔ بازیابی", esc(!state ? "ساخت نسخه طول کشیده است؛ نتیجه را در صفحهٔ پشتیبان‌گیری ببینید."
+        : backupTrouble(state.last) || "نسخهٔ پشتیبان ساخته شد و در صفحهٔ پشتیبان‌گیری آماده است."));
+    } finally {
+      if (el) el.disabled = false;
+    }
+  };
+  actions.migrationBundle = () => {
+    show("بستهٔ انتقال به سرور دیگر", form(
+      '<p class="dim">همهٔ داده‌ها همراه کلیدهای رمز این سرور در یک فایل قرار می‌گیرد. هر کس این فایل را داشته باشد به اطلاعات سرویس مشتری‌ها دسترسی دارد؛ پس از انتقال پاکش کنید.</p>', "دریافت بسته"));
+    bindModal(async () => {
+      const r = await confirmed("backup/migration"), link = document.createElement("a");
+      link.href = URL.createObjectURL(await r.blob());
+      link.download = /filename="([^"]+)"/.exec(r.headers.get("content-disposition") || "")?.[1] || "phoenix-migration.tgz";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+      document.querySelector("dialog[open]")?.close();
+    });
+  };
+  const confirmRestore = (about, source) => {
+    show("تأیید بازگردانی", form(
+      facts([["تاریخ نسخه", date(about.at)], ["کاربران", String(about.members)], ["سرویس‌ها", String(about.services)], ["سفارش‌ها", String(about.orders)]]) +
+      '<div class="notice crimson">' + icon("triangle-alert") + "<div>همهٔ داده‌های فعلی سایت با این نسخه جایگزین می‌شود و باید دوباره وارد شوید. " +
+      (about.shared ? "پیش از آن، یک نسخهٔ احتیاطی از دادهٔ فعلی روی سرور ذخیره می‌شود." : "این کار برگشت ندارد؛ اول از دادهٔ فعلی بکاپ بگیرید.") + "</div></div>" +
+      fields([["password", "رمز مالک", "password", "", 'required minlength="12" autocomplete="current-password"']], esc), "بازگردانی"));
+    bindModal(async (f) => {
+      const body = source();
+      body.append("password", f.get("password"));
+      await confirmed("backup/restore", body);
+      document.querySelector("#pvOnline output").textContent = "بازگردانی کامل شد. در حال رفتن به صفحهٔ ورود…";
+      setTimeout(() => { location.href = "/"; }, 1300);
+      await new Promise(() => {});
+    });
+  };
+  const checkRestore = async (source) => {
+    const body = source();
+    body.append("commit", "false");
+    confirmRestore(await (await confirmed("backup/restore", body)).json(), source);
+  };
+  actions.restorePoint = async (name, el) => {
+    el.disabled = true;
+    try {
+      await checkRestore(() => {
+        const body = new FormData();
+        body.append("name", name);
+        return body;
+      });
+    } finally {
+      el.disabled = false;
+    }
   };
   actions.restoreUpload = () => {
     show("بازگردانی از فایل", form(
-      '<div class="notice crimson">'+icon("triangle-alert")+'<div>هشدار: همهٔ داده‌های فعلیِ این سرور پاک و با محتوای فایل جایگزین می‌شود. این کار بازگشت‌ناپذیر است و پس از آن باید دوباره وارد شوی.</div></div>'
-      +fileField("فایل بکاپ (.pv) یا بستهٔ مهاجرت (.tgz)", 'accept=".pv,.tgz,.gz" required')
-      +'<label class="field"><span>رمز مالک</span><input type="password" name="password" required autocomplete="current-password" minlength="12"></label>', "بازگردانی"));
-    bindModal(async f => {
+      fileField("فایل بکاپ (.pv) یا بستهٔ انتقال (.tgz)", 'accept=".pv,.tgz,.gz" required') +
+      '<p class="dim">اول فایل بررسی می‌شود؛ تا تأیید نهایی چیزی عوض نمی‌شود.</p>', "بررسی فایل"));
+    bindModal(async (f) => {
       const file = f.get("file");
-      if (!file || !file.size) throw new Error("یک فایل انتخاب کنید.");
-      const r = await fetch("/api/v1/admin/backup/restore", {
-        method: "POST", headers: { "X-PV": "1" }, body: f, cache: "no-store" });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "بازگردانی ناموفق بود.");
-      const out = document.querySelector("#pvOnline output");
-      if (out) out.textContent = "بازگردانی کامل شد؛ در حال انتقال به صفحهٔ ورود…";
-      setTimeout(() => { location.href = "/"; }, 1300);
+      if (!file?.size) throw Error("یک فایل انتخاب کنید.");
+      await checkRestore(() => {
+        const body = new FormData();
+        body.append("file", file);
+        return body;
+      });
     });
   };
+  actions.deleteBackup = (name) => {
+    const point = op.points.find((x) => x.name === name);
+    show("حذف نسخهٔ پشتیبان", form("<p>نسخهٔ " + date(point.at) + " برای همیشه از سرور پاک می‌شود.</p>", "حذف نسخه"));
+    bindModal(async () => {
+      await confirmed("backups/" + encodeURIComponent(name) + "/delete");
+      document.querySelector("dialog[open]")?.close();
+      await render();
+    });
+  };
+  const planText = (s) => {
+    if (!s.mode) return "";
+    const at = '<bdi dir="ltr">' + String(s.hour).padStart(2, "0") + ":" + String(s.minute).padStart(2, "0") + "</bdi>";
+    const days = ["یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه", "شنبه"];
+    const zone = s.zone === "UTC" ? " به وقت UTC" : " به وقت تهران";
+    return s.mode === "daily" ? "هر روز ساعت " + at + zone
+      : s.mode === "weekly" ? "هر " + days[s.weekday] + " ساعت " + at + zone
+      : s.mode === "1" ? "هر ساعت" : "هر " + s.mode + " ساعت";
+  };
+  function backupPage() {
+    const alert = (text, tone = "crimson") => '<div class="notice ' + tone + '">' + icon("triangle-alert") + "<div>" + text + "</div></div>";
+    if (!op.key) return widget("پشتیبان‌گیری", alert("کلید پشتیبان روی سرور تنظیم نشده است و بکاپ ساخته نمی‌شود."));
+    const trouble = backupTrouble(op.last), last = op.points[0];
+    const row = (p) => {
+      const [name, tone] = backupKinds[p.kind] || backupKinds[""];
+      return '<li><div class="backupWhen"><strong>' + date(p.at) + "</strong><small>" + size(p.size) + "</small></div>" + chip(name, tone) +
+        '<div class="actions"><a class="btn btn-glass sm" href="/api/v1/admin/backups/' + encodeURIComponent(p.name) + '" download>' + icon("download", 16) + "دانلود</a>" +
+        btn("restorePoint", "بازگردانی", "archive-restore", "sm", p.name) + btn("deleteBackup", "حذف", "trash-2", "sm", p.name) + "</div></li>";
+    };
+    return (trouble ? alert(esc(trouble)) : "") +
+      widget("نسخه‌های روی سرور",
+        (op.working ? '<p class="liveNote">نسخهٔ تازه در حال ساخت است…</p>' : "") +
+        (!op.shared ? alert("این صفحه هنوز به پوشهٔ بکاپ سرور دسترسی ندارد؛ تا آن موقع از «دانلود بکاپ همین لحظه» استفاده کنید.", "amber")
+          : last ? '<ul class="backupList">' + op.points.map(row).join("") + "</ul>"
+          : op.working ? "" : '<p class="dim">هنوز نسخه‌ای ساخته نشده است.</p>'),
+        btn("runBackup", op.working ? "در حال ساخت…" : "ساخت نسخهٔ تازه", "plus", "sm primary")) +
+      '<div class="two">' +
+      widget("پشتیبان‌گیری خودکار",
+        op.schedule.mode
+          ? facts([["برنامه", "<span>" + planText(op.schedule) + "</span>"], ["نوبت بعدی", op.slots.length ? date(op.slots[0]) : ""], ["نگهداری", op.schedule.keep + " نسخهٔ خودکار آخر"],
+              ["ارسال به تلگرام", op.telegram ? '<bdi dir="ltr">@' + esc(op.telegram) + "</bdi>" : "وصل نیست"]])
+          : '<p class="dim">خاموش است و نسخه‌ای خودکار ساخته نمی‌شود.</p>',
+        btn("schedule", "تنظیم", "calendar-clock", "sm") + btn("ownerPage", "ربات بکاپ", "bot", "sm", "telegram")) +
+      widget("دانلود و انتقال",
+        '<p class="dim">بکاپ برای بازگردانی روی همین سرور است. برای رفتن به سرور دیگر «بستهٔ انتقال» را بگیرید و در صفحهٔ پشتیبان‌گیری همان سرور بازگردانی کنید.</p>' +
+        '<div class="actions"><a class="btn btn-primary sm" href="/api/v1/admin/backup/download" download>' + icon("download", 16) + "دانلود بکاپ همین لحظه</a>" +
+        btn("migrationBundle", "بستهٔ انتقال", "package", "sm") + btn("restoreUpload", "بازگردانی از فایل", "upload", "sm") + "</div>") +
+      widget("خروجی اکسل (CSV)",
+        '<div class="actions"><a class="btn btn-glass sm" href="/api/v1/admin/people?download=true">' + icon("users", 16) + 'کاربران</a><a class="btn btn-glass sm" href="/api/v1/admin/report?download=true&days=30">' + icon("file-spreadsheet", 16) + "فروش 30 روز</a></div>") +
+      widget("سبک‌کردن بکاپ",
+        '<p class="dim">تصویر رسید سفارش‌های قطعی قدیمی پاک می‌شود؛ خود سفارش‌ها می‌مانند.</p>',
+        btn("receiptCleanup", "پاک‌سازی رسیدها", "trash-2", "sm")) +
+      "</div>";
+  }
   actions.pendingBatch = async () => {
     const query = document.querySelector("[name=lookup]").value;
     if (
@@ -1286,7 +1439,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
     if (version !== renderVersion) return;
     data = snapshot;
     const heading=app.querySelector(".pageTop");
-    const descriptions={panels:"اتصال به W-UI و تعیین منبع تحویل پلن‌ها",users:"عضویت، دسترسی و اعتبار حساب‌های کاربری",services:"مصرف، انقضا و وضعیت سرویس‌های کاربران",catalog:"تعرفه‌ها، ظرفیت، قوانین و پرسش‌های متداول",finance:"بررسی سفارش‌ها، پرداخت‌ها و روش‌های تسویه",lessons:"ویرایش، ترتیب و وضعیت انتشار راهنماهای سایت",automation:"سیاست عضویت، پرداخت و تحویل سرویس",crisis:"کنترل دسترسی، اطلاع‌رسانی و جبران اختلال",backup:"خروجی داده‌ها و بازگردانی تغییرات",telegram:"تنظیمات اتصال و دسترسی ربات‌ها"};
+    const descriptions={panels:"اتصال به W-UI و تعیین منبع تحویل پلن‌ها",users:"عضویت، دسترسی و اعتبار حساب‌های کاربری",services:"مصرف، انقضا و وضعیت سرویس‌های کاربران",catalog:"تعرفه‌ها، ظرفیت، قوانین و پرسش‌های متداول",finance:"بررسی سفارش‌ها، پرداخت‌ها و روش‌های تسویه",lessons:"ویرایش، ترتیب و وضعیت انتشار راهنماهای سایت",automation:"سیاست عضویت، پرداخت و تحویل سرویس",crisis:"کنترل دسترسی، اطلاع‌رسانی و جبران اختلال",backup:"ساخت، نگهداری و بازگردانی نسخه‌های پشتیبان",telegram:"تنظیمات اتصال و دسترسی ربات‌ها"};
     const intro=heading.querySelector("p");
     intro.className=page==="admin"?"phoneDate":"";
     intro.textContent=descriptions[page] || new Date().toLocaleDateString("fa-IR-u-nu-latn");
@@ -1300,7 +1453,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
     if (page === "telegram")
       return renderBots(main, actions, button, icon, esc, show);
     if (page === "admin") return renderReport(main, actions, icon, esc, show, data);
-    const operations = await api("admin/operations");
+    const operations = page === "backup" ? await api("admin/backups") : {};
     if (version !== renderVersion) return;
     op = operations;
     if (page==="panels") {
@@ -1380,20 +1533,12 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
           '<p class="dim">اتصال پلن‌ها به پنل‌های W-UI برای تحویل خودکار.</p>',
           btn("ownerPage","مدیریت پنل‌های تأمین‌کننده","server","sm","panels"),
         ),
-      backup: () =>
-        '<div class="two">'+widget("نسخهٔ رمزدار سرور",op.backup
-          ? '<p class="dim" style="margin:0 0 11px">کلید پشتیبان تنظیم شده است. همین‌جا دانلود کن؛ نیازی به ترمینال نیست.</p>'
-            +'<div class="actions"><a class="btn btn-primary sm" href="/api/v1/admin/backup/download">'+icon("download",17)+'دانلود بکاپ کامل</a>'
-            +'<a class="btn btn-glass sm" href="/api/v1/admin/backup/migration">'+icon("download",17)+'بستهٔ مهاجرت</a></div>'
-            +'<p class="dim" style="margin:11px 0 0">«بستهٔ مهاجرت» شاملِ کلیدهای رمز است؛ محرمانه نگه‌دار. بازگردانی روی سرور جدید با دستور <bdi dir="ltr" class="mono">phoenix-verify import</bdi>.</p>'
-          : "کلید پشتیبان تنظیم نشده است.")+
-        widget("انتقال داده‌ها",'<div class="actions"><a class="btn btn-glass sm" href="/api/v1/admin/people?download=true">کاربران CSV</a><a class="btn btn-glass sm" href="/api/v1/admin/report?download=true&days=30">گزارش فروش CSV</a></div>')+"</div>"+
-        widget("نقاط بازیابی",list(op.jobs.filter(j=>j.kind==="backup"),j=>card(({done:"انجام‌شده",failed:"ناموفق",ready:"در صف",review:"نیازمند بررسی",running:"در حال اجرا"})[j.state] || j.state,date(j.due)+" · "+esc(j.result || ""))),op.backup?btn("runBackup","ساخت نقطه بازیابی","plus","sm accent"):"")+
-        widget("بازگردانی از فایل",'<p class="dim" style="margin:0">فایلِ بکاپ یا بستهٔ مهاجرت را آپلود کن تا داده‌ها بازگردانده شوند — بدون ترمینال. همهٔ داده‌های فعلی جایگزین می‌شود، پس روی سروری بزن که می‌خواهی داده‌اش را جایگزین کنی.</p>',op.backup?btn("restoreUpload","بازگردانی از فایل","database-backup","sm accent"):"")+
-        widget("زمان‌بندی",op.slots.map(date).join(" · ") || "خاموش",btn("schedule","زمان‌بندی","calendar-clock","sm"))+
-        widget("نگهداری و پاک‌سازی",'<p class="dim">حذف تصویر رسید سفارش‌های قطعی قدیمی؛ خود سفارش‌ها می‌مانند.</p>',btn("receiptCleanup","پاک‌سازی رسیدهای قدیمی","trash-2","sm accent")),
-
+      backup: backupPage,
     }[page]();
+    if (page === "backup" && op.working) {
+      main.querySelector('[data-a="runBackup"]').disabled = true;
+      followBackup();
+    }
     pulse();
   }
   actions.openList = async key => {

@@ -12,6 +12,8 @@ class Schedule(Input):
     minute: int = Field(default=0, ge=0, le=59)
     weekday: int = Field(default=6, ge=0, le=6)
     zone: Literal["UTC", "Asia/Tehran"] = "Asia/Tehran"
+    # Scheduled copies kept on the server; the ones made by hand are never dropped.
+    keep: int = Field(default=14, ge=1, le=500)
     version: str = ""
 
 

@@ -5,6 +5,7 @@ from pathlib import Path
 from alembic import command
 from alembic.config import Config
 from psycopg import sql
+from archive import tables
 from database import engine
 
 
@@ -36,6 +37,14 @@ def migrate():
                 "REVOKE INSERT, UPDATE, DELETE ON alembic_version FROM phoenix_runtime"
             )
             cur.execute("REVOKE UPDATE, DELETE ON ledger,audit FROM phoenix_runtime")
+            # Restoring a backup replaces every table at once. That is the only way the
+            # application may remove ledger or audit rows; it cannot alter a single one.
+            cur.execute(sql.SQL("""CREATE OR REPLACE FUNCTION public.phoenix_wipe() RETURNS void
+                LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp
+                AS 'TRUNCATE {} CASCADE'""").format(sql.SQL(",").join(
+                    sql.Identifier(t) for t in ("session", "pairing", "jobs", *tables))))
+            cur.execute("REVOKE ALL ON FUNCTION public.phoenix_wipe() FROM PUBLIC")
+            cur.execute("GRANT EXECUTE ON FUNCTION public.phoenix_wipe() TO phoenix_runtime")
 
 
 if __name__ == "__main__":

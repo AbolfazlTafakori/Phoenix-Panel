@@ -1,4 +1,5 @@
-import json, os, re, hashlib, hmac, secrets
+import json, os, re, hashlib, hmac, secrets, time
+import botemoji
 from cryptography.fernet import Fernet
 from fastapi import Request
 from pydantic import Field, SecretStr
@@ -54,7 +55,6 @@ class Config(Input):
     token: SecretStr = SecretStr("")
     hook: SecretStr = SecretStr("")
     group_id: str = ""
-    pack: str = Field(default="", max_length=120)
     topic: int | None = Field(default=None, ge=1, le=2147483647)
     version: str = ""
     disconnect: bool = False
@@ -65,10 +65,9 @@ def status(request: Request):
     with conn() as c:
         actor(c, request, True)
         return {
-            r["kind"]: r
-            for r in c.execute(
-                "SELECT kind,identity,username,owner_id,group_id,topic,version FROM bots"
-            )
+            r["kind"]: dict({k: r[k] for k in ("kind", "identity", "username", "owner_id", "group_id", "topic", "version")},
+                            premium=bool(json.loads(r["emoji"] or "{}").get("t")))
+            for r in c.execute("SELECT * FROM bots")
         }
 
 
@@ -176,47 +175,67 @@ def configure(d: Config, request: Request):
     premium = reached = False
     if d.kind == "sales":
         try:
-            bot.call("setMyCommands", commands=json.dumps([{"command": "start", "description": "منوی اصلی"}]))
+            furnish(bot, d.owner_id)
         except Unavailable:
             pass
-        icons = emoji_ids(bot, d.pack)
-        hello = "✅ ربات فروش به سایت وصل شد.\n\n🔔 عضویت، رسید و سفارش تازه همین‌جا خبر داده می‌شود."
-        try:
-            # What comes back shows whether Telegram kept the premium emoji.
-            sent = tell(bot, d.owner_id, hello, icons)
-            reached = True
-            premium = any(e.get("type") == "custom_emoji" for e in sent.get("entities") or [])
-        except Refused:
-            try:
-                tell(bot, d.owner_id, hello)
-                reached = True
-            except Unavailable:
-                pass
-        except Unavailable:
-            pass  # Telegram lets a bot write only to those who pressed Start.
-        if premium:
-            with conn(True) as c:
-                c.execute("UPDATE bots SET emoji=? WHERE kind='sales' AND identity=?", (json.dumps(icons), identity))
+        reached, premium = try_emoji(
+            bot, identity, d.owner_id,
+            "✅ ربات فروش به سایت وصل شد.\n\n🔔 عضویت، رسید و سفارش تازه همین‌جا خبر داده می‌شود.")
     return {"ok": True, "username": username, "reached": reached, "premium": premium}
 
 
-# Telegram's own animated versions of the ordinary emoji; the owner's pack comes first.
-PACKS = ("RestrictedEmoji", "NewsEmoji")
+def usable(bot):
+    """Our custom emoji that Telegram still has, as stored for the bot."""
+    wanted = {*botemoji.BUTTON.values(), *botemoji.TEXT.values()}
+    found = {s.get("custom_emoji_id") for s in
+             bot.call("getCustomEmojiStickers", custom_emoji_ids=json.dumps(sorted(wanted)))}
+    keep = lambda icons: {k: v for k, v in icons.items() if v in found}
+    return {"v": botemoji.VERSION, "b": keep(botemoji.BUTTON), "t": keep(botemoji.TEXT)}
 
 
-def emoji_ids(bot, pack=""):
-    """{emoji: custom emoji id} from the packs, the first one that has it."""
-    out = {}
-    name = pack.strip().rstrip("/").rsplit("/", 1)[-1]
-    for one in ((name,) if re.fullmatch(r"[A-Za-z0-9_]{1,64}", name) else ()) + PACKS:
+def try_emoji(bot, identity, owner_id, message):
+    """Write to the owner with premium emoji and see whether Telegram kept them.
+    Returns (the owner got it, premium emoji work); the answer is kept for the bot."""
+    none, premium = {"v": botemoji.VERSION}, False
+    try:
+        icons = usable(bot)
+    except (Unavailable, TypeError, AttributeError):
+        icons = none
+    try:
+        sent = tell(bot, owner_id, message, icons)
+        premium = any(e.get("type") == "custom_emoji" for e in sent.get("entities") or [])
+    except Refused:
         try:
-            stickers = bot.call("getStickerSet", name=one)["stickers"]
-        except (Unavailable, KeyError, TypeError):
-            continue
-        for s in stickers:
-            if s.get("custom_emoji_id") and s.get("emoji"):
-                out.setdefault(s["emoji"].rstrip("\ufe0f"), s["custom_emoji_id"])
-    return out
+            tell(bot, owner_id, message)
+        except Unavailable:
+            return False, False
+    except Unavailable:
+        return False, False  # Telegram lets a bot write only to those who pressed Start.
+    with conn(True) as c:
+        c.execute("UPDATE bots SET emoji=? WHERE kind='sales' AND identity=?",
+                  (json.dumps(icons if premium else none), identity))
+    return True, premium
+
+
+checked = 0
+
+
+def refresh_emoji():
+    """After an update brings other emoji, a connected bot checks them by itself."""
+    global checked
+    if time.time() - checked < 3600:
+        return
+    with conn() as c:
+        row = get(c, "sales")
+    if not row or not row["token"] or json.loads(row["emoji"] or "{}").get("v") == botemoji.VERSION:
+        return
+    checked = time.time()
+    try:
+        bot = client(row)
+        furnish(bot, row["owner_id"])
+        try_emoji(bot, row["identity"], row["owner_id"], "✨ ربات فروش به‌روز شد.")
+    except Unavailable:
+        pass
 
 
 def send(bot, chat, screen, icons=None):
@@ -235,19 +254,56 @@ def deliver(row, chat, screen):
     try:
         return send(bot, chat, screen, have)
     except Refused:
-        if not have:
+        if not have.get("t"):
             raise
         sent = send(bot, chat, screen)
         with conn(True) as c:
-            c.execute("UPDATE bots SET emoji=NULL WHERE kind='sales' AND version=?", (row["version"],))
+            c.execute("UPDATE bots SET emoji=? WHERE kind='sales' AND version=?",
+                      (json.dumps({"v": botemoji.VERSION}), row["version"]))
         return sent
 
 
-def owner_screen(message):
+def owner_screen(message, buttons=None):
+    """`buttons` are what tell_owner() stored: (label, action, id it is about)."""
     import salesbot
 
+    rows = [[(label, f"+{action}:{salesbot.short(id)}", "success") for label, action, id in buttons]] if buttons else []
+    return salesbot.esc(message), rows + [[("👑 منوی مدیریت", "+h", "primary")]]
+
+
+def photo(row, chat, data, caption):
+    try:
+        client(row).call("sendPhoto", chat_id=int(chat), caption=caption, files={"photo": ("receipt.jpg", data, "image/jpeg")})
+    except Unavailable:
+        try:
+            deliver(row, chat, ("⚠️ عکس فرستاده نشد؛ رسید را در پنل سایت ببینید.", []))
+        except Unavailable:
+            pass
+
+
+def listed(*pairs):
+    return json.dumps([{"command": k, "description": v} for k, v in pairs])
+
+
+COMMANDS = listed(("start", "منوی اصلی"), ("plans", "خرید سرویس"), ("services", "سرویس‌های من"), ("orders", "سفارش‌ها"),
+                  ("wallet", "شارژ کیف پول"), ("account", "حساب کاربری"), ("help", "آموزش و پشتیبانی"))
+OWNER_COMMANDS = listed(("start", "منوی مدیریت"), ("receipts", "رسیدهای منتظر بررسی"), ("orders", "سفارش‌ها"),
+                        ("members", "کاربران"), ("report", "گزارش فروش"), ("plans", "پلن‌ها"), ("settings", "تنظیمات"))
+
+
+def furnish(bot, owner_id):
+    """The command lists and the button beside the message box, which opens the mini app."""
     origin = os.getenv("PV_ORIGIN", "")
-    return salesbot.esc(message), [[("🌐 پنل مدیریت", origin, "primary")]] if origin.startswith("https://") else []
+    steps = [("setMyCommands", {"commands": COMMANDS}),
+             ("setMyCommands", {"commands": OWNER_COMMANDS, "scope": json.dumps({"type": "chat", "chat_id": int(owner_id)})})]
+    if origin.startswith("https://"):
+        steps.append(("setChatMenuButton", {"menu_button": json.dumps(
+            {"type": "web_app", "text": "ورود به سایت", "web_app": {"url": origin + "/app"}})}))
+    for method, fields in steps:
+        try:
+            bot.call(method, **fields)
+        except Refused:
+            pass  # The owner's own list needs a chat they have started.
 
 
 def tell(bot, owner_id, message, icons=None):

@@ -590,8 +590,8 @@ const planFor = (pid, d = db) => {
   return [t, t && by(t.plans, pid)];
 };
 const titleOf = (m) =>
-  (m.renew ? "تمدید " : "خرید ") +
-  (m.name.startsWith(kinds[m.kind] + " ") ? "" : kinds[m.kind] + " ") +
+  (m.kind === "wallet" ? "" : m.renew ? "تمدید " : "خرید ") +
+  (!kinds[m.kind] || m.name.startsWith(kinds[m.kind] + " ") ? "" : kinds[m.kind] + " ") +
   m.name;
 const mobileOf = (u) =>
   u.phone ??
@@ -775,7 +775,7 @@ const orderRow = ({ id, name, kind, renew, at, amount, tone, status, action }, i
   return `<div class="orderLine orderEntry" role="row" style="--seq:${Math.min(5, index)}">
    <div class="orderService" role="cell">
     <i class="pvSymbol ${panel ? "lilac" : "sky"}">${icon(panel ? "server" : "network", 21)}</i>
-    <div><strong dir="rtl">${esc(digits(name))}</strong><small>${renew ? "تمدید" : "خرید"} ${kinds[kind]}</small></div>
+    <div><strong dir="rtl">${esc(digits(name))}</strong><small>${kind === "wallet" ? "افزایش موجودی" : (renew ? "تمدید " : "خرید ") + kinds[kind]}</small></div>
    </div>
    <div class="orderNumber" role="cell">${mono(id)}${mini("copy", "کپی شماره سفارش " + id, "copy", id, "bare")}</div>
    <div class="orderWhen" role="cell"><span>${orderDate.format(at)}</span><bdi dir="ltr">${orderClock.format(at)}</bdi></div>
@@ -1164,6 +1164,10 @@ Object.assign(actions, {
         btn("unlink", "لغو درخواست", "x", "bare") +
         "</div>",
     );
+  },
+  async linkHere(peer) {
+    await rpc("/pair/telegram", { data: sessionStorage.getItem("pvTelegram") });
+    location.reload();
   },
   async confirmLink(peer) {
     await rpc("/pair/confirm", { peer });

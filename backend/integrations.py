@@ -99,7 +99,7 @@ def payment(job):
         from stock import allocate
 
         if not allocate(c, id):
-            tell_owner(c, WAITING.format(id))
+            tell_owner(c, WAITING.format(id), ("📦 دیدن سفارش", "i", id))
     return "done"
 
 
@@ -213,5 +213,5 @@ def fulfill(job):
                 (id, job["id"], job["lease"]),
             ).rowcount
             if stuck:
-                tell_owner(c, f"⚠️ ساخت خودکار سفارش {id} ناموفق بود؛ در مرکز مالی بررسی کنید.")
+                tell_owner(c, f"⚠️ ساخت خودکار سفارش {id} ناموفق بود.", ("📦 بررسی سفارش", "i", id))
         return "review"

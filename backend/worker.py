@@ -75,7 +75,7 @@ def scan():
                     s["capacity"] and s["used"] >= s["capacity"] * usage / 100,
                     f"حجم سرویس «{name}» به پایان رسید. برای ادامه، حجم یا پلن جدید تهیه کنید."
                     if depleted
-                    else f"مصرف سرویس «{name}» به {usage}٪ رسید. در صورت نیاز حجم بیشتری تهیه کنید.",
+                    else f"مصرف سرویس «{name}» به {usage}% رسید. در صورت نیاز حجم بیشتری تهیه کنید.",
                 ),
             ]:
                 if not condition:
@@ -239,7 +239,7 @@ def run(job):
                 config = bots.get(c, "sales")
             if not config or config["identity"] != d["bot"]:
                 return finish(job, "cancelled", "")
-            bots.deliver(config, config["owner_id"], bots.owner_screen(d["body"]))
+            bots.deliver(config, config["owner_id"], bots.owner_screen(d["body"], d.get("buttons")))
         else:
             state = "failed"
     except Exception as error:
@@ -272,6 +272,7 @@ if __name__ == "__main__":
             print("backup folder:", error, flush=True)
         scan()
         enforce()
+        bots.refresh_emoji()
         while job := claim():
             run(job)
         time.sleep(30)

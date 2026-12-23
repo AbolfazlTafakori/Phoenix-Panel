@@ -237,7 +237,8 @@ function membershipChart() {
 }
 
   let queueTab = "users", pending;
-  const paid = snapshot.orders.filter(o => o.state === "approved");
+  // A wallet top-up is counted when it is spent, not twice.
+  const paid = snapshot.orders.filter(o => o.state === "approved" && o.invoice.plan.category !== "wallet");
   const receipts = snapshot.orders.filter(o => o.state === "pending_review");
   const deliveries = paid.filter(o => o.delivery !== "delivered");
   const tile = (key,title,value,glyph,color,detail,unit="") =>

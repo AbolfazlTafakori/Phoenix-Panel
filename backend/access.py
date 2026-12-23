@@ -10,12 +10,12 @@ import secrets
 import time
 
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 import json
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
-from starlette.background import BackgroundTask
+from starlette.background import BackgroundTask, BackgroundTasks
 
 ROOT = Path(__file__).resolve().parent
 DB = os.getenv("PV_DB", str(ROOT / "members.sqlite3"))
@@ -66,7 +66,7 @@ def derive(password, salt):
     ).hex()
 
 
-import shop, bots, bot_selection, salesbot
+import shop, bots, bot_selection, salesbot, adminbot
 from database import conn
 from sqlalchemy.exc import IntegrityError
 from argon2 import PasswordHasher
@@ -141,6 +141,9 @@ async def boundary(request: Request, call_next):
                 headers={"Cache-Control": "no-store"},
             )
     out = await call_next(request)
+    if path not in ("/", "/app"):
+        # Those two name who may frame them (Telegram's web client) in their own policy.
+        out.headers["X-Frame-Options"] = "DENY"
     out.headers.update(
         {
             "X-Request-ID": secrets.token_hex(12),
@@ -148,7 +151,6 @@ async def boundary(request: Request, call_next):
             "Vary": "Cookie",
             "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "no-referrer",
-            "X-Frame-Options": "DENY",
             "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
         }
     )
@@ -269,7 +271,7 @@ def current(c, req, access="approved"):
     return u
 
 
-def enter(c, req, response, uid):
+def enter(c, req, response, uid, framed=False):
     key = secrets.token_urlsafe(32)
     c.execute("DELETE FROM session WHERE key=? OR expires<=?", (sid(req), now()))
     c.execute("INSERT INTO session VALUES(?,?,?)", (digest(key), uid, now() + ttl))
@@ -277,10 +279,24 @@ def enter(c, req, response, uid):
         "SELECT id FROM member WHERE id=? AND role='admin'", (uid,)
     ).fetchone():
         c.execute("INSERT INTO owner_check VALUES(?,?)", (digest(key), now()))
+    # In Telegram's web client the site is a frame, where a strict cookie is never sent.
+    # Partitioned keeps that one inside Telegram; POSTs are held to our own origin anyway.
+    framed = SECURE and (framed or req.cookies.get(FRAME) == "1")
     response.set_cookie(
-        COOKIE, key, secure=SECURE, httponly=True, samesite="strict", max_age=ttl
+        COOKIE, key, secure=SECURE, httponly=True, samesite="none" if framed else "strict", max_age=ttl
     )
+    if framed:
+        partition(response)
     return {"ok": True}
+
+
+FRAME = "__Host-pvframe"
+
+
+def partition(response):
+    """Python before 3.14 cannot write this attribute itself."""
+    name, value = response.raw_headers[-1]
+    response.raw_headers[-1] = (name, value + b"; Partitioned")
 
 
 @app.post("/account/register")
@@ -302,7 +318,7 @@ def register(d: Signup, request: Request, response: Response):
         with conn(True) as c:
             shop.check(shop.settings(c).get("registration", True), "ثبت‌نام متوقف است.")
             uid = create(c, d, salt, hashed)
-            shop.tell_owner(c, f"👤 درخواست عضویت تازه: {d.username.lower()}")
+            shop.tell_owner(c, f"👤 درخواست عضویت تازه: {d.fullName.strip()} ({d.username.lower()})", ("👤 بررسی درخواست", "m", uid))
             return enter(c, request, response, uid)
     except IntegrityError:
         raise HTTPException(409, "امکان ثبت با این مشخصات وجود ندارد.")
@@ -394,18 +410,7 @@ def logout(request: Request, response: Response):
 def decide(d: Decision, request: Request):
     with conn(True) as c:
         admin = current(c, request, "admin")
-        shop.audit(c, admin["id"], d.status, d.uid)
-        if (
-            d.status == d.previous
-            or not c.execute(
-                """UPDATE member SET status=?,peer=NULL,bot=NULL,linkedAt=NULL
-              WHERE id=? AND role='user' AND status=?""",
-                (d.status, d.uid, d.previous),
-            ).rowcount
-        ):
-            raise HTTPException(409, "وضعیت درخواست تغییر کرده است. صفحه را تازه کنید.")
-        c.execute("DELETE FROM session WHERE uid=?", (d.uid,))
-        c.execute("DELETE FROM pairing WHERE uid=?", (d.uid,))
+        management.judge(c, admin["id"], d.uid, d.status, d.previous)
     return {"ok": True}
 
 
@@ -483,6 +488,9 @@ def page(request: Request):
             ": login + pass + field('otp','کد دومرحله‌ای (در صورت فعال بودن)','','autocomplete=one-time-code inputmode=numeric')}",
         )
     nonce = secrets.token_urlsafe(24)
+    mini = (ROOT.parent / "frontend/miniapp.js").read_text("utf8")
+    template = template.replace(
+        "</head>", f'<script nonce="%%NONCE%%">{mini}</script></head>', 1)
     template = template.replace(
         "%%ICONS%%", (ROOT.parent / "frontend/icons.js").read_text("utf8")
     )
@@ -495,8 +503,80 @@ def page(request: Request):
     # media-src allows operator-set tutorial videos (direct files and uploads);
     # frame-src is a fixed allowlist of trusted video embed hosts only.
     embeds = "https://www.youtube.com https://www.youtube-nocookie.com https://www.aparat.com"
-    policy = f"default-src 'none'; script-src 'nonce-{nonce}' 'strict-dynamic'; img-src data: 'self' blob: https:; media-src 'self' blob: https:; frame-src {embeds}; style-src 'self' 'unsafe-inline'; font-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    policy = f"default-src 'none'; script-src 'nonce-{nonce}' 'strict-dynamic'; img-src data: 'self' blob: https:; media-src 'self' blob: https:; frame-src {embeds}; style-src 'self' 'unsafe-inline'; font-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors {TELEGRAM_WEB}"
     return HTMLResponse(content, headers={"Content-Security-Policy": policy})
+
+
+def opened_by(c, data):
+    """The Telegram user whose mini app window sent this, by the signature made with our bot's token."""
+    row = bots.get(c, "sales")
+    fields = dict(parse_qsl(data, keep_blank_values=True))
+    given = fields.pop("hash", "")
+    shop.check(row and row["token"] and given, "ورود از تلگرام در دسترس نیست.", 403)
+    lines = "\n".join(f"{k}={v}" for k, v in sorted(fields.items()))
+    secret = hmac.new(b"WebAppData", bots.client(row).token.encode(), hashlib.sha256).digest()
+    ours = hmac.new(secret, lines.encode(), hashlib.sha256).hexdigest()
+    shop.check(hmac.compare_digest(ours.encode(), given.encode()), "ورود از تلگرام معتبر نیست.", 403)
+    try:
+        at, peer = int(fields["auth_date"]), json.loads(fields["user"])["id"]
+    except (KeyError, ValueError, TypeError):
+        shop.check(False, "ورود از تلگرام معتبر نیست.", 403)
+    shop.check(-60 <= now() - at <= 3600 and type(peer) == int and 0 < peer < 2**52, "پنجره را دوباره باز کنید.", 403)
+    return str(peer)
+
+
+class Opened(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    data: str = Field(max_length=6000)
+    framed: bool = False
+
+
+@app.get("/app")
+def mini_app():
+    nonce = secrets.token_urlsafe(24)
+    policy = (f"default-src 'none'; script-src 'nonce-{nonce}'; img-src 'self'; style-src 'self' 'unsafe-inline'; "
+              f"font-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors {TELEGRAM_WEB}")
+    return HTMLResponse((ROOT / "miniapp.html").read_text(encoding="utf-8").replace("%%NONCE%%", nonce),
+                        headers={"Content-Security-Policy": policy})
+
+
+@app.post("/account/telegram")
+def telegram_login(d: Opened, request: Request, response: Response):
+    """Sign a linked member in. The owner still signs in with the password: a Telegram
+    account alone must not open the management panel."""
+    with conn(True) as c:
+        peer = opened_by(c, d.data)
+        member = permitted_peer(c, peer)
+        if member:
+            enter(c, request, response, member["id"], d.framed)
+    if d.framed and SECURE:
+        response.set_cookie(FRAME, "1", secure=True, httponly=True, samesite="none", max_age=86400)
+        partition(response)
+    return {"signed": bool(member)}
+
+
+@app.post("/pair/telegram")
+def pair_opened(d: Opened, request: Request):
+    """Link the account signed in inside the mini app to the Telegram that opened it."""
+    with conn(True) as c:
+        u = customer(c, request)
+        peer = opened_by(c, d.data)
+        attach(c, u, peer)
+    return {"ok": True}
+
+
+def attach(c, u, peer):
+    BOT, _, OWNER = bots.sales(c)
+    if peer == OWNER or linked(c, u):
+        raise HTTPException(409, "درخواست اتصال معتبر نیست.")
+    if c.execute("SELECT 1 FROM member WHERE bot=? AND peer=? AND id<>?", (BOT, peer, u["id"])).fetchone():
+        raise HTTPException(409, "این تلگرام به حساب دیگری وصل است.")
+    c.execute("DELETE FROM pairing WHERE uid=?", (u["id"],))
+    c.execute("UPDATE member SET peer=?,bot=?,linkedAt=?,alerts=1 WHERE id=?", (peer, BOT, now(), u["id"]))
+    shop.notify(c, u["id"], "حساب تلگرام متصل شد.")
+
+
+TELEGRAM_WEB = "https://web.telegram.org"
 
 
 def customer(c, req):
@@ -607,7 +687,9 @@ def pressed(query):
         return None, None, None
     fresh = data.startswith("+")
     edit = None if fresh or type(msg.get("message_id")) != int else msg["message_id"]
-    return person(query.get("from"), msg.get("chat")), edit, {"data": data.lstrip("+")}
+    told = msg.get("text")
+    return person(query.get("from"), msg.get("chat")), edit, {
+        "data": data.lstrip("+"), "told": told if isinstance(told, str) else ""}
 
 
 def written(msg):
@@ -624,7 +706,7 @@ def written(msg):
         event.update(photo=photo[-1]["file_id"], text=caption[:180] if isinstance(caption, str) else "")
     else:
         text = msg.get("text")
-        if not isinstance(text, str) or len(text) > 180 or "forward_origin" in msg:
+        if not isinstance(text, str) or len(text) > 2000 or "forward_origin" in msg:
             return None, None
         event["text"] = text
     return person(msg.get("from"), msg.get("chat")), event
@@ -644,8 +726,9 @@ def fetch_photo(row):
     return download
 
 
-def sales_update(c, update):
-    """No Telegram method (including chat action/callback) until authorization."""
+def sales_update(c, update, later):
+    """The reply to an update, or None. No Telegram method (including chat action or
+    callback) until authorization; what must follow the reply goes into `later`."""
     BOT, _, OWNER = bots.sales(c)
     if not isinstance(update, dict) or not BOT:
         return
@@ -669,19 +752,19 @@ def sales_update(c, update):
 
     def show(screen):
         out = salesbot.message(recipient, screen, salesbot.icons(row))
-        if edit is None:
+        if edit is None or isinstance(screen[1], str):
             return dict(out, method="sendMessage")
         return dict(out, method="editMessageText", message_id=edit)
 
     if sender == OWNER:
-        if (
-            event.get("text") not in ("/start", "/admin") and event.get("data") != "h"
-            or not c.execute(
-                "SELECT 1 FROM member WHERE role='admin' AND status='approved'"
-            ).fetchone()
-        ):
+        admin = c.execute("SELECT id FROM member WHERE role='admin' AND status='approved'").fetchone()
+        if not admin or not (event.get("text") or event.get("data") or event.get("photo")):
             return
-        return show(salesbot.owner(c, ORIGIN))
+        screen = adminbot.owner(c, admin["id"], event, ORIGIN, later)
+        return show(screen) if screen else None
+    # A long message is only ever an answer to our own question.
+    if len(event.get("text") or "") > 180 and "#support" not in event.get("told", ""):
+        return
     if shop.settings(c).get("maintenance"):
         return
     token = re.fullmatch(r"/start ([A-Za-z0-9_-]{43})", event.get("text", ""))
@@ -731,13 +814,16 @@ def webhook(request: Request, update: dict):
     with conn(True) as c:
         if not bots.valid_hook(c, "sales", given):
             return Response(status_code=403)
-        result = sales_update(c, update)
-        if result is None:
+        later = []
+        result = sales_update(c, update, later)
+        if result is None and not later:
             return Response(status_code=200)
         query, row = update.get("callback_query"), bots.get(c, "sales")
     # The new screen is the reply itself; this only stops the button's spinner.
-    done = BackgroundTask(bots.pressed, row, query.get("id")) if query else None
-    return JSONResponse(result, background=done)
+    done = BackgroundTasks([BackgroundTask(bots.pressed, row, query.get("id"))] if query else [])
+    for task in later:
+        done.add_task(task)
+    return JSONResponse(result, background=done) if result else Response(status_code=200, background=done)
 
 
 @app.post("/pay/resid")
@@ -788,9 +874,10 @@ async def resid_webhook(request: Request):
                 audit(c, None, "approve", order_ref)
                 notify(c, r["uid"], "پرداخت از طریق درگاه تأیید شد.")
                 if not allocate(c, order_ref):
-                    shop.tell_owner(c, shop.WAITING.format(order_ref))
+                    shop.tell_owner(c, shop.WAITING.format(order_ref), ("📦 دیدن سفارش", "i", order_ref))
             elif r["state"] == "expired":
-                shop.tell_owner(c, "⚠️ مشتری بعد از پایان مهلت در درگاه پرداخت کرد؛ دستی رسیدگی کنید: " + order_ref)
+                shop.tell_owner(c, "⚠️ مشتری بعد از پایان مهلت در درگاه پرداخت کرد؛ دستی رسیدگی کنید: " + order_ref,
+                                ("🧾 دیدن سفارش", "i", order_ref))
         elif event == "payment_link.reversed":
             if r["state"] in ("quoted", "pending_review"):
                 c.execute("UPDATE sale SET state='expired',reason=? WHERE id=?",

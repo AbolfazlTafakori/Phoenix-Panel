@@ -150,7 +150,7 @@ class TestGate(unittest.TestCase):
                 PV_BOT_KEY=Fernet.generate_key().decode(),
                 PV_VERIFY_BOTS="yes",
             ),
-            patch("bots.Bot.call", side_effect=lambda method, **f: {"entities": []} if method == "sendMessage" else {"stickers": []} if method == "getStickerSet" else True) as calls,
+            patch("bots.Bot.call", side_effect=lambda method, **f: {"entities": []} if method == "sendMessage" else [] if method == "getCustomEmojiStickers" else True) as calls,
             patch(
                 "bots.Bot.identify", return_value={"id": 123, "username": "ExampleBot"}
             ),
@@ -162,7 +162,7 @@ class TestGate(unittest.TestCase):
                 self.admin.post("/api/v1/admin/bots", json=data).status_code, 200
             )
             calls.assert_any_call("setWebhook", url="https://testserver/bot/sales", secret_token=hook, allowed_updates='["message","callback_query"]')
-            self.assertEqual([x.args[0] for x in calls.call_args_list], ["setWebhook", "setMyCommands", "getStickerSet", "getStickerSet", "sendMessage"])
+            self.assertEqual([x.args[0] for x in calls.call_args_list], ["setWebhook", "setMyCommands", "setMyCommands", "setChatMenuButton", "getCustomEmojiStickers", "sendMessage"])
             self.assertEqual(calls.call_args.kwargs["chat_id"], 901)
             result = self.admin.get("/api/v1/admin/bots")
             self.assertNotIn(raw, result.text)
@@ -181,6 +181,8 @@ class TestGate(unittest.TestCase):
 
     def test_bot_setup_without_hook(self):
         """The owner gives a token and a number; the rest is made here."""
+        import botemoji
+        import bots
         from cryptography.fernet import Fernet
         from telegram import Unavailable
 
@@ -211,23 +213,37 @@ class TestGate(unittest.TestCase):
             made = next(f["secret_token"] for m, f in sent if m == "setWebhook")
             self.assertGreaterEqual(len(made), 32)
             self.secret = {"x-telegram-bot-api-secret-token": made}
-            self.assertIn("رسید", self.send(self.update("/start", peer=901)).json()["text"])
+            self.assertIn("فروش امروز", self.send(self.update("/start", peer=901)).json()["text"])
             version = lambda: self.admin.get("/api/v1/admin/bots").json()["sales"]["version"]
 
             # The saved token is enough to try again, now with Premium on the owner's side.
             def premium(bot, method, **fields):
                 sent.append((method, fields))
-                if method == "getStickerSet":
-                    return {"stickers": [{"emoji": "🌐", "custom_emoji_id": "77"}, {"emoji": "✅", "custom_emoji_id": "78"}]}
+                if method == "getCustomEmojiStickers":
+                    return [{"custom_emoji_id": botemoji.BUTTON["🌐"]}, {"custom_emoji_id": botemoji.TEXT["👑"]}]
                 return {"entities": [{"type": "custom_emoji"}]} if method == "sendMessage" else True
 
             with patch("bots.Bot.call", premium):
-                again = post(token="", version=version(), pack="https://t.me/addemoji/Mine").json()
+                again = post(token="", version=version()).json()
             self.assertEqual((again["reached"], again["premium"]), (True, True))
-            self.assertIn("Mine", [f.get("name") for m, f in sent if m == "getStickerSet"])
+            self.assertTrue(self.admin.get("/api/v1/admin/bots").json()["sales"]["premium"])
             self.secret = {"x-telegram-bot-api-secret-token": [f for m, f in sent if m == "setWebhook"][-1]["secret_token"]}
-            site = self.send(self.update("/start", peer=901)).json()["reply_markup"]["inline_keyboard"][0][1]
-            self.assertEqual((site["icon_custom_emoji_id"], site["text"]), ("77", "پنل مدیریت"))
+            page = self.send(self.update("/start", peer=901)).json()
+            site = page["reply_markup"]["inline_keyboard"][-1][1]
+            self.assertEqual((site["icon_custom_emoji_id"], site["text"]), (botemoji.BUTTON["🌐"], "پنل کامل"))
+            self.assertIn(f'<tg-emoji emoji-id="{botemoji.TEXT["👑"]}">👑</tg-emoji>', page["text"])
+            # One Telegram did not name is left plain.
+            self.assertNotIn("icon_custom_emoji_id", page["reply_markup"]["inline_keyboard"][-1][0])
+
+            # An update with other emoji: plain until the worker has checked them, once.
+            sent.clear()
+            with patch("botemoji.VERSION", 99), patch("bots.checked", 0), patch("bots.Bot.call", premium):
+                self.assertNotIn("tg-emoji", self.send(self.update("/start", peer=901)).json()["text"])
+                bots.refresh_emoji()
+                self.assertIn("tg-emoji", self.send(self.update("/start", peer=901)).json()["text"])
+                bots.checked = 0
+                bots.refresh_emoji()
+                self.assertEqual([m for m, _ in sent].count("sendMessage"), 1)
             self.assertEqual(post(token="", version=version(), disconnect=True).status_code, 200)
             self.assertEqual(sent[-1][0], "deleteWebhook")
             self.assertEqual(self.send(self.update("/start", peer=901)).status_code, 403)
@@ -235,6 +251,7 @@ class TestGate(unittest.TestCase):
     def test_bot_menu_and_messages(self):
         import io
         import json
+        import botemoji
         import worker
         from PIL import Image
         from cryptography.fernet import Fernet
@@ -258,6 +275,8 @@ class TestGate(unittest.TestCase):
                 for kind, id, body, on in [
                     ("type", "t", json.dumps(dict(title="اکونومی", category="config")), 1),
                     ("type", "off", json.dumps(dict(title="خاموش", category="config")), 0),
+                    ("type", "t2", json.dumps(dict(title="حرفه‌ای", category="config")), 1),
+                    ("plan", "a2", plan(title="صد", type_id="t2", price=900000), 1),
                     ("plan", "a", plan(title="پنجاه"), 1), ("plan", "b", plan(title="پنهان", type_id="off"), 1),
                     ("plan", "z", plan(title="بسته"), 0),
                     ("plan", "p", plan(title="یک ترا", category="panel", type_id="", gb=1024), 1)]:
@@ -304,20 +323,23 @@ class TestGate(unittest.TestCase):
             with patch("bots.valid_hook", return_value=True), patch("bots.client") as client:
                 menu = say("/start")
                 self.assertEqual(menu["method"], "sendMessage")
-                self.assertIn("۲</b> از ۳", menu["text"])
+                self.assertIn("2</b> از 3", menu["text"])
                 mine = tap(menu, "سرویس‌های من")
                 self.assertEqual((mine["method"], mine["message_id"]), ("editMessageText", 5))
                 client.return_value.call.assert_called_with("answerCallbackQuery", callback_query_id="1")
                 self.assertNotIn("بایگانی", str(mine))
+                self.assertIn("کانفیگ: <b>2</b> فعال از 3", mine["text"])
+                self.assertIn("پنل نمایندگی: ندارید", mine["text"])
+                mine = tap(mine, "کانفیگ")
                 one = tap(mine, "گوشی")
-                for part in ("🟢 فعال", "۱۲٫۵ گیگابایت", "▰▰▱", "۲۵٪", "۵ روز مانده"):
+                for part in ("🟢 فعال", "12.5 گیگابایت", "▰▰▱", "25%", "5 روز مانده"):
                     self.assertIn(part, one["text"])
                 self.assertNotIn("secret-link", str(one))
                 self.assertIn("خاموش", str(tap(one, "هشدار")))
 
                 # Renewal offers its own type only, and paying twice is one order.
                 choices = tap(one, "تمدید")
-                self.assertEqual([x for x in flat(choices) if "تومان" in x], ["⭐ پلن فعلی · پنجاه · ۱۲۰٬۰۰۰ تومان"])
+                self.assertEqual([x for x in flat(choices) if "تومان" in x], ["⭐ پلن فعلی · پنجاه · 120,000 تومان"])
                 page = tap(choices, "پنجاه")
                 sure = tap(page, "کیف پول")
                 self.assertEqual(count(), 1)
@@ -330,10 +352,12 @@ class TestGate(unittest.TestCase):
 
                 # A new purchase by card, its receipt sent as a photo.
                 kinds = tap(menu, "خرید")
-                self.assertEqual(flat(kinds), ["💎 اکونومی", "💎 پنل نمایندگی", "🏠 منوی اصلی"])
-                self.assertIn("۱ ترابایت", tap(kinds, "پنل")["text"])
+                self.assertEqual(flat(kinds), ["🖥 پنل نمایندگی", "⚡ کانفیگ", "🏠 منوی اصلی"])
+                self.assertIn("1 ترابایت", tap(kinds, "پنل")["text"])
+                kinds = tap(kinds, "کانفیگ")
+                self.assertEqual(flat(kinds), ["💎 اکونومی", "💎 حرفه‌ای", "🔙 بازگشت", "🏠 منوی اصلی"])
                 page = tap(tap(kinds, "اکونومی"), "پنجاه")
-                self.assertNotIn("کیف پول", str(flat(page)))
+                self.assertNotIn("موجودی", str(flat(page)))
                 self.assertNotIn("آنلاین", str(flat(page)))
                 bill = tap(page, "کارت به کارت")
                 self.assertIn("<code>6104330000000000</code>", bill["text"])
@@ -373,8 +397,47 @@ class TestGate(unittest.TestCase):
                     self.assertIn("تغییر کرده", tap(page, "آنلاین")["text"])
                     self.assertEqual((count(), pay.call_count), (before, 1))
 
+                # The wallet: a sum from the buttons by gateway, one typed by card.
+                paid_link = {"id": "W", "url": "https://pay.test/W", "total_amount_rial": 2000000}
+                with patch("resid.configured", return_value=True), patch("resid.create_payment", return_value=paid_link), patch(
+                        "resid.verify_webhook", return_value=True):
+                    bill = tap(tap(tap(menu, "شارژ"), "200,000"), "آنلاین")
+                    self.assertEqual(bill["reply_markup"]["inline_keyboard"][0][0]["url"], "https://pay.test/W")
+                    order_ref = gate_count("SELECT id FROM sale WHERE snapshot LIKE '%topup%'")
+                    for delivery in ("1", "2"):
+                        self.assertEqual(self.user.post("/pay/resid", headers={"x-resid-delivery-id": delivery}, json={
+                            "event": "payment_link.paid", "data": {"order_ref": order_ref, "payment_link_id": "W", "total_rial": 2000000}}).status_code, 200)
+                balance = lambda: gate_count("SELECT balance FROM member WHERE role='user'")
+                self.assertEqual(balance(), 210000)
+                self.assertIn("انجام شد", tap(bill, "بررسی")["text"])
+                bill = tap(say("۱۵۰٬۰۰۰ تومان"), "کارت به کارت")
+                picture = io.BytesIO()
+                Image.new("RGB", (9, 9), "blue").save(picture, "PNG")
+                client.return_value.download.return_value = picture.getvalue()
+                body["update_id"] += 1000
+                self.assertIn("رسید دریافت شد", see(self.send(body))["text"])
+                with gate.conn() as c:
+                    top = c.execute("SELECT * FROM sale WHERE state='pending_review' AND snapshot LIKE '%topup%'").fetchone()
+                self.assertFalse(top["review_required"])
+                decide = lambda **x: self.admin.post("/api/v1/admin/orders/" + top["id"], json=x).status_code
+                self.assertEqual(decide(action="approve"), 200)
+                self.assertEqual(decide(action="approve"), 409)
+                self.assertEqual(balance(), 210000 + top["amount"])
+                self.assertEqual(decide(action="revoke", reason="x", refund=True), 409)
+                self.assertEqual(decide(action="revoke", reason="برگشت خورد"), 200)
+                self.assertEqual(balance(), 210000)
+                self.assertIn("باید بین", say("500")["text"] + say("5000")["text"])
+                me = tap(menu, "حساب کاربری")
+                for part in ("Example Test", "member1", "210,000 تومان", "عضویت: 14"):
+                    self.assertIn(part, me["text"])
+                self.assertIn("شارژ کیف پول", tap(me, "گردش")["text"])
+                self.assertIn("گردش", str(flat(say("/wallet"))))
+                self.assertIn("در دسترس نیست", see(press("t:00000000"))["text"])
+                for odd in ("c:x", "l:panel", "e:abc", "e:1", "f:1:g:-:1", "f:abc:z:-:1"):
+                    self.assertIn("⚠️", see(press(odd))["text"], odd)
+
                 history = tap(menu, "سفارش")
-                self.assertIn("✅ پنجاه · ۳ روز پیش", flat(history))
+                self.assertIn("✅ پنجاه · 3 روز پیش", flat(history))
                 self.assertIn("🔔 اعلان: روشن", flat(tap(menu, "اعلان: خاموش")))
                 tap(menu, "اطلاعیه")
                 self.assertIn("متوجه نشدم", say("سلام")["text"])
@@ -401,7 +464,7 @@ class TestGate(unittest.TestCase):
 
             with gate.conn(True) as c:
                 c.execute("UPDATE member SET alerts=1 WHERE id=?", (self.key,))
-                c.execute("UPDATE bots SET emoji=? WHERE kind='sales'", (json.dumps({"🔔": "9"}),))
+                c.execute("UPDATE bots SET emoji=? WHERE kind='sales'", (json.dumps({"v": botemoji.VERSION, "t": {"🔔": "9"}}),))
                 c.execute("DELETE FROM jobs")
             # What happens on the site reaches both sides in Telegram.
             with gate.conn(True) as c:
@@ -422,7 +485,215 @@ class TestGate(unittest.TestCase):
                 while job := worker.claim():
                     worker.run(job)
             self.assertEqual(sorted(sent), [(123, "🔔 پرداخت تأیید شد."), (901, "رسید تازه")])
-            self.assertIsNone(gate_count("SELECT emoji FROM bots WHERE kind='sales'"))
+            self.assertNotIn("9\"", gate_count("SELECT emoji FROM bots WHERE kind='sales'"))
+
+    def opened(self, peer=123, age=0, token="1:" + "t" * 30, **more):
+        """What Telegram hands the mini app window, signed as Telegram signs it."""
+        import hashlib, hmac, json
+        from urllib.parse import urlencode
+
+        fields = dict(auth_date=str(gate.now() - age), query_id="q", user=json.dumps({"id": peer, "first_name": "سارا"}), signature="s", **more)
+        lines = "\n".join(f"{k}={fields[k]}" for k in sorted(fields))
+        secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
+        return urlencode(dict(fields, hash=hmac.new(secret, lines.encode(), hashlib.sha256).hexdigest()))
+
+    def test_mini_app(self):
+        from types import SimpleNamespace
+
+        page = self.user.get("/app")
+        self.assertIn("frame-ancestors https://web.telegram.org", page.headers["content-security-policy"])
+        self.assertNotIn("x-frame-options", page.headers)
+        self.assertEqual(self.user.get("/health").headers["x-frame-options"], "DENY")
+        self.assertNotIn("%%NONCE%%", page.text)
+        self.enter()
+        with gate.conn(True) as c:
+            c.execute("INSERT INTO bots(kind,identity,owner_id,version,token) VALUES('sales',?,'901','1','x')", (os.environ["PV_BOT_NAME"],))
+        sign = lambda who, data, framed=False: who.post("/account/telegram", json={"data": data, "framed": framed})
+        with patch("bots.client", return_value=SimpleNamespace(token="1:" + "t" * 30)):
+            phone = browser()
+            # Known to Telegram, not to us: the site's own sign-in stays.
+            self.assertEqual(sign(phone, self.opened()).json(), {"signed": False})
+            self.assertEqual(phone.get("/members/me").status_code, 403)
+            self.assertEqual(phone.post("/pair/telegram", json={"data": self.opened()}).status_code, 403)
+            # Signed in with the password, the member links the Telegram that opened it.
+            self.assertEqual(self.user.post("/pair/telegram", json={"data": self.opened(token="2:" + "t" * 30)}).status_code, 403)
+            self.assertEqual(self.user.post("/pair/telegram", json={"data": self.opened(peer=901)}).status_code, 409)
+            self.assertEqual(self.user.post("/pair/telegram", json={"data": self.opened()}).status_code, 200)
+            self.assertEqual(self.user.post("/pair/telegram", json={"data": self.opened(peer=124)}).status_code, 409)
+            good = self.opened()
+            for bad in (self.opened(token="2:" + "t" * 30), self.opened(age=4000), self.opened(age=-600), good.replace("q", "z", 1),
+                        good.replace("123", "124"), "", "hash=", "hash=%D8%A7", self.opened(peer="123")):
+                self.assertEqual(sign(phone, bad).status_code, 403, bad)
+            answer = sign(phone, good)
+            self.assertEqual(answer.json(), {"signed": True})
+            self.assertIn("samesite=strict", answer.headers["set-cookie"].lower())
+            self.assertEqual(phone.get("/members/me").status_code, 200)
+            # Telegram's web client shows the site in a frame, with a cookie of its own there.
+            answer = sign(browser(), good, True)
+            for cookie in answer.headers.get_list("set-cookie"):
+                self.assertIn("samesite=none; secure; partitioned", cookie.lower())
+            self.assertEqual(len(answer.headers.get_list("set-cookie")), 2)
+            # Telegram alone never opens the management panel.
+            boss = browser()
+            self.assertEqual(sign(boss, self.opened(peer=901)).json(), {"signed": False})
+            self.assertEqual(boss.get("/api/v1/admin/report").status_code, 403)
+            self.decide("approved", "rejected")
+            self.assertEqual(sign(phone, good).json(), {"signed": False})
+            self.assertEqual(phone.get("/members/me").status_code, 403)
+
+    def test_owner_menu(self):
+        import json, re
+        from cryptography.fernet import Fernet
+
+        def clean():
+            with gate.conn(True) as c:
+                for table in ("entitlement", "proof", "ledger", "sale", "service", "resource", "jobs", "bots"):
+                    c.execute("DELETE FROM " + table)
+
+        self.addCleanup(clean)
+        self.request_access()
+        got, pages = [], []
+
+        def see(answer):
+            pages.append(answer.json())
+            return pages[-1]
+
+        def raw(action, told="", peer=901):
+            body = self.update(peer=peer)
+            msg = body.pop("message")
+            body["callback_query"] = {"id": "1", "from": msg["from"], "data": action,
+                                      "message": {"message_id": 5, "chat": msg["chat"], "text": told}}
+            return self.send(body)
+
+        def tap(out, label):
+            found = [b for row in out["reply_markup"]["inline_keyboard"] for b in row if label in b["text"]]
+            self.assertTrue(found, (label, out))
+            return see(raw(found[0]["callback_data"], re.sub("<[^>]+>", "", out["text"])))
+
+        def say(text, to=None, peer=901):
+            body = self.update(text, peer=peer)
+            if to:
+                body["message"]["reply_to_message"] = {"text": re.sub("<[^>]+>", "", to["text"])}
+            return see(self.send(body))
+
+        def one(query, *values):
+            with gate.conn() as c:
+                return c.execute(query, values).fetchone()[0]
+
+        plan = dict(id="a", title="پنجاه <گیگ>", category="config", days=30, gb=50, price=120000, rules="1", version=3)
+        with patch.dict(os.environ, PV_KEY=Fernet.generate_key().decode(), PV_BACKUP_KEY=Fernet.generate_key().decode()), patch(
+                "bots.valid_hook", return_value=True), patch("bots.client") as client:
+            with gate.conn(True) as c:
+                c.execute("DELETE FROM resource")
+                c.execute("INSERT INTO bots(kind,identity,owner_id,version) VALUES('sales',?,'901','1')", (os.environ["PV_BOT_NAME"],))
+                c.execute("INSERT INTO resource VALUES('plan','a',?,1)", (json.dumps(plan),))
+                c.execute("INSERT INTO resource VALUES('lesson','l',?,1)", (json.dumps(dict(id="l", title="اتصال", steps="نصب\nورود", video="https://v.test/1")),))
+            home = say("/start")
+            member = tap(tap(home, "عضویت"), "Example")
+            self.assertIn("در انتظار تأیید", member["text"])
+            member = tap(member, "تأیید عضویت")
+            self.assertEqual(one("SELECT status FROM member WHERE id=?", self.key), "approved")
+            self.assertIn("⚠️", tap(pages[-2], "تأیید عضویت")["text"])
+            with gate.conn(True) as c:
+                c.execute("UPDATE member SET peer='123',bot=?,linkedAt=1,alerts=1 WHERE id=?", (os.environ["PV_BOT_NAME"], self.key))
+
+            # The balance: asked by typing, confirmed once.
+            ask = tap(member, "تغییر موجودی")
+            self.assertEqual((ask["method"], ask["reply_markup"]["force_reply"]), ("sendMessage", True))
+            self.assertIn("با عدد", say("زیاد", ask)["text"])
+            self.assertIn("کمتر", say("-5", ask)["text"])
+            sure = say("۵۰۰٬۰۰۰ تومان", ask)
+            self.assertEqual(one("SELECT balance FROM member WHERE id=?", self.key), 0)
+            tap(sure, "بله")
+            tap(sure, "بله")
+            self.assertEqual(one("SELECT balance FROM member WHERE id=?", self.key), 500000)
+
+            # A receipt: seen, approved with a warning, delivered by hand; another refused.
+            with gate.conn(True) as c:
+                for id, late in (("s1", 1), ("s2", 0)):
+                    c.execute("INSERT INTO sale(id,uid,method,amount,snapshot,state,created,expires,idem,request_hash,review_required) VALUES(?,?,'card',?,?,'pending_review',?,0,?,'h',?)",
+                              (id, self.key, 120000 + late, json.dumps({"plan": plan}), gate.now(), id, late))
+                    c.execute("INSERT INTO proof VALUES(?,?,'1234',?,?)", (id, "telegram/" + id, b"jpeg", id))
+            queue = tap(say("/start"), "رسیدها")
+            self.assertEqual(sum("پنجاه" in b["text"] for r in queue["reply_markup"]["inline_keyboard"] for b in r), 2)
+            ref = gate.salesbot.short
+            order = see(raw("i:" + ref("s1")))
+            self.assertEqual(raw("z:" + ref("s1")).content, b"")
+            self.assertEqual(client.return_value.call.call_args_list[-1].args[0], "sendPhoto")
+            sure = tap(order, "تأیید")
+            self.assertIn("دیرهنگام", sure["text"])
+            order = tap(sure, "بله")
+            self.assertIn("آماده‌سازی", order["text"])
+            self.assertIn("تحویل شد", say("vless://x", tap(order, "تحویل دستی"))["text"])
+            self.assertEqual(one("SELECT count(*) FROM service WHERE uid=?", self.key), 1)
+            no = tap(see(raw("i:" + ref("s2"))), "❌ رد")
+            self.assertIn("رسید <تار>".replace("<", "&lt;").replace(">", "&gt;"), say("رسید <تار>", tap(no, "علت دیگر"))["text"])
+            self.assertEqual(one("SELECT state FROM sale WHERE id='s2'"), "rejected")
+
+            # A service: the change runs after the reply, and once.
+            item = tap(tap(see(raw("m:" + ref(self.key))), "سرویس‌ها"), "پنجاه")
+            ends = one("SELECT ends FROM service")
+            sure = tap(item, "7 روز")
+            with patch("bots.deliver") as deliver:
+                tap(sure, "بله")
+                self.assertIn("انجام شد", deliver.call_args.args[2][0])
+                self.assertIn("⚠️", tap(sure, "بله")["text"])
+                self.assertEqual(one("SELECT ends FROM service"), ends + 7 * 86400)
+                tap(tap(item, "تعلیق"), "بله")
+            self.assertEqual(one("SELECT paused FROM service"), 1)
+
+            # Plans and switches.
+            page = tap(tap(home, "پلن"), "پنجاه")
+            tap(say("150000", tap(page, "قیمت")), "بله")
+            self.assertEqual(json.loads(one("SELECT body FROM resource WHERE kind='plan'"))["price"], 150000)
+            self.assertIn("⚠️", tap(page, "خاموش")["text"])
+            tap(tap(tap(home, "پلن"), "پنجاه"), "خاموش")
+            self.assertEqual(one("SELECT enabled FROM resource WHERE kind='plan'"), 0)
+            tap(tap(tap(home, "تنظیمات"), "فروش"), "بله")
+            self.assertFalse(json.loads(one("SELECT body FROM resource WHERE kind='settings'"))["sales"])
+            self.assertIn("فروش متوقف", say("/start")["text"])
+
+            # A message to everyone is shown first, and sent once.
+            text = "خبر <تازه>\nخط دوم"
+            sure = say(text, tap(tap(home, "همگانی"), "همهٔ"))
+            tell = {**sure, "text": sure["text"].replace("&lt;", "‹").replace("&gt;", "›")}
+            tap(tell, "بفرست")
+            tap(tell, "بفرست")
+            self.assertEqual(one("SELECT count(*) FROM notice WHERE body LIKE 'خبر%خط دوم'"), 1)
+
+            # The member writes to support and reads the answer.
+            menu = say("/start", peer=123)
+            self.assertEqual([b["web_app"]["url"] for r in menu["reply_markup"]["inline_keyboard"] for b in r if "web_app" in b], ["https://testserver/app"])
+            self.assertIn("نصب", see(raw(menu["reply_markup"]["inline_keyboard"][4][0]["callback_data"], peer=123))["text"] + see(raw("j:" + ref("l"), peer=123))["text"])
+            question = see(raw("+k", peer=123))
+            self.assertIn("رسید", say("سلام " * 60, question, peer=123)["text"])
+            job = json.loads(one("SELECT body FROM jobs WHERE kind='owner' ORDER BY due DESC,id LIMIT 1") if one("SELECT count(*) FROM jobs WHERE kind='owner'") == 1
+                             else one("SELECT body FROM jobs WHERE kind='owner' AND body LIKE '%f:say%'"))
+            screen = gate.bots.owner_screen(job["body"], job["buttons"])
+            answer = see(raw(screen[1][0][0][1]))
+            self.assertIn("فرستاده شد", say("پاسخ", answer)["text"])
+            self.assertEqual(one("SELECT count(*) FROM notice WHERE body='💬 پیام پشتیبانی: پاسخ'"), 1)
+            for _ in range(6):
+                last = say("باز", question, peer=123)
+            self.assertIn("⚠️", last["text"])
+            self.assertEqual(self.send(self.update("ا" * 200, peer=123)).content, b"")
+
+            for action in ("h", "r", "d", "j", "u:0", "o:0", "o:1", "g:1", "g:7", "g:30", "e", "p", "l", "a", "b", "N", "S:" + ref(self.key)):
+                self.assertNotIn("⚠️ ", see(raw(action))["text"].split("\n")[0], action)
+            for odd in ("i:00000000", "K:x:1", "g:5", "X:" + ref("s2") + ":0", "f:x", "W:1:2:3", "A:x:1", "L:x:0"):
+                self.assertIn("⚠️", see(raw(odd))["text"], odd)
+            self.assertIn("Example Test", say("member1")["text"])
+            self.assertIn("پیدا نشد", say("کسی نیست")["text"])
+            # Blocking also ends the Telegram link; nobody else reaches this menu.
+            tap(tap(see(raw("m:" + ref(self.key))), "مسدود"), "بله")
+            self.assertEqual(self.send(self.update("/start", peer=123)).content, b"")
+            self.assertEqual(raw("r", peer=567).content, b"")
+        for out in pages:
+            self.assertLessEqual(len(out["text"]), 4096)
+            self.assertFalse(re.sub(r"</?(b|i|s|code)>", "", out["text"]).count("<"))
+            for row in out["reply_markup"].get("inline_keyboard", []):
+                for b in row:
+                    self.assertLessEqual(len(b.get("callback_data", "").encode()), 64)
 
     def test_alert_recheck(self):
         import worker

@@ -83,13 +83,14 @@ def notify(c, uid, message):
 WAITING = "📦 سفارش پرداخت‌شده منتظر تحویل شماست: {}"
 
 
-def tell_owner(c, message):
-    """A Telegram message to the owner through the sales bot, when one is connected."""
+def tell_owner(c, message, *buttons):
+    """A Telegram message to the owner through the sales bot, when one is connected.
+    A button is (label, owner's menu action); kinds of ids are shortened by the bot."""
     bot = c.execute("SELECT identity FROM bots WHERE kind='sales'").fetchone()
     if bot and bot["identity"]:
         c.execute(
             "INSERT INTO jobs(id,kind,body,due) VALUES(?,?,?,?)",
-            ("owner/" + key(), "owner", json.dumps({"bot": bot["identity"], "body": message}), now()),
+            ("owner/" + key(), "owner", json.dumps({"bot": bot["identity"], "body": message, "buttons": buttons}), now()),
         )
 
 
@@ -315,86 +316,92 @@ def actor(c, request, admin=False, write=False):
 @router.post("/admin/resources")
 def save(d: Resource, request: Request):
     with conn(True) as c:
-        uid = actor(c, request, True, True)
-        previous = c.execute(
-            "SELECT body FROM resource WHERE kind=? AND id=?", (d.kind, d.id)
+        store(c, actor(c, request, True, True), d)
+        return {"ok": True}
+
+
+def store(c, uid, d):
+    previous = c.execute(
+        "SELECT body FROM resource WHERE kind=? AND id=?", (d.kind, d.id)
+    ).fetchone()
+    check(
+        (json.loads(previous[0]).get("version", 0) if previous else 0) == d.version,
+        "نسخه تغییر کرده است. صفحه را تازه کنید.",
+    )
+    check(d.kind != "plan" or d.category == "panel" or d.days > 0,
+          "مدت کانفیگ باید مثبت باشد.")
+    d.version += 1
+    if d.kind == "plan" and d.type_id:
+        parent = c.execute(
+            "SELECT body FROM resource WHERE kind='type' AND id=?", (d.type_id,)
         ).fetchone()
         check(
-            (json.loads(previous[0]).get("version", 0) if previous else 0) == d.version,
-            "نسخه تغییر کرده است. صفحه را تازه کنید.",
+            parent and json.loads(parent[0])["category"] == d.category,
+            "نوع پلن سازگار نیست.",
         )
-        check(d.kind != "plan" or d.category == "panel" or d.days > 0,
-              "مدت کانفیگ باید مثبت باشد.")
-        d.version += 1
-        if d.kind == "plan" and d.type_id:
-            parent = c.execute(
-                "SELECT body FROM resource WHERE kind='type' AND id=?", (d.type_id,)
-            ).fetchone()
-            check(
-                parent and json.loads(parent[0])["category"] == d.category,
-                "نوع پلن سازگار نیست.",
-            )
-        if d.kind == "type" and previous:
-            check(
-                json.loads(previous[0])["category"] == d.category,
-                "دسته نوع موجود قابل تغییر نیست.",
-            )
-        if d.kind == "card":
-            check(d.destination.strip())
-        if d.kind == "crypto":
-            check(d.network and d.destination and d.price)
-        if d.kind == "settings":
-            check(d.id == "main")
-            if d.observe:
-                from integrations import configured
+    if d.kind == "type" and previous:
+        check(
+            json.loads(previous[0])["category"] == d.category,
+            "دسته نوع موجود قابل تغییر نیست.",
+        )
+    if d.kind == "card":
+        check(d.destination.strip())
+    if d.kind == "crypto":
+        check(d.network and d.destination and d.price)
+    if d.kind == "settings":
+        check(d.id == "main")
+        if d.observe:
+            from integrations import configured
 
-                check(configured("observer"), "ناظر رمزارز تنظیم نشده است.")
-            if d.webhook:
-                from webhooks import identity
+            check(configured("observer"), "ناظر رمزارز تنظیم نشده است.")
+        if d.webhook:
+            from webhooks import identity
 
-                check(identity(), "مقصد وب‌هوک تنظیم نشده است.")
-            old = settings(c)
-            if d.announcement and old.get("announcement") != d.announcement:
-                for r in c.execute(
-                    "SELECT id FROM member WHERE status='approved' AND role='user'"
-                ):
-                    notify(c, r["id"], d.announcement)
+            check(identity(), "مقصد وب‌هوک تنظیم نشده است.")
+        old = settings(c)
+        if d.announcement and old.get("announcement") != d.announcement:
+            for r in c.execute(
+                "SELECT id FROM member WHERE status='approved' AND role='user'"
+            ):
+                notify(c, r["id"], d.announcement)
+    c.execute(
+        """INSERT INTO resource VALUES(?,?,?,?) ON CONFLICT(kind,id)
+                 DO UPDATE SET body=excluded.body,enabled=excluded.enabled""",
+        (d.kind, d.id, d.model_dump_json(), int(d.enabled)),
+    )
+    if d.kind == "plan" and d.enabled and d.type_id:
         c.execute(
-            """INSERT INTO resource VALUES(?,?,?,?) ON CONFLICT(kind,id)
-                     DO UPDATE SET body=excluded.body,enabled=excluded.enabled""",
-            (d.kind, d.id, d.model_dump_json(), int(d.enabled)),
+            "UPDATE resource SET enabled=1 WHERE kind='type' AND id=?", (d.type_id,)
         )
-        if d.kind == "plan" and d.enabled and d.type_id:
-            c.execute(
-                "UPDATE resource SET enabled=1 WHERE kind='type' AND id=?", (d.type_id,)
-            )
-        if d.kind == "type" and previous is None:
-            from catalog_samples import starter_plans
+    if d.kind == "type" and previous is None:
+        from catalog_samples import starter_plans
 
-            for sample in starter_plans(d.id, d.category):
-                if d.category == "panel":
-                    sample.update(days=0, user_limit=0, section=d.title,
-                                  body=f"{sample['gb']} گیگابایت برای پنل {d.title}",
-                                  rules="تمدید فقط سهمیه حجم را افزایش می‌دهد.",
-                                  faq="زمان و تعداد کاربر این پلن نامحدود است.")
-                plan = Resource(**sample)
-                c.execute("INSERT INTO resource VALUES(?,?,?,?)",
-                          ("plan", plan.id, plan.model_dump_json(), 0))
-        audit(c, uid, d.kind, d.id)
-        return {"ok": True}
+        for sample in starter_plans(d.id, d.category):
+            if d.category == "panel":
+                sample.update(days=0, user_limit=0, section=d.title,
+                              body=f"{sample['gb']} گیگابایت برای پنل {d.title}",
+                              rules="تمدید فقط سهمیه حجم را افزایش می‌دهد.",
+                              faq="زمان و تعداد کاربر این پلن نامحدود است.")
+            plan = Resource(**sample)
+            c.execute("INSERT INTO resource VALUES(?,?,?,?)",
+                      ("plan", plan.id, plan.model_dump_json(), 0))
+    audit(c, uid, d.kind, d.id)
 
 
 @router.post("/admin/credit")
 def credit(d: Credit, request: Request):
     with conn(True) as c:
-        uid = actor(c, request, True, True)
-        ref = "credit/" + d.idem
-        old = c.execute("SELECT * FROM ledger WHERE ref=?", (ref,)).fetchone()
-        if old:
-            check(all(old[k] == getattr(d, k) for k in ("uid", "delta", "reason")))
-        else:
-            wallet(c, d.uid, d.delta, ref, uid, d.reason)
+        adjust(c, actor(c, request, True, True), d)
         return {"ok": True}
+
+
+def adjust(c, admin, d):
+    ref = "credit/" + d.idem
+    old = c.execute("SELECT * FROM ledger WHERE ref=?", (ref,)).fetchone()
+    if old:
+        check(all(old[k] == getattr(d, k) for k in ("uid", "delta", "reason")))
+    else:
+        wallet(c, d.uid, d.delta, ref, admin, d.reason)
 
 
 def extra():
@@ -484,6 +491,73 @@ def quote(d: Quote, request: Request):
         return place(c, actor(c, request, write=True), d)
 
 
+def bill(c, uid, id, base, method, destination, snap, unique):
+    """How an order of `base` tomans is paid, written into its snapshot; returns the exact amount."""
+    total = base
+    if method == "gateway":
+        import resid, httpx
+        check(resid.configured(), "درگاه پرداخت تنظیم نشده است.", 503)
+        try:
+            link = resid.create_payment(
+                base * 10, id, os.environ.get("PV_ORIGIN", "") + "/#orders",
+                customer_ref=uid)
+        except httpx.HTTPError:
+            check(False, "اتصال به درگاه پرداخت ناموفق بود.", 502)
+        snap["gateway"] = {
+            "provider": "resid", "payment_link_id": link["id"], "url": link["url"],
+            "total_rial": int(link["total_amount_rial"])}
+    else:
+        dest = resource(c, method, destination)
+        snap["destination"] = dest
+        if method == "card" and unique:
+            if pg:
+                c.execute("SELECT pg_advisory_xact_lock(70214)")
+            taken = {
+                r[0]
+                for r in c.execute(
+                    "SELECT amount FROM sale WHERE method='card' AND state IN ('quoted','pending_review') AND amount BETWEEN ? AND ?",
+                    (base + 1, base + 999),
+                )
+            }
+            start = extra()
+            total = next(
+                (
+                    base + 1 + (start + i - 1) % 999
+                    for i in range(999)
+                    if base + 1 + (start + i - 1) % 999 not in taken
+                ),
+                None,
+            )
+            check(total, "مبلغ آزاد وجود ندارد.")
+        elif method == "crypto":
+            snap["units"] = str(
+                (Decimal(base) / dest["price"]).quantize(
+                    Decimal(1).scaleb(-dest["precision"]), rounding=ROUND_UP
+                )
+            )
+    return total
+
+
+TOPUP = 10_000, 200_000_000
+
+
+def topup(c, uid, amount, method, destination, idem):
+    """An order that fills the wallet. It is paid and approved like any other."""
+    check(TOPUP[0] <= amount <= TOPUP[1], f"مبلغ شارژ باید بین {TOPUP[0]:,} و {TOPUP[1]:,} تومان باشد.")
+    check(method in ("gateway", "card", "crypto"))
+    expire(c)
+    id, unique = key(), settings(c).get("unique_price", True)
+    snap = {"plan": dict(id="topup", category="wallet", title="شارژ کیف پول", price=amount, days=0, gb=0, rules=""),
+            "discount": 0, "base": amount}
+    total = bill(c, uid, id, amount, method, destination, snap, unique)
+    c.execute(
+        """INSERT INTO sale(id,uid,snapshot,amount,coupon,expires,method,state,created,request_hash,idem,unique_price)
+        VALUES(?,?,?,?,'',?,?,'quoted',?,?,?,?)""",
+        (id, uid, json.dumps(snap), total, now() + 900, method, now(), "topup", idem, int(unique)))
+    audit(c, uid, "quoted", id)
+    return id
+
+
 def place(c, uid, d):
     """One order, for the site and the sales bot alike."""
     fingerprint = hashlib.sha256(d.model_dump_json().encode()).hexdigest()
@@ -517,47 +591,8 @@ def place(c, uid, d):
     state = "approved" if not base or d.method == "wallet" else "quoted"
     unique = settings(c).get("unique_price", True)
     id = key()
-    if state == "quoted" and d.method == "gateway":
-        import resid, httpx
-        check(resid.configured(), "درگاه پرداخت تنظیم نشده است.", 503)
-        try:
-            link = resid.create_payment(
-                base * 10, id, os.environ.get("PV_ORIGIN", "") + "/#orders",
-                customer_ref=uid)
-        except httpx.HTTPError:
-            check(False, "اتصال به درگاه پرداخت ناموفق بود.", 502)
-        snap["gateway"] = {
-            "provider": "resid", "payment_link_id": link["id"], "url": link["url"],
-            "total_rial": int(link["total_amount_rial"])}
-    elif state == "quoted":
-        dest = resource(c, d.method, d.destination)
-        snap["destination"] = dest
-        if d.method == "card" and unique:
-            if pg:
-                c.execute("SELECT pg_advisory_xact_lock(70214)")
-            taken = {
-                r[0]
-                for r in c.execute(
-                    "SELECT amount FROM sale WHERE method='card' AND state IN ('quoted','pending_review') AND amount BETWEEN ? AND ?",
-                    (base + 1, base + 999),
-                )
-            }
-            start = extra()
-            total = next(
-                (
-                    base + 1 + (start + i - 1) % 999
-                    for i in range(999)
-                    if base + 1 + (start + i - 1) % 999 not in taken
-                ),
-                None,
-            )
-            check(total, "مبلغ آزاد وجود ندارد.")
-        elif d.method == "crypto":
-            snap["units"] = str(
-                (Decimal(base) / dest["price"]).quantize(
-                    Decimal(1).scaleb(-dest["precision"]), rounding=ROUND_UP
-                )
-            )
+    if state == "quoted":
+        total = bill(c, uid, id, base, d.method, d.destination, snap, unique)
     if state == "approved":
         if total:
             wallet(c, uid, -total, "purchase/" + id, uid, "خرید")
@@ -588,7 +623,7 @@ def place(c, uid, d):
         if allocate(c, id):
             row = c.execute("SELECT * FROM sale WHERE id=?", (id,)).fetchone()
         else:
-            tell_owner(c, WAITING.format(id))
+            tell_owner(c, WAITING.format(id), ("📦 دیدن سفارش", "i", id))
     audit(c, uid, state, id)
     return output(row)
 
@@ -695,26 +730,29 @@ def recredential(id: str, d: Credential, request: Request):
 
 @router.post("/admin/orders/{id}/retry")
 def retry(id: str, request: Request):
-    """Run a delivery again after the provider failed or was unreachable."""
     with conn(True) as c:
-        admin = actor(c, request, True, True)
-        r = c.execute("SELECT * FROM sale WHERE id=?" + lock, (id,)).fetchone()
-        check(r and r["state"] == "approved" and r["delivery"] != "delivered")
-        from integrations import automatic
-        from stock import allocate
-
-        check(automatic(c, r), "تحویل خودکار خاموش است؛ آن را در اتوماسیون روشن کنید.")
-        job = c.execute("SELECT state FROM jobs WHERE id=?" + lock, ("provider/" + id,)).fetchone()
-        if job:
-            check(job["state"] not in ("ready", "running"), "این سفارش همین حالا در صف ساخت است.")
-            c.execute("UPDATE jobs SET state='ready',attempts=0,due=?,lease=NULL WHERE id=?",
-                      (now(), "provider/" + id))
-            if r["delivery"] == "processing":
-                c.execute("UPDATE sale SET delivery='needs_review' WHERE id=?", (id,))
-        else:
-            check(allocate(c, id), "این پلن به پنل یا موجودی وصل نیست؛ دستی تحویل دهید.")
-        audit(c, admin, "retry", id)
+        again(c, actor(c, request, True, True), id)
         return {"ok": True}
+
+
+def again(c, admin, id):
+    """Run a delivery again after the provider failed or was unreachable."""
+    r = c.execute("SELECT * FROM sale WHERE id=?" + lock, (id,)).fetchone()
+    check(r and r["state"] == "approved" and r["delivery"] != "delivered")
+    from integrations import automatic
+    from stock import allocate
+
+    check(automatic(c, r), "تحویل خودکار خاموش است؛ آن را در اتوماسیون روشن کنید.")
+    job = c.execute("SELECT state FROM jobs WHERE id=?" + lock, ("provider/" + id,)).fetchone()
+    if job:
+        check(job["state"] not in ("ready", "running"), "این سفارش همین حالا در صف ساخت است.")
+        c.execute("UPDATE jobs SET state='ready',attempts=0,due=?,lease=NULL WHERE id=?",
+                  (now(), "provider/" + id))
+        if r["delivery"] == "processing":
+            c.execute("UPDATE sale SET delivery='needs_review' WHERE id=?", (id,))
+    else:
+        check(allocate(c, id), "این پلن به پنل یا موجودی وصل نیست؛ دستی تحویل دهید.")
+    audit(c, admin, "retry", id)
 
 
 def image_bytes(file):
@@ -780,8 +818,8 @@ def record_proof(c, uid, id, tracking, last4, data, strict=False):
         return item_row and json.loads(item_row[0]) == item
 
     changed = not (
-        settings(c).get("sales", True)
-        and unchanged("plan", snap["plan"])
+        (snap["plan"]["category"] == "wallet"
+         or settings(c).get("sales", True) and unchanged("plan", snap["plan"]))
         and unchanged(row["method"], snap["destination"])
     )
     if changed or late:
@@ -795,7 +833,8 @@ def record_proof(c, uid, id, tracking, last4, data, strict=False):
 
         queue(c, "observer", id)
     audit(c, uid, "proof", id)
-    tell_owner(c, f"🧾 رسید تازه برای بررسی: {snap['plan']['title']} · {row['amount']:,} تومان")
+    tell_owner(c, f"🧾 رسید تازه برای بررسی: {snap['plan']['title']} · {row['amount']:,} تومان",
+               ("🧾 بررسی رسید", "i", id))
     return {"late": late}
 
 
@@ -842,95 +881,101 @@ def media(id: str, request: Request):
 @router.post("/admin/orders/{id}")
 def decide(id: str, d: Decision, request: Request):
     with conn(True) as c:
-        admin = actor(c, request, True, True)
-        r = c.execute("SELECT * FROM sale WHERE id=?" + lock, (id,)).fetchone()
-        check(r)
-        uid = r["uid"]
-        if d.private_note:
-            c.execute("UPDATE sale SET private_note=? WHERE id=?", (d.private_note, id))
-        if d.action in ("approve", "reject"):
-            check(r["state"] == "pending_review")
-            approve = d.action == "approve"
-            check(approve or d.reason.strip())
-            if approve:
-                check(
-                    not r["review_required"] or d.reconciled,
-                    "تغییر شرایط یا واریز دیرهنگام نیازمند تطبیق دستی است.",
-                )
-                if r["coupon"]:
-                    code = resource(c, "coupon", r["coupon"])
-                    used = c.execute(
-                        "SELECT count(*) FROM sale WHERE coupon=? AND state IN ('approved','revoked')",
-                        (r["coupon"],),
-                    ).fetchone()[0]
-                    check(used < code["limit"], "ظرفیت تخفیف نیازمند بررسی است.")
-            c.execute(
-                "UPDATE sale SET state=?,paid=?,reason=? WHERE id=?",
-                (
-                    "approved" if approve else "rejected",
-                    now() if approve else None,
-                    d.reason,
-                    id,
-                ),
-            )
-            if approve:
-                from stock import allocate
-
-                allocate(c, id)
-            message = "پرداخت تأیید شد." if approve else "پرداخت رد شد. " + d.reason
-        elif d.action == "revoke":
-            check(r["state"] == "approved" and d.reason.strip())
-            if r["delivery"] == "delivered":
-                grant = c.execute(
-                    "SELECT * FROM entitlement WHERE sale_id=?" + lock, (id,)
-                ).fetchone()
-                s = service(c, uid, r["service_id"], True)
-                check(
-                    grant
-                    # W-UI stamps the end itself, moments apart from ours.
-                    and bool(grant["after_end"]) == bool(s["ends"])
-                    and abs(grant["after_end"] - s["ends"]) <= 3600
-                    and grant["after_capacity"] == s["capacity"]
-                    and not s["archived"],
-                    "تغییر سهمیه پس از خرید نیازمند تطبیق دستی است.",
-                )
-                check(d.reconciled, "ابتدا لغو را با تأمین‌کننده تطبیق دهید.")
-                if r["requested"]:
-                    check(
-                        s["used"] <= grant["previous_capacity"], "تفکیک مصرف ممکن نیست."
-                    )
-                    c.execute(
-                        "UPDATE service SET ends=?,capacity=? WHERE id=?",
-                        (grant["previous_end"], grant["previous_capacity"], s["id"]),
-                    )
-                else:
-                    c.execute("UPDATE service SET paused=1 WHERE id=?", (s["id"],))
-                c.execute(
-                    "UPDATE entitlement SET revoked=? WHERE sale_id=?", (now(), id)
-                )
-            elif r["delivery"] != "pending":
-                check(False)
-            if d.refund and r["amount"]:
-                wallet(c, uid, r["amount"], "refund/" + id, admin, d.reason)
-            c.execute(
-                "UPDATE sale SET state='revoked',reason=?,refunded=? WHERE id=?",
-                (d.reason, r["amount"] if d.refund else 0, id),
-            )
-            message = "تأیید پرداخت لغو شد."
-        else:
-            check(r["state"] == "approved" and r["delivery"] in ("pending", "needs_review"))
-            # A renewal must reach W-UI, or the next sync would undo it.
-            wui = json.loads(r["snapshot"])["plan"].get("wui_panel")
-            check(not wui or (d.reconciled and not r["requested"]),
-                  "این سفارش باید با تأیید W-UI تحویل شود.")
-            if wui:
-                check(not c.execute("SELECT 1 FROM jobs WHERE id=? AND state='running'",
-                                    ("provider/" + id,)).fetchone(), "پنل همین حالا در حال ساخت این سرویس است.")
-            deliver(c, r, d.credential)
-            message = "سرویس تحویل شد."
-        audit(c, admin, d.action, id)
-        notify(c, uid, message)
+        settle(c, actor(c, request, True, True), id, d)
         return {"ok": True}
+
+
+def settle(c, admin, id, d):
+    r = c.execute("SELECT * FROM sale WHERE id=?" + lock, (id,)).fetchone()
+    check(r)
+    uid = r["uid"]
+    if d.private_note:
+        c.execute("UPDATE sale SET private_note=? WHERE id=?", (d.private_note, id))
+    if d.action in ("approve", "reject"):
+        check(r["state"] == "pending_review")
+        approve = d.action == "approve"
+        check(approve or d.reason.strip())
+        if approve:
+            check(
+                not r["review_required"] or d.reconciled,
+                "تغییر شرایط یا واریز دیرهنگام نیازمند تطبیق دستی است.",
+            )
+            if r["coupon"]:
+                code = resource(c, "coupon", r["coupon"])
+                used = c.execute(
+                    "SELECT count(*) FROM sale WHERE coupon=? AND state IN ('approved','revoked')",
+                    (r["coupon"],),
+                ).fetchone()[0]
+                check(used < code["limit"], "ظرفیت تخفیف نیازمند بررسی است.")
+        c.execute(
+            "UPDATE sale SET state=?,paid=?,reason=? WHERE id=?",
+            (
+                "approved" if approve else "rejected",
+                now() if approve else None,
+                d.reason,
+                id,
+            ),
+        )
+        if approve:
+            from stock import allocate
+
+            allocate(c, id)
+        message = "پرداخت تأیید شد." if approve else "پرداخت رد شد. " + d.reason
+    elif d.action == "revoke":
+        check(r["state"] == "approved" and d.reason.strip())
+        if json.loads(r["snapshot"])["plan"]["category"] == "wallet":
+            check(not d.refund, "این سفارش خودِ شارژ کیف پول است؛ برگشت به کیف پول ندارد.")
+            wallet(c, uid, -r["amount"], "revoke/" + id, admin, d.reason)
+        elif r["delivery"] == "delivered":
+            grant = c.execute(
+                "SELECT * FROM entitlement WHERE sale_id=?" + lock, (id,)
+            ).fetchone()
+            s = service(c, uid, r["service_id"], True)
+            check(
+                grant
+                # W-UI stamps the end itself, moments apart from ours.
+                and bool(grant["after_end"]) == bool(s["ends"])
+                and abs(grant["after_end"] - s["ends"]) <= 3600
+                and grant["after_capacity"] == s["capacity"]
+                and not s["archived"],
+                "تغییر سهمیه پس از خرید نیازمند تطبیق دستی است.",
+            )
+            check(d.reconciled, "ابتدا لغو را با تأمین‌کننده تطبیق دهید.")
+            if r["requested"]:
+                check(
+                    s["used"] <= grant["previous_capacity"], "تفکیک مصرف ممکن نیست."
+                )
+                c.execute(
+                    "UPDATE service SET ends=?,capacity=? WHERE id=?",
+                    (grant["previous_end"], grant["previous_capacity"], s["id"]),
+                )
+            else:
+                c.execute("UPDATE service SET paused=1 WHERE id=?", (s["id"],))
+            c.execute(
+                "UPDATE entitlement SET revoked=? WHERE sale_id=?", (now(), id)
+            )
+        elif r["delivery"] != "pending":
+            check(False)
+        if d.refund and r["amount"]:
+            wallet(c, uid, r["amount"], "refund/" + id, admin, d.reason)
+        c.execute(
+            "UPDATE sale SET state='revoked',reason=?,refunded=? WHERE id=?",
+            (d.reason, r["amount"] if d.refund else 0, id),
+        )
+        message = "تأیید پرداخت لغو شد."
+    else:
+        check(r["state"] == "approved" and r["delivery"] in ("pending", "needs_review"))
+        # A renewal must reach W-UI, or the next sync would undo it.
+        wui = json.loads(r["snapshot"])["plan"].get("wui_panel")
+        check(not wui or (d.reconciled and not r["requested"]),
+              "این سفارش باید با تأیید W-UI تحویل شود.")
+        if wui:
+            check(not c.execute("SELECT 1 FROM jobs WHERE id=? AND state='running'",
+                                ("provider/" + id,)).fetchone(), "پنل همین حالا در حال ساخت این سرویس است.")
+        deliver(c, r, d.credential)
+        message = "سرویس تحویل شد."
+    audit(c, admin, d.action, id)
+    notify(c, uid, message)
 
 
 def deliver(c, r, credential):
@@ -1049,8 +1094,14 @@ def personal(id: str, d: Edit, request: Request):
 
 @router.post("/admin/services/{id}")
 def manage(id: str, d: Manage, request: Request):
+    change(id, d, lambda c: actor(c, request, True, True))
+    return {"ok": True}
+
+
+def change(id, d, allowed):
+    """Change a service, on W-UI first. `allowed(c)` gives the owner's id, or refuses."""
     with conn(True) as c:
-        admin = actor(c, request, True, True)
+        admin = allowed(c)
         s = c.execute(
             "SELECT * FROM service WHERE id=? AND archived=0" + lock, (id,)
         ).fetchone()
@@ -1086,18 +1137,18 @@ def manage(id: str, d: Manage, request: Request):
 
         live.forget(mapping["provider"], external)
         with conn(True) as c:
-            admin = actor(c, request, True, True)
+            admin = allowed(c)
             c.execute(
                 "UPDATE service SET paused=?,capacity=?,used=?,ends=? WHERE id=? AND archived=0",
                 (int(d.paused), result["capacity"], result["used"], result["ends"], id),
             )
             audit(c, admin, "service", id)
-        return {"ok": True}
+        return
     # Local-only service (e.g. delivered from stock): adjust the figures directly.
     new_cap = max(0, s["capacity"] + d.gb * unit)
     new_ends = 0 if not s["ends"] else max(now(), s["ends"] + d.days * 86400)
     with conn(True) as c:
-        admin = actor(c, request, True, True)
+        admin = allowed(c)
         check(
             c.execute(
                 "UPDATE service SET paused=?,ends=?,capacity=? WHERE id=? AND archived=0",

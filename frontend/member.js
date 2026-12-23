@@ -557,7 +557,7 @@ Views.renew = (kind) => {
           "تحویل",
           o.state !== "approved"
             ? ""
-            : o.service_id
+            : o.service_id || o.delivery === "delivered"
               ? "تحویل‌شده"
               : "در انتظار تحویل",
         ],
@@ -742,7 +742,7 @@ Views.renew = (kind) => {
         return;
       }
       if (o.invoice && o.invoice.gateway && o.invoice.gateway.url) {
-        location.href = o.invoice.gateway.url;
+        (window.pvOpen || ((u) => { location.href = u; }))(o.invoice.gateway.url);
         return;
       }
       payment(o);
@@ -754,7 +754,7 @@ Views.renew = (kind) => {
     payment(data.open_quotes.find((o) => o.id === id));
   actions.resumeGateway = (id) => {
     const o = data.open_quotes.find((x) => x.id === id);
-    if (o && o.invoice.gateway && o.invoice.gateway.url) location.href = o.invoice.gateway.url;
+    if (o && o.invoice.gateway && o.invoice.gateway.url) (window.pvOpen || ((u) => { location.href = u; }))(o.invoice.gateway.url);
   };
   function payment(o) {
     const method = o.method;
@@ -863,5 +863,15 @@ Views.renew = (kind) => {
     history.replaceState(null, "", location.pathname + location.hash);
     const choice = await api("bot-selection", { token });
     actions.checkout(choice.plan + "/" + (choice.service || ""));
+  } else if (window.pvTelegram && subject.bot && !subject.telegram && !sessionStorage.getItem("pvAsked")) {
+    // Signed in with the password inside the mini app: one tap links this Telegram.
+    sessionStorage.setItem("pvAsked", "1");
+    show(
+      "اتصال تلگرام",
+      `<p>حساب شما به این تلگرام وصل شود؟ از دفعهٔ بعد بدون رمز وارد می‌شوید و هشدارها در ربات می‌رسد.</p>
+      <p><strong>${esc(window.pvTelegram.name)}</strong> · <bdi class="mono">${esc(window.pvTelegram.id)}</bdi></p>
+      <p class="dim">فقط اگر این تلگرام مال خودتان است تأیید کنید.</p>
+      <div class="actions">${btn("linkHere", "تأیید اتصال", "check", "primary")}${btn("close", "فعلاً نه", "x", "bare")}</div>`,
+    );
   }
 }

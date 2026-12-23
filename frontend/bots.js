@@ -19,12 +19,10 @@ export async function renderBots(main, actions, button, icon, esc, show) {
         <div class="tgPair pvIdentity">${fields([["owner_id","شناسه عددی مدیر","text",config.sales?.owner_id || current.owner_id || "",'required inputmode="numeric" pattern="[1-9][0-9]*" title="فقط عدد" dir="ltr"'],
           ...(archive?[["group_id","شناسه عددی گروه","text",current.group_id || ""]]:[])],esc)}</div>
         ${archive?`<details class="pvExtra" ${current.topic?"open":""}><summary>موضوع گروه (اختیاری)</summary>${fields([["topic","شناسه عددی موضوع","number",current.topic || ""]],esc)}</details>`:""}
-        ${archive?"":`<details class="pvExtra"><summary>ایموجی پریمیوم (اختیاری)</summary>${fields([["pack","لینک بستهٔ ایموجی","text","",'placeholder="https://t.me/addemoji/..." autocomplete="off" dir="ltr"']],esc)}
-          <small>اگر اکانتی که ربات را ساخته Telegram Premium داشته باشد، ایموجی‌های متحرک خودکار استفاده می‌شوند. اگر بستهٔ دلخواه دارید لینکش را بدهید.</small></details>`}
         ${archive?`<label><input type="checkbox" required> نسخه‌های بکاپ به این گروه خصوصی فرستاده شود.</label>`:""}
         <div class="tgSave"><button type="submit" class="btn btn-primary">${current.identity?"ذخیره تنظیمات":"اتصال ربات"}</button><button type="reset" class="btn btn-glass sm">بازنشانی فرم</button><output role="alert"></output></div>
       </form><div class="tgLeft"><section class="sheet tgPreview">${head("وضعیت اتصال","shield-check")}
-      <div class="tgNote">${icon("info",17)}<span>${current.identity?"@"+esc(current.username)+" · "+esc(current.identity):"هنوز وصل نشده است."}</span></div>
+      <div class="tgNote">${icon("info",17)}<span>${current.identity?"@"+esc(current.username)+" · "+esc(current.identity)+(archive?"":current.premium?" · ایموجی پریمیوم فعال":" · ایموجی معمولی"):"هنوز وصل نشده است."}</span></div>
       <p>${archive?"فقط نسخهٔ رمزدار به گروه خصوصی تأییدشده ارسال می‌شود.":"مشتری از «حساب من» در سایت، تلگرامش را وصل می‌کند و بعد خرید، تمدید، پرداخت و اعلان‌ها را داخل خود ربات دارد. ربات به کسی که حسابش وصل نیست جواب نمی‌دهد."}</p>
       ${current.identity?button("disconnectBot","قطع اتصال",kind):""}</section>
       ${archive?`<section class="sheet tgLocal">${head("نسخه رمزدار محلی","file-lock")}${button("ownerPage","پشتیبان‌گیری و زمان‌بندی","backup")}</section>`:""}

@@ -49,6 +49,12 @@ def allocate(c, id):
     ).fetchone()
     from integrations import automatic, queue
 
+    if r and shop.json.loads(r["snapshot"])["plan"]["category"] == "wallet":
+        shop.wallet(c, r["uid"], r["amount"], "topup/" + id, None, "شارژ کیف پول")
+        c.execute("UPDATE sale SET delivery='delivered' WHERE id=?", (id,))
+        audit(c, None, "topup", id)
+        notify(c, r["uid"], f"کیف پول شما {r['amount']:,} تومان شارژ شد.")
+        return True
     if not r or not automatic(c, r):
         return False
 

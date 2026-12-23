@@ -121,7 +121,7 @@ def stats(request: Request, days: int = 7, download: bool = False):
         result["services"] = dict(
             c.execute(
                 """SELECT count(*) AS active,count(distinct uid) AS owners,
-            count(CASE WHEN ends>0 AND ends<=? THEN 1 END) AS soon FROM service WHERE archived=0 AND paused=0 AND (ends=0 OR ends>?) AND capacity>used""",
+            count(CASE WHEN ends>0 AND ends<=? THEN 1 END) AS soon FROM service WHERE archived=0 AND paused=0 AND (ends=0 OR ends>?) AND (capacity=0 OR capacity>used)""",
                 (now() + 432000, now()),
             ).fetchone()
         )
@@ -143,11 +143,11 @@ def people(
 ):
     with conn() as c:
         actor(c, request, True)
-        query = """SELECT id,username,fullName,status,registered,balance,phone,handle,peer AS telegram, (SELECT count(*) FROM service WHERE uid=member.id AND archived=0 AND paused=0 AND (ends=0 OR ends>?) AND capacity>used) AS active_services FROM member WHERE role='user'"""
+        query = """SELECT id,username,fullName,status,registered,balance,phone,handle,peer AS telegram, (SELECT count(*) FROM service WHERE uid=member.id AND archived=0 AND paused=0 AND (ends=0 OR ends>?) AND (capacity=0 OR capacity>used)) AS active_services FROM member WHERE role='user'"""
         values = [now()]
         if status in ("hasService", "noService"):
             op = "EXISTS" if status == "hasService" else "NOT EXISTS"
-            query += f" AND {op} (SELECT 1 FROM service WHERE uid=member.id AND archived=0 AND paused=0 AND (ends=0 OR ends>?) AND capacity>used)"
+            query += f" AND {op} (SELECT 1 FROM service WHERE uid=member.id AND archived=0 AND paused=0 AND (ends=0 OR ends>?) AND (capacity=0 OR capacity>used))"
             values.append(now())
         elif status:
             query += " AND status=?"

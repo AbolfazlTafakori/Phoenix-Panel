@@ -42,16 +42,15 @@ def add(d: Stock, request: Request):
 
 
 def allocate(c, id):
-    if not shop.settings(c).get("auto"):
-        return False
     r = c.execute(
         "SELECT * FROM sale WHERE id=? AND state='approved' AND delivery='pending'"
         + lock,
         (id,),
     ).fetchone()
-    if not r:
+    from integrations import automatic, queue
+
+    if not r or not automatic(c, r):
         return False
-    from integrations import queue
 
     if r["requested"]:
         return queue(c, "provider", id)
@@ -81,7 +80,7 @@ def allocate(c, id):
             plan["title"],
             item["credential"],
             now() + 86400 * plan["days"] if plan["days"] else 0,
-            plan["gb"] * 10**9,
+            0 if plan.get("unlimited_traffic") else plan["gb"] * 10**9,
         ),
     )
     c.execute("UPDATE sale SET service_id=?,delivery='delivered' WHERE id=?", (sid, id))

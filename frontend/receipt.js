@@ -1,5 +1,5 @@
 export function prepare(input) {
-  const img = input.nextElementSibling;
+  const img = input.closest(".filePick").nextElementSibling;
   const remove = document.createElement("button");
   remove.type = "button";
   remove.className = "btn btn-glass";
@@ -11,9 +11,10 @@ export function prepare(input) {
     remove.hidden = img.hidden = !input.files.length;
     if (!img.hidden) img.src = URL.createObjectURL(input.files[0]);
   };
+  const changed = () => input.dispatchEvent(new Event("change", { bubbles: true }));
   remove.onclick = () => {
     input.value = "";
-    update();
+    changed();
   };
   input.onchange = update;
   const form = input.form;
@@ -26,7 +27,7 @@ export function prepare(input) {
       ["image/jpeg", "image/png", "image/webp"].includes(files[0].type)
     ) {
       input.files = files;
-      update();
+      changed();
     }
   };
 }

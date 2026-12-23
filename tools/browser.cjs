@@ -240,7 +240,7 @@ const server = spawn(
             .first()
             .click();
           if (phase === "deliver")
-            await p.fill("input[name=credential]", "test-service");
+            await p.fill("textarea[name=direct]", "test-service");
           await p.click("#pvOnline button[type=submit]");
           await p.waitForTimeout(600);
         }

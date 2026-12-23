@@ -1,6 +1,6 @@
 import { renderBots } from "./bots.js";
 import { renderReport } from "./reports.js";
-import { api, money, date, bindModal, fields, form, ownerCheck } from "./api.js";
+import { api, money, date, bindModal, facts, fields, fileField, form, ownerCheck, refresh } from "./api.js";
 const pages = {
   admin: "نمای کلی", users: "کاربران", services: "سرویس‌ها", catalog: "پلن‌ها و قوانین",
   panels:"پنل‌های تأمین‌کننده", finance: "امور مالی", lessons: "آموزش‌ها", telegram: "ربات تلگرام",
@@ -39,8 +39,8 @@ const labels = {observe:"بررسی با ناظر رمزارز",asset:"شناس�
   id: "شناسه",
   title: "عنوان",
   price: "قیمت یا نرخ تومان",
-  days: "مدت (روز؛ 0 برای پنل نامحدود)",
-  user_limit: "سقف کاربر پنل (0 نامحدود)",
+  days: "مدت (روز؛ 0 نامحدود)",
+  user_limit: "سقف کاربر (0 نامحدود)",
   gb: "حجم GB",
   percent: "درصد",
   limit: "حد مصرف",
@@ -51,7 +51,7 @@ const labels = {observe:"بررسی با ناظر رمزارز",asset:"شناس�
   rules: "نسخه و متن قوانین",
   uid: "شناسه عضو",
   reason: "دلیل",
-  delta: "تغییر موجودی",
+  delta: "مبلغ (تومان؛ منفی برای کسر)",
   credential: "اطلاعات تحویل",
   used: "مصرف بایت",
   enabled: "فعال",
@@ -59,9 +59,9 @@ const labels = {observe:"بررسی با ناظر رمزارز",asset:"شناس�
   video: "ویدیو (لینک آپارات/یوتیوب یا mp4)",
   reseller_meter: "متر پنل نمایندگی",
   user_mode: "شیوهٔ شمارش کاربر",
-  sale_max_days: "سقف مدت هر کاربر نماینده (روز، ۰=بدون سقف)",
-  unlimited_traffic: "حجم نامحدود (کانفیگ)",
-  device_limit: "تعداد دستگاه هم‌زمان (کانفیگ)",
+  sale_max_days: "سقف مدت کاربر (0 آزاد)",
+  unlimited_traffic: "حجم نامحدود",
+  device_limit: "تعداد دستگاه هم‌زمان",
   features: "ویژگی‌ها (هر خط یک مورد)",
   important_notice: "نکتهٔ مهم (هشدار برجسته)",
   registration: "ثبت نام",
@@ -70,6 +70,22 @@ const labels = {observe:"بررسی با ناظر رمزارز",asset:"شناس�
   paused: "تعلیق",
   refund: "استرداد به کیف پول",
 };
+// Wording that only makes sense for one kind of record.
+const kindLabels = {
+  plan: { price: "قیمت (تومان)" },
+  card: { title: "نام بانک و صاحب کارت", destination: "شماره کارت" },
+  crypto: {
+    title: "نام رمزارز", destination: "آدرس کیف پول", price: "نرخ هر واحد (تومان)", precision: "تعداد رقم اعشار",
+    asset: "شناسه دارایی یا قرارداد (برای بررسی خودکار)", confirmations: "تعداد تأیید شبکه (برای بررسی خودکار)",
+  },
+  coupon: { id: "کد تخفیف (حروف لاتین، عدد، - و _)", title: "عنوان (فقط برای مدیر)", percent: "درصد تخفیف", limit: "حداکثر تعداد استفاده" },
+  lesson: { body: "توضیح" },
+};
+const targets = {
+  "": "بدون مقصد", home: "صفحه اصلی", hub: "میز کار", orders: "سفارش‌های من", config: "خرید کانفیگ",
+  panel: "خرید پنل", "renew-config": "تمدید کانفیگ", "renew-panel": "تمدید پنل",
+};
+const payMethods = { gateway: "درگاه پرداخت", card: "کارت‌به‌کارت", crypto: "رمزارز", wallet: "کیف پول" };
 const defs = {
   type: { tag: "", body: "", features: [], important_notice: "", color: "#FF0000", position: 0 },
   plan: {
@@ -92,10 +108,10 @@ const defs = {
     unlimited_traffic: false,
     device_limit: 1,
   },
-  lesson: { steps: "", target: "", section: "", position: 0, body: "", video: "" },
+  lesson: { body: "", steps: "", video: "", section: "", target: "", position: 0 },
   coupon: { percent: 20, limit: 1 },
   card: { destination: "" },
-  crypto: {asset:"",confirmations:12,destination: "", network: "", price: 1, precision: 6 },
+  crypto: { destination: "", network: "", price: 1, precision: 6, asset: "", confirmations: 12 },
   settings: {observe:false,webhook:false,
     unique_price: true,
     warn: 5,
@@ -164,8 +180,18 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
   const list = (items, render) =>
     items.map(render).join("") || "موردی ثبت نشده است.";
   let data, op;
-  function edit(title, defaults, path, extra = {}, category = "") {
+  const round = (value) => Number((Math.round(value * 100) / 100).toFixed(2)).toLocaleString("en-US");
+  const planName = (id) => {
+    const p = data.products.find((x) => x.kind === "plan" && x.id === id);
+    if (!p) return id;
+    const t = data.products.find((x) => x.kind === "type" && x.id === p.type_id);
+    return (t ? t.title + " · " : "") + p.title;
+  };
+  const chip = (text, tone) => `<span class="pill pill-${tone} ${tone}">${text}</span>`;
+  function edit(title, defaults, path, extra = {}, category = "", label = "ذخیره") {
+    const names = { ...labels, ...kindLabels[extra.kind], ...(extra.action === "deliver" ? { reconciled: "مطمئنم این سرویس روی W-UI ساخته نشده است" } : {}) };
     const html = Object.entries(defaults)
+      .sort((a, b) => (a[0] === "enabled") - (b[0] === "enabled"))
       .map(([k, v]) =>
         typeof v === "boolean"
           ? '<label><input type="checkbox" name="' +
@@ -173,11 +199,20 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
             '" ' +
             (v ? "checked" : "") +
             ">" +
-            labels[k] +
+            names[k] +
             "</label>"
+          : k === "id" && ["card", "crypto", "lesson"].includes(extra.kind)
+            ? '<input type="hidden" name="id" value="' + esc(v || crypto.randomUUID()) + '">'
+          : k === "plan"
+            ? '<label class="field">پلن<select name="plan" required>' +
+              data.products
+                .filter((p) => p.kind === "plan")
+                .map((p) => '<option value="' + esc(p.id) + '">' + esc(planName(p.id)) + "</option>")
+                .join("") +
+              "</select></label>"
           : k === "steps" || k === "body" || k === "faq" || k === "features" || k === "important_notice"
             ? '<label class="field">' +
-              labels[k] +
+              names[k] +
               '<textarea name="' +
               k +
               '">' +
@@ -185,7 +220,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
               "</textarea></label>"
             : k === "reseller_meter"
               ? '<label class="field">' +
-                labels[k] +
+                names[k] +
                 '<select name="reseller_meter">' +
                 [
                   ["traffic", "حجمی (ترافیک/TB)"],
@@ -206,7 +241,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
                 "</select></label>"
             : k === "user_mode"
               ? '<label class="field">' +
-                labels[k] +
+                names[k] +
                 '<select name="user_mode">' +
                 [
                   ["open", "صندلی هم‌زمان (seats at once)"],
@@ -224,27 +259,14 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
                   )
                   .join("") +
                 "</select></label>"
+            : k === "credential"
+              ? deliveryFields(extra.kindOf || "config")
             : k === "target"
-              ? '<label class="field">مقصد<select name="target">' +
-                [
-                  "",
-                  "home",
-                  "hub",
-                  "orders",
-                  "config",
-                  "panel",
-                  "renew-config",
-                  "renew-panel",
-                ]
+              ? '<label class="field">دکمهٔ پایان آموزش به کجا برود؟<select name="target">' +
+                Object.entries(targets)
                   .map(
-                    (t) =>
-                      '<option value="' +
-                      t +
-                      '" ' +
-                      (t === v ? "selected" : "") +
-                      ">" +
-                      (t || "بدون مقصد") +
-                      "</option>",
+                    ([t, text]) =>
+                      '<option value="' + t + '" ' + (t === v ? "selected" : "") + ">" + text + "</option>",
                   )
                   .join("") +
                 "</select></label>"
@@ -252,9 +274,15 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
                   [
                     [
                       k,
-                      labels[k],
+                      names[k],
                       typeof v === "number" ? "number" : "text",
                       v,
+                      ["id", "title", "destination", "uid", "credential", "fullName"].includes(k)
+                        ? "required" +
+                          (k === "id" && extra.kind === "coupon"
+                            ? ' dir="ltr" pattern="[a-zA-Z0-9_\\-]{1,60}"' + (v ? " readonly" : "")
+                            : "")
+                        : "",
                     ],
                   ],
                   esc,
@@ -270,12 +298,20 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
               (category === "panel" ? "selected" : "") +
               ">پنل</option></select></label></div>"
             : ""),
+        label,
       ),
     );
+    const planPick = document.querySelector('#pvOnline [name="plan"]');
+    if (planPick && "credential" in defaults) {
+      const sync = () => switchDelivery(data.products.find((p) => p.kind === "plan" && p.id === planPick.value)?.category);
+      planPick.onchange = sync;
+      sync();
+    }
     if (category) arrangeCatalogEditor(extra.kind, defaults, category);
     enhanceVideoField();
     bindModal(async (f) => {
       const body = { ...extra };
+      delete body.kindOf;
       for (const [k, v] of Object.entries(defaults))
         body[k] =
           typeof v === "boolean"
@@ -284,12 +320,40 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
               ? Number(f.get(k))
               : Array.isArray(v)
                 ? (f.get(k) || "").split("\n").map((x) => x.trim()).filter(Boolean)
-                : f.get(k);
+                : k === "credential" ? readDelivery(f, path) : f.get(k);
       if (category) body.category = f.get("category");
       await api("admin/" + path, body);
       location.reload();
     });
   }
+  // Connection details are stored as text, one item per line; the member page
+  // shows https lines as subscriptions and the others as direct configs.
+  const deliveryFields = (kind) => {
+    const group = (name, html) => `<fieldset class="delivery" data-kind="${name}" ${name === kind ? "" : "hidden disabled"}>${html}</fieldset>`;
+    return group("config",
+        fields([["subscription", "لینک سابسکریپشن", "url", "", 'dir="ltr" placeholder="https://" pattern="https?://.+"']], esc) +
+        '<label class="field"><span>کانفیگ مستقیم (هر خط یک کانفیگ)</span><textarea name="direct" rows="4" dir="ltr" placeholder="vless://"></textarea></label>' +
+        '<p class="dim">هرکدام را لازم دارید پر کنید؛ اگر هر دو باشد، کاربر هر دو را می‌بیند.</p>') +
+      group("panel",
+        fields([
+          ["address", "آدرس ورود پنل", "url", "", 'dir="ltr" placeholder="https://" pattern="https?://.+" required'],
+          ["login", "نام کاربری", "text", "", 'dir="ltr" autocomplete="off"'],
+          ["secret", "رمز عبور", "text", "", 'dir="ltr" autocomplete="off"'],
+        ], esc));
+  };
+  const switchDelivery = (kind = "config") =>
+    document.querySelectorAll("#pvOnline .delivery[data-kind]").forEach((el) => {
+      el.hidden = el.disabled = el.dataset.kind !== kind;
+    });
+  const readDelivery = (f, path) => {
+    const value = ["subscription", "direct", "address", "login", "secret"]
+      .flatMap((k) => (f.get(k) || "").split("\n")).map((x) => x.trim()).filter(Boolean).join("\n");
+    if (!value) throw Error("لینک سابسکریپشن یا کانفیگ مستقیم را وارد کنید.");
+    if (f.get("secret") && !f.get("login")) throw Error("نام کاربری پنل را هم وارد کنید.");
+    const max = path.startsWith("transfer/") ? 1200 : path === "stock" ? 1600 : 1800;
+    if (new TextEncoder().encode(value).length > max) throw Error("اطلاعات اتصال طولانی است؛ تعداد کانفیگ‌ها را کمتر کنید یا لینک سابسکریپشن بدهید.");
+    return value;
+  };
   async function uploadMedia(file) {
     const body = new FormData();
     body.append("file", file);
@@ -316,8 +380,8 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
     wrap.className = "stack";
     wrap.style.marginTop = "6px";
     wrap.innerHTML =
-      '<input type="file" accept="video/mp4,video/webm,video/ogg" class="pvVideoFile">' +
-      '<button type="button" class="btn btn-sm">آپلود فایل ویدیو (حداکثر ۳۰MB)</button>' +
+      fileField("فایل ویدیو", 'accept="video/mp4,video/webm,video/ogg"', "") +
+      '<button type="button" class="btn btn-glass btn-sm">آپلود فایل ویدیو (حداکثر ۳۰MB)</button>' +
       '<output role="status"></output>';
     field.closest("label").after(wrap);
     const [picker, button, out] = ["input", "button", "output"].map((s) =>
@@ -366,11 +430,19 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       const limitField = control("user_limit").closest("label");
       const deviceField = control("device_limit").closest("label");
       const unlimitedField = control("unlimited_traffic").closest("label");
+      const only = (name, shown) => (control(name).closest("label").hidden = !shown);
       const byCategory = (cat) => {
-        limitField.hidden = cat !== "panel";
-        deviceField.hidden = cat !== "config";
-        unlimitedField.hidden = cat !== "config";
+        const panel = cat === "panel", metered = control("reseller_meter").value !== "traffic";
+        limitField.hidden = !panel;
+        deviceField.hidden = panel;
+        unlimitedField.hidden = panel;
+        only("reseller_meter", panel);
+        only("sale_max_days", panel);
+        only("user_mode", panel && metered);
+        only("gb", panel ? !metered : !control("unlimited_traffic").checked);
       };
+      for (const name of ["reseller_meter", "unlimited_traffic"])
+        control(name).addEventListener("change", () => byCategory(control("category").value));
       byCategory(category);
       control("category").onchange = e => {
         populate(e.target.value);
@@ -400,6 +472,8 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       }
     }
     for (const item of panels) item.button.onclick = () => activate(item);
+    // A required field on the other tab must be visible to show its message.
+    grid.addEventListener("invalid", (e) => activate(panels.find((x) => x.pane.contains(e.target))), true);
     activate(panels[0]);
   }
   actions.resource = (key) => {
@@ -407,24 +481,24 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
     const old = data.products.find((p) => p.kind === kind && p.id === id);
     const item = {
       id: kind === "settings" ? "main" : "",
-      title: types[kind],
+      title: kind === "settings" ? types[kind] : "",
       enabled: true,
       ...defs[kind],
     };
     if (kind === "plan" && catalogTab === "panel") item.days = 0;
     if (old) for (const k in item) item[k] = old[k] ?? item[k];
     edit(
-      types[kind],
+      (old ? "ویرایش " : "ثبت ") + types[kind],
       item,
       "resources",
       { kind, version: old?.version || 0 },
       ["type", "plan"].includes(kind) ? old?.category || catalogTab : "",
     );
   };
-  actions.credit = () =>
-    edit("دفتر کیف پول", { uid: "", delta: 0, reason: "" }, "credit", {
+  actions.credit = (uid) =>
+    edit("تغییر موجودی کیف پول", { uid: uid || "", delta: 0, reason: "" }, "credit", {
       idem: crypto.randomUUID(),
-    });
+    }, "", "ثبت تغییر");
   actions.compensate = () => {
     show(
       "جبران سرویس‌های فعال",
@@ -437,6 +511,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
           ],
           esc,
         ),
+        "پیش‌نمایش",
       ),
     );
     bindModal(async (f) => {
@@ -447,7 +522,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       });
       show(
         "تأیید جبران برای " + plan.count + " سرویس",
-        form(esc(f.get("reason"))),
+        form("<p>دلیل: " + esc(f.get("reason") || "—") + "</p>", "اعمال جبران"),
       );
       bindModal(async () => {
         const result = await api("admin/compensate/" + plan.id, {});
@@ -470,63 +545,239 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
   actions.transfer = (id) => {
     const s = data.services.find((s) => s.id === id);
     edit(
-      "پس از قطع اتصال قبلی و تعلیق، مشخصات تازه را ثبت کنید",
+      "واگذاری " + s.title,
       { uid: "", credential: "" },
       "transfer/" + id,
-      { previous: s.uid },
+      { previous: s.uid, kindOf: s.kind },
+      "",
+      "واگذاری سرویس",
     );
+    document
+      .querySelector("#pvOnline")
+      .insertAdjacentHTML(
+        "afterbegin",
+        "<p>ابتدا اتصال قبلی را قطع و سرویس را تعلیق کنید، سپس شناسهٔ عضو جدید و مشخصات تازهٔ اتصال را وارد کنید.</p>",
+      );
   };
   actions.person = async (id) => {
     const p = await api("admin/person/" + id);
     const services = data.services.filter((s) => s.uid === id);
     const orders = data.orders.filter((o) => o.uid === id);
+    const section = (title, items, render) =>
+      `<section><h3>${title} (${items.length})</h3>${items.length ? facts(items.map(render)) : '<p class="dim">موردی ثبت نشده است.</p>'}</section>`;
     show(
-      "نمای فقط خواندنی · " + p.fullName,
-      card(
-        p.username,
-        [p.id, p.phone, p.handle, p.peer, p.internal_note]
-          .map((x) => esc(x || ""))
-          .join(" · ") +
-          "<p>" +
-          money(p.balance) +
-          "</p>",
-      ) +
-        list(orders, (o) =>
-          card(o.invoice.plan.title, money(o.amount) + " · " + date(o.created)),
-        ) +
-        list(services, (s) => card(s.title, (s.ends ? date(s.ends) : "نامحدود"))) +
-        list(p.ledger, (l) => card(l.reason, money(l.delta))) +
-        button("editMember", "ویرایش حساب", id) +
-        button("grant", "ساخت سرویس برای کاربر", id),
+      "پروندهٔ " + p.fullName,
+      facts([
+        ["نام کاربری", esc(p.username)],
+        ["شناسه عضو", '<bdi class="mono">' + esc(p.id) + "</bdi>"],
+        ["شماره تماس", p.phone ? '<bdi dir="ltr">' + esc(p.phone) + "</bdi>" : ""],
+        ["نام کاربری تلگرام", p.handle ? '<bdi dir="ltr">' + esc(p.handle) + "</bdi>" : ""],
+        ["شناسه عددی تلگرام", esc(p.peer || "")],
+        ["یادداشت محرمانه", esc(p.internal_note || "")],
+        ["موجودی کیف پول", money(p.balance)],
+      ]) +
+        '<div class="actions">' +
+        btn("editMember", "ویرایش حساب", "pencil", "sm", id) +
+        btn("credit", "تغییر موجودی", "wallet", "sm", id) +
+        (p.status === "approved" ? btn("grant", "اختصاص سرویس یا پنل", "plus", "sm primary", id) : "") +
+        "</div>" +
+        section("سفارش‌ها", orders, (o) => [
+          esc(o.invoice.plan.title) + "<small>" + date(o.created) + "</small>",
+          money(o.amount),
+        ]) +
+        section("سرویس‌ها", services, (s) => [
+          esc(s.title),
+          s.ends ? date(s.ends) : "زمان نامحدود",
+        ]) +
+        section("گردش کیف پول", p.ledger, (l) => [
+          esc(l.reason),
+          '<bdi dir="ltr">' + Number(l.delta).toLocaleString("en-US") + "</bdi> تومان",
+        ]),
     );
   };
-  actions.grant = (id) => {
+  // Hand a member a service or panel: built from a plan, moved from the accounts
+  // W-UI already has, or typed in by hand.
+  actions.grant = async (uid = "", from = "") => {
+    const [{ bindings, panels }, person] = await Promise.all([api("admin/panels"), uid && api("admin/person/" + uid)]);
     const plans = data.products.filter((p) => p.kind === "plan" && p.enabled);
-    if (!plans.length)
-      return show("ساخت سرویس", "ابتدا یک پلن فعال در کاتالوگ بسازید.");
-    const typeOf = (p) =>
-      data.products.find((t) => t.kind === "type" && t.id === p.type_id)?.title || "";
+    const ready = (p) => data.stock.find((x) => x.plan === p.id)?.available || 0;
+    const source = (p) =>
+      bindings.some((b) => b.plan === p.id)
+        ? [p.category === "panel" ? "پنل نماینده خودکار روی W-UI ساخته می‌شود." : "کاربر خودکار روی W-UI ساخته می‌شود و لینک سابسکریپشن می‌گیرد.", true]
+        : p.category === "panel"
+          ? ["این پلن به W-UI وصل نیست. آن را در «پنل‌های تأمین‌کننده» وصل کنید یا «ورود دستی» را انتخاب کنید.", false]
+          : ready(p)
+            ? [`از موجودی آماده تحویل می‌شود (${ready(p)} سرویس).`, true]
+            : ["این پلن به W-UI یا موجودی آماده وصل نیست. آن را وصل کنید یا «ورود دستی» را انتخاب کنید.", false];
+    let mode = from ? "move" : plans.some((p) => source(p)[1]) ? "auto" : "manual";
+    const picker = person
+      ? facts([["کاربر", esc(person.fullName) + ' <bdi class="mono">' + esc(person.username) + "</bdi>"]]) + `<input type="hidden" name="uid" value="${esc(uid)}">`
+      : '<label class="field"><span>جستجوی کاربر</span><span class="input"><input id="grantFind" type="search" placeholder="نام، نام کاربری یا تماس"></span></label>' +
+        '<label class="field">کاربر<select name="uid" required></select></label>';
+    const option = (value, label) => `<option value="${esc(value)}">${esc(label)}</option>`;
     show(
-      "ساخت دستی سرویس برای کاربر",
+      "اختصاص سرویس یا پنل",
       form(
-        '<label class="field">پلن<select name="plan">' +
-          plans
-            .map(
-              (p) =>
-                `<option value="${esc(p.id)}">${esc((typeOf(p) ? typeOf(p) + " · " : "") + p.title)}${p.category === "panel" ? " (پنل)" : ""}</option>`,
-            )
-            .join("") +
-          "</select></label>" +
-          fields([["service", "شناسه سرویس برای شارژ/تمدید (اختیاری)"]], esc),
+        picker +
+          `<div class="types grantModes">${[["auto", "ساخت خودکار", "server-cog"], ["move", "انتقال از W-UI", "arrow-left"], ["manual", "ورود دستی", "pencil"]]
+            .filter(([id]) => id !== "move" || panels.length).map(([id, label, glyph]) => btn("grantMode", label, glyph, "", id)).join("")}</div>` +
+          `<fieldset class="delivery" data-mode="auto">${
+            plans.length
+              ? `<label class="field">پلن<select name="plan">${plans.map((p) => option(p.id, planName(p.id) + (p.category === "panel" ? " (پنل)" : ""))).join("")}</select></label>
+                 <p class="dim" id="grantSource"></p>
+                 <label class="field">برای<select name="service"></select></label>`
+              : '<p class="dim">هنوز پلن فعالی ندارید؛ از «ورود دستی» استفاده کنید.</p>'
+          }</fieldset>` +
+          `<fieldset class="delivery" data-mode="move">
+             <p class="dim">یوزر یا پنل ریسلری را که همین حالا روی W-UI دارد به حسابش وصل کنید. لینک، حجم و زمانش عوض نمی‌شود.</p>
+             <div class="grantLimits"><label class="field">پنل W-UI<select name="panel">${panels.map((p) => option(p.id, p.title)).join("")}</select></label>
+             <label class="field">نوع<select name="moveKind">${option("config", "یوزر (کانفیگ)")}${option("panel", "پنل ریسلر")}</select></label></div>
+             <label class="field"><span>جستجو در W-UI</span><span class="input"><input id="moveFind" type="search" placeholder="نام یا یادداشت"></span></label>
+             <div id="moveList" class="moveList" role="group" aria-label="حساب‌های W-UI"></div>
+             <div class="delivery" id="moveSecret" hidden>${fields([["movePassword", "رمز ورود پنل ریسلر", "password", "", 'maxlength="200" autocomplete="new-password"']], esc)}
+             <label><input type="checkbox" name="reset">این رمز روی W-UI هم به‌عنوان رمز تازه ثبت شود</label>
+             <p class="dim">W-UI رمز فعلی را نشان نمی‌دهد. رمز فعلی را وارد کنید، یا با تیک بالا رمز تازه بگذارید. اگر خالی بماند، کاربر فقط آدرس و نام کاربری را می‌بیند.</p></div></fieldset>` +
+          `<fieldset class="delivery" data-mode="manual">
+             <label class="field">نوع<select name="kind">${option("config", "کانفیگ")}${option("panel", "پنل")}</select></label>
+             ${fields([["title", "نام سرویس", "text", "", 'required maxlength="150"']], esc)}
+             <div class="grantLimits">${fields([
+               ["days", "مدت (روز؛ 0 نامحدود)", "number", 30, 'required min="0" max="3650"'],
+               ["gb", "حجم (گیگابایت؛ 0 نامحدود)", "number", 0, 'required min="0" max="1000000"'],
+             ], esc)}</div>${deliveryFields("config")}
+             <p class="dim">سرویس همان لحظه به کاربر داده می‌شود. روی پنل چیزی ساخته نمی‌شود و مصرفش خودکار به‌روز نمی‌شود.</p></fieldset>`,
+        "اختصاص به کاربر",
       ),
     );
+    const root = document.querySelector("#pvOnline"), get = (name) => root.querySelector(`[name="${name}"]`);
+    const chosen = () => plans.find((p) => p.id === get("plan")?.value);
+    const sync = () => {
+      root.querySelectorAll("[data-mode]").forEach((el) => { el.hidden = el.disabled = el.dataset.mode !== mode; });
+      root.querySelectorAll(".grantModes button").forEach((el) => {
+        const on = el.dataset.id === mode;
+        el.classList.toggle("selected", on);
+        el.setAttribute("aria-pressed", on);
+      });
+      switchDelivery(get("kind").value);
+      const plan = chosen();
+      let blocked = mode === "auto" && !plan;
+      if (plan) {
+        const owned = data.services.filter((s) => s.uid === get("uid").value && s.kind === plan.category);
+        const before = get("service").value;
+        get("service").innerHTML = option("", plan.category === "panel" ? "پنل تازه" : "سرویس تازه") +
+          owned.map((s) => option(s.id, "تمدید " + (s.label || s.title) + " · " + s.id.slice(0, 8))).join("");
+        if (owned.some((s) => s.id === before)) get("service").value = before;
+        const [text, works] = source(plan), renewing = !!get("service").value;
+        root.querySelector("#grantSource").textContent = renewing ? "مدت و حجم این پلن به همان سرویس اضافه می‌شود." : text;
+        blocked = mode === "auto" && !works && !renewing;
+      }
+      if (mode === "move") {
+        const picked = root.querySelectorAll("[name=account]:checked").length;
+        root.querySelector("#moveSecret").hidden = get("moveKind").value !== "panel" || !picked;
+        blocked = !picked;
+        submit.textContent = picked > 1 ? "انتقال " + picked + " سرویس به کاربر" : "انتقال به کاربر";
+      } else submit.textContent = "اختصاص به کاربر";
+      submit.disabled = blocked || !get("uid").value;
+    };
+    const submit = root.querySelector("button[type=submit]");
+    let listed = "", search = 0;
+    const loadAccounts = async () => {
+      const host = root.querySelector("#moveList"), kind = get("moveKind").value, turn = ++search;
+      const query = new URLSearchParams({ kind, q: root.querySelector("#moveFind").value.trim() });
+      host.innerHTML = '<p class="dim">در حال دریافت از W-UI…</p>';
+      sync();
+      try {
+        const { rows, total } = await api("admin/panels/" + encodeURIComponent(get("panel").value) + "/accounts?" + query);
+        if (turn !== search) return;
+        const size = (r, x) => (r.unit === 1 ? x : round(x / r.unit) + " GB");
+        host.innerHTML = rows.map((r) => `<label class="${r.owner ? "taken" : ""}"><input type="${kind === "panel" ? "radio" : "checkbox"}" name="account" value="${esc(r.external)}" ${r.owner ? "disabled" : ""}>
+          <span><b><bdi>${esc(r.title)}</bdi></b><small>${r.owner ? "وصل به " + esc(r.owner)
+            : (r.unit === 1 ? "سقف " + r.capacity + " کاربر" : r.capacity ? size(r, r.used) + " از " + size(r, r.capacity) : "حجم نامحدود") +
+              " · " + (r.ends ? "تا " + date(r.ends).split(" · ")[0] : "بدون پایان") + (r.paused ? " · متوقف" : "")}</small></span></label>`).join("") +
+          (rows.length ? (total > rows.length ? `<p class="dim">${rows.length} مورد از ${total} مورد نمایش داده شد؛ برای بقیه جستجو کنید.</p>` : "")
+            : '<p class="dim">چیزی پیدا نشد. ادمین W-UI فقط یوزرها و ریسلرهای زیر خودش را می‌بیند؛ اگر با حساب مالک ساخته شده‌اند، مالک باید یوزرها را در W-UI به این ادمین منتقل کند.</p>');
+      } catch (e) {
+        if (turn === search) host.innerHTML = '<p class="dim">' + esc(e.message) + "</p>";
+      }
+      sync();
+    };
+    const openMode = () => {
+      if (mode !== "move" || !panels.length) return;
+      const now = get("panel").value + get("moveKind").value;
+      if (listed !== now) { listed = now; loadAccounts(); }
+    };
+    actions.grantMode = (id) => { mode = id; sync(); openMode(); };
+    let findTimer;
+    root.querySelector("#moveFind").oninput = () => { clearTimeout(findTimer); findTimer = setTimeout(loadAccounts, 350); };
+    if (from) get("panel").value = from;
+    root.addEventListener("change", () => { sync(); openMode(); });
+    const works = plans.find((p) => source(p)[1]);
+    if (works) get("plan").value = works.id;
+    sync();
+    openMode();
+    if (!person) {
+      let timer;
+      const load = async () => {
+        const q = root.querySelector("#grantFind").value.trim();
+        const { rows } = await api("admin/people?status=approved&q=" + encodeURIComponent(q));
+        if (!root.isConnected || q !== root.querySelector("#grantFind").value.trim()) return;
+        get("uid").innerHTML = rows.map((p) => option(p.id, p.fullName + " · " + p.username)).join("") ||
+          '<option value="">کاربری پیدا نشد</option>';
+        sync();
+      };
+      root.querySelector("#grantFind").oninput = () => { clearTimeout(timer); timer = setTimeout(load, 250); };
+      await load();
+    }
+    const idem = crypto.randomUUID();
     bindModal(async (f) => {
-      const body = { uid: id, plan: f.get("plan"), idem: crypto.randomUUID() };
-      const service = (f.get("service") || "").trim();
-      if (service) body.service = service;
-      await api("admin/provision", body);
+      const who = f.get("uid");
+      let done;
+      if (mode === "auto") {
+        const body = { uid: who, plan: f.get("plan"), idem };
+        if (f.get("service")) body.service = f.get("service");
+        done = await api("admin/provision", body);
+      } else if (mode === "move") {
+        const { linked } = await api("admin/panels/" + encodeURIComponent(f.get("panel")) + "/link", {
+          uid: who, accounts: f.getAll("account"),
+          ...(f.get("moveKind") === "panel" ? { password: f.get("movePassword"), reset: f.has("reset") } : {}),
+        });
+        show("انتقال از W-UI", `<p>${linked > 1 ? linked + " سرویس منتقل شد." : "منتقل شد."} کاربر همین حالا آن را در حساب خودش می‌بیند و می‌تواند تمدیدش کند.</p><div class="actions">${
+          btn("moveWui", "انتقال بعدی", "arrow-left", "primary", f.get("panel"))}${btn("grantDone", "پایان", "check")}</div>`);
+        return;
+      } else {
+        done = await api("admin/assign", {
+          uid: who, kind: f.get("kind"), title: f.get("title").trim(), days: Number(f.get("days")), gb: Number(f.get("gb")),
+          credential: readDelivery(f, "assign"), idem,
+        });
+      }
+      const text = done.delivery === "delivered"
+        ? "انجام شد. کاربر همین حالا سرویس را در حساب خودش می‌بیند."
+        : done.queued
+          ? "ثبت شد و پنل در حال ساخت آن است. معمولاً کمتر از یک دقیقه طول می‌کشد؛ نتیجه را در «امور مالی» ببینید."
+          : "ثبت شد، ولی باید آن را از «امور مالی» دستی تحویل دهید.";
+      show("اختصاص سرویس", `<p>${text}</p><div class="actions">${btn("grantDone", "باشه", "check", "primary")}</div>`);
+      document.querySelector("dialog[open]").addEventListener("close", () => location.reload(), { once: true });
+    });
+  };
+  actions.grantDone = () => location.reload();
+  actions.moveWui = (panel) => actions.grant("", panel);
+  actions.checkWui = async (panel) => {
+    show("بررسی دسترسی W-UI", '<p class="dim">در حال پرسیدن از W-UI…</p>');
+    const { checks } = await api("admin/panels/" + encodeURIComponent(panel) + "/access");
+    const look = (ok) => (ok ? ["check", "ok"] : ok === false ? ["x", "bad"] : ["triangle-alert", "warn"]);
+    show("بررسی دسترسی W-UI", `<ul class="accessList">${checks.map((c) => `<li class="${look(c.ok)[1]}">${icon(look(c.ok)[0], 18)}<span>${esc(c.text)}</span></li>`).join("")}</ul>`);
+  };
+  actions.credential = (id) => {
+    const s = data.services.find((x) => x.id === id);
+    show("اطلاعات اتصال · " + (s.label || s.title), form(
+      "<p>اطلاعات تازه جای اطلاعات قبلی را می‌گیرد و به کاربر خبر داده می‌شود. اگر هم سابسکریپشن و هم کانفیگ مستقیم لازم است، هر دو را وارد کنید.</p>" + deliveryFields(s.kind), "ذخیره"));
+    bindModal(async (f) => {
+      await api("admin/services/" + id + "/credential", { credential: readDelivery(f, "credential") });
       location.reload();
     });
+  };
+  actions.retryOrder = async (id) => {
+    await api("admin/orders/" + id + "/retry", {});
+    location.reload();
   };
   actions.editMember = async (id) => {
     const p = await api("admin/person/" + id);
@@ -537,33 +788,82 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
     );
   };
   actions.addStock = () =>
-    edit("افزودن اطلاعات اتصال آماده", { plan: "", credential: "" }, "stock");
+    edit("افزودن سرویس آماده", { plan: "", credential: "" }, "stock", {}, "", "افزودن");
   actions.archiveService = (id) => {
-    show("بایگانی سرویس تعلیق‌شده", form(esc(id)));
+    show("بایگانی سرویس", form('<p>سرویس <bdi class="mono">' + esc(id) + "</bdi> بایگانی می‌شود و کاربر دیگر آن را نمی‌بیند. فقط سرویس تعلیق‌شده قابل بایگانی است.</p>", "بایگانی"));
     bindModal(async () => {
       await api("admin/archive/" + id, {});
       location.reload();
     });
   };
+  // Usage as W-UI has it now. A panel sold by users is measured in users.
+  const usageText = (s) => {
+    const unit = s.bytes_per_gb || 1e9, all = s.capacity ? round(s.capacity / unit) : "نامحدود";
+    return unit === 1 ? `<bdi dir="rtl">${s.users === undefined ? "تا " + all : s.users + " از " + all} کاربر</bdi>`
+      : s.capacity ? `<bdi dir="ltr">${round(s.used / unit)} / ${all} GB</bdi>` : `<bdi dir="rtl">${round(s.used / unit)} گیگ · نامحدود</bdi>`;
+  };
+  const liveNote = (s) => s.gone ? '<span class="liveNote stale">در W-UI پیدا نشد</span>'
+    : s.at ? `<span class="liveNote ${s.fresh ? "" : "stale"}">${s.fresh ? "زنده" : "W-UI پاسخ نمی‌دهد"} · <bdi dir="ltr">${
+        new Date(s.at * 1000).toLocaleTimeString("en-GB", { timeZone: "Asia/Tehran" })}</bdi></span>`
+    : s.fresh === false ? '<span class="liveNote stale">W-UI پاسخ نمی‌دهد</span>' : "";
+  const usageCell = (s) => {
+    const spent = s.bytes_per_gb === 1 ? s.users || 0 : s.used;
+    return `<div class="traffic" data-live="usage/${esc(s.id)}"><span>${usageText(s)}</span>${
+      s.capacity ? `<progress max="${Number(s.capacity)}" value="${Number(spent)}"></progress>` : ""}${liveNote(s)}</div>`;
+  };
+  const endCell = (s) => `<span data-live="end/${esc(s.id)}">${s.ends ? date(s.ends).split(" · ")[0] : s.waiting ? s.waiting + " روز از اولین اتصال" : "نامحدود"}</span>`;
+  const stateCell = (s) => `<span class="liveState" data-live="state/${esc(s.id)}">${s.paused ? chip("تعلیق‌شده", "crimson")
+    : s.off ? chip("متوقف در W-UI", "crimson") : s.ends > 0 && s.ends <= Date.now() / 1000 ? chip("منقضی", "amber")
+    : s.capacity && s.bytes_per_gb !== 1 && s.used >= s.capacity ? chip("اتمام حجم", "amber") : chip("فعال", "emerald")}${
+    s.fresh && s.online ? `<small>${s.online} دستگاه وصل</small>` : ""}</span>`;
+  const usageFacts = (s) => `<div data-live="facts/${esc(s.id)}">${facts([
+    ["مصرف / ظرفیت", usageText(s)],
+    ["ترافیک مصرف‌شده", s.bytes_per_gb === 1 && s.traffic !== undefined ? round(s.traffic / 1024 ** 3) + " GB" : ""],
+    ["کاربر ساخته‌شده", s.bytes_per_gb !== 1 && s.users !== undefined ? s.users + (s.users_limit ? " از " + s.users_limit : "") : ""],
+    ["انقضا", s.ends ? date(s.ends) : s.waiting ? s.waiting + " روز از اولین اتصال" : "نامحدود"],
+    ["وضعیت", stateCell(s)],
+    ["گزارش", liveNote(s) || "این سرویس به W-UI وصل نیست و گزارش زنده ندارد."],
+  ])}</div>`;
+  const liveParts = { usage: usageCell, end: endCell, state: stateCell, facts: usageFacts };
+  let asking = false;
+  const pulse = async () => {
+    const shown = document.querySelectorAll("[data-live]");
+    if (asking || document.hidden || !shown.length) return;
+    asking = true;
+    try {
+      for (const next of (await api("live")).services) {
+        const at = data.services.findIndex((s) => s.id === next.id);
+        if (at >= 0) data.services[at] = { ...data.services[at], ...next };
+      }
+    } catch {
+      data.services.forEach((s) => { s.fresh = false; });
+    } finally {
+      asking = false;
+    }
+    document.querySelectorAll("[data-live]").forEach((el) => {
+      const [part, id] = el.dataset.live.split("/"), s = data.services.find((x) => x.id === id);
+      if (s) refresh(el, liveParts[part](s));
+    });
+  };
+  setInterval(pulse, 5000);
+  document.addEventListener("visibilitychange", pulse);
   actions.manage = (id) => {
     const s = data.services.find((x) => x.id === id);
-    const unit = s.bytes_per_gb || 1e9;
-    const cap = s.capacity === 0 ? "نامحدود" : Number(s.capacity) / unit + " GB";
-    const used = Number(s.used) / unit;
-    const ends = s.ends ? date(s.ends) : "نامحدود";
     show(
-      "مدیریت سرویس · " + esc(s.label || s.title),
+      "مدیریت سرویس · " + (s.label || s.title),
       form(
-        `<p style="color:var(--text-secondary);font-size:12.5px;line-height:1.9">ظرفیت فعلی: ${esc(String(cap))} · مصرف: ${used} · انقضا: ${esc(ends)}<br>عدد مثبت افزایش و منفی کاهش می‌دهد و روی پنل W-UI هم اعمال می‌شود.</p>` +
+        usageFacts(s) + `<p style="color:var(--text-secondary);font-size:12.5px;line-height:1.9">عدد مثبت افزایش و منفی کاهش می‌دهد و روی پنل W-UI هم اعمال می‌شود.</p>` +
           fields(
             [
               ["days", "تغییر مدت (روز)", "number", "0"],
               ["gb", "تغییر ترافیک (گیگابایت)", "number", "0"],
-              ["users", "تغییر تعداد کاربر پنل", "number", "0"],
+              ...(s.kind === "panel" ? [["users", "تغییر تعداد کاربر پنل", "number", "0"]] : []),
             ],
             esc,
           ) +
-          `<label><input type="checkbox" name="paused" ${s.paused ? "checked" : ""}>تعلیق سرویس</label>`,
+          `<label><input type="checkbox" name="paused" ${s.paused ? "checked" : ""}>تعلیق سرویس</label>` +
+          btn("credential", "تغییر اطلاعات اتصال", "pencil", "sm", s.id),
+        "اعمال تغییرات",
       ),
     );
     bindModal(async (f) => {
@@ -571,18 +871,20 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
         paused: f.has("paused"),
         days: Number(f.get("days")),
         gb: Number(f.get("gb")),
-        users: Number(f.get("users")),
+        users: Number(f.get("users") || 0),
       });
       location.reload();
     });
+    pulse();
   };
+  const decisions = { approve: "تأیید پرداخت", reject: "رد پرداخت", revoke: "لغو تأیید", deliver: "تحویل سرویس" };
   actions.financeAction = (key) => {
     const [action, id] = key.split("/");
     const o = data.orders.find((x) => x.id === id);
     edit(
-      o.invoice.plan.title + " · " + money(o.amount),
+      decisions[action] + " · " + o.invoice.plan.title + " · " + money(o.amount),
       action === "deliver" && !o.requested
-        ? { credential: "" }
+        ? { credential: "", ...(o.invoice.plan.wui_panel ? { reconciled: false } : {}) }
         : action === "revoke"
           ? { reason: "", refund: false, reconciled: false }
           : {
@@ -591,36 +893,50 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
               reconciled: false,
             },
       "orders/" + id,
-      { action },
+      { action, kindOf: o.invoice.plan.category },
+      "",
+      decisions[action],
     );
   };
-  const resources = (kinds) =>
-    '<div class="actions">' +
-    kinds
-      .map((k) =>
-        button(
-          "resource",
-          "ثبت " + types[k],
-          k + (k === "settings" ? "/main" : ""),
-        ),
-      )
-      .join("") +
-    "</div>" +
-    list(
-      data.products.filter((p) => kinds.includes(p.kind)),
-      (p) =>
-        card(
-          p.title,
-          esc(p.id) + " " + button("resource", "ویرایش", p.kind + "/" + p.id),
-        ),
+  const summary = {
+    card: (p) => [["شماره کارت", '<bdi dir="ltr" class="mono">' + esc(p.destination.replace(/(\d{4})(?=\d)/g, "$1 ")) + "</bdi>"]],
+    crypto: (p) => [
+      ["شبکه", esc(p.network)],
+      ["آدرس کیف پول", '<bdi dir="ltr" class="mono">' + esc(p.destination) + "</bdi>"],
+      ["نرخ هر واحد", money(p.price)],
+    ],
+    coupon: (p) => [
+      ["کد", '<bdi dir="ltr" class="mono">' + esc(p.id) + "</bdi>"],
+      ["تخفیف", Number(p.percent) + " درصد"],
+      ["حداکثر استفاده", Number(p.limit).toLocaleString("en-US") + " بار"],
+    ],
+  };
+  const resources = (kind) => {
+    const items = data.products.filter((p) => p.kind === kind);
+    return (
+      '<div class="actions">' + btn("resource", "ثبت " + types[kind], "plus", "primary sm", kind) + "</div>" +
+      (kind === "crypto" && !items.some((p) => p.enabled)
+        ? '<p class="dim">تا وقتی کیف پول فعالی ثبت نشود، پرداخت با رمزارز به مشتری نشان داده نمی‌شود.</p>'
+        : "") +
+      (items.length
+        ? '<div class="recordGrid">' +
+          items
+            .map(
+              (p) => `<section class="glass panel stack"><div class="row"><h3>${esc(p.title)}</h3>${chip(p.enabled ? "فعال" : "غیرفعال", p.enabled ? "emerald" : "muted")}</div>
+              ${facts(summary[kind](p))}<div class="actions">${btn("resource", "ویرایش", "pencil", "sm", kind + "/" + p.id)}</div></section>`,
+            )
+            .join("") +
+          "</div>"
+        : table([], [], "هنوز موردی ثبت نشده است."))
     );
+  };
   let catalogTab = "config", financeTab = "tx";
   const tabs = (action, items, selected) => `<div class="types">${items.map(([id,label,glyph]) =>
     btn(action,label,glyph,id===selected?"selected":"",id,`aria-pressed="${id===selected}"`)).join("")}</div>`;
   function catalog() {
     const all = data.products.filter(p=>p.category===catalogTab);
     const types = all.filter(p=>p.kind==="type"), plans = all.filter(p=>p.kind==="plan");
-    const planRow = p => `<div><div><b>${esc(p.title)}</b><small>${p.days ? Number(p.days)+" روز" : "زمان نامحدود"}${p.category==="panel" ? " · "+(p.user_limit || "نامحدود")+" کاربر" : ""} · ${Number(p.gb)} GB · ${p.enabled ? "فعال" : "غیرفعال"}</small></div>
+    const planRow = p => `<div><div><b>${esc(p.title)}</b><small>${p.days ? Number(p.days)+" روز" : "زمان نامحدود"}${p.category==="panel" ? " · "+(p.user_limit || "نامحدود")+" کاربر" : ""} · ${p.unlimited_traffic || (p.category==="panel" && ["users","time"].includes(p.reseller_meter)) ? "حجم نامحدود" : Number(p.gb)+" GB"} · ${p.enabled ? "فعال" : "غیرفعال"}</small></div>
       <p class="planDescription">${esc(p.body || "")}</p><strong>${money(p.price)}</strong>${btn("resource","ویرایش","pencil","sm","plan/"+p.id)}</div>`;
     const orphan = plans.filter(p=>!types.some(t=>t.id===p.type_id));
     return tabs("catalogTab",[["config","انواع کانفیگ","network"],["panel","انواع پنل","server"]],catalogTab)+
@@ -636,21 +952,23 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
   actions.addPlan = id => {actions.resource("plan"); document.querySelector('#pvOnline [name="type_id"]').value=id;};
   let orderStatus="", orderSearch="";
   const orderStates={pending_review:"در انتظار بررسی",approved:"تأییدشده",rejected:"ردشده",revoked:"لغو تأیید",due:"آماده تحویل"};
+  const deliveryStates={pending:"تحویل نشده",processing:"در حال ساخت روی پنل",needs_review:"ساخت روی پنل ناموفق بود"};
+  const undelivered=o=>o.state==="approved" && o.delivery!=="delivered";
   function orderTable() {
-    const rows=data.orders.filter(o=>(!orderStatus || (orderStatus==="due"?o.state==="approved" && o.delivery==="pending":o.state===orderStatus)) &&
+    const rows=data.orders.filter(o=>(!orderStatus || (orderStatus==="due"?undelivered(o):o.state===orderStatus)) &&
       [o.id,o.uid,o.invoice.plan.title,o.tracking].some(v=>String(v||"").toLowerCase().includes(orderSearch.toLowerCase())));
     return table(["سفارش","کاربر","زمان ثبت","مبلغ (تومان)","روش","وضعیت","عملیات"],rows.map(o=>[
       `<strong>${esc(o.invoice.plan.title)}</strong><small>${esc(o.id)}</small>`,button("person",o.uid,o.uid),
-      date(o.created),Number(o.amount).toLocaleString("en-US"),({card:"کارت‌به‌کارت",crypto:"رمزارز",wallet:"کیف پول"})[o.method] || esc(o.method),
-      (orderStates[o.state] || esc(o.state))+(o.state==="approved" && o.delivery==="pending"?"<small>تحویل نشده</small>":""),
-      btn("orderDetails",o.state==="pending_review"?"بررسی رسید":o.state==="approved"&&o.delivery==="pending"?"تحویل":"جزئیات","scan-line","sm",o.id)
+      date(o.created),Number(o.amount).toLocaleString("en-US"),payMethods[o.method] || esc(o.method),
+      (orderStates[o.state] || esc(o.state))+(undelivered(o)?"<small>"+deliveryStates[o.delivery]+"</small>":""),
+      btn("orderDetails",o.state==="pending_review"?"بررسی رسید":undelivered(o)?"تحویل":"جزئیات","scan-line","sm",o.id)
     ]));
   }
   function financePage() {
     return tabs("finTab",[["tx","تراکنش‌ها","receipt-text"],["card","کارت‌ها","credit-card"],["crypto","کیف پول ارزی","bitcoin"],["coupon","کد تخفیف","ticket-percent"]],financeTab)+
-      (financeTab==="tx"?`<section class="sheet adminList"><div class="filterBar"><label class="field">جستجو<input id="orderSearch" type="search" value="${esc(orderSearch)}" placeholder="نام کاربر، شناسه سفارش یا پیگیری"></label>
+      (financeTab==="tx"?`<section class="sheet adminList"><div class="filterBar"><label class="field">جستجو<input id="orderSearch" type="search" value="${esc(orderSearch)}" placeholder="نام پلن، شناسه کاربر، سفارش یا پیگیری"></label>
       <label class="field">فیلتر وضعیت<select id="orderStatus"><option value="">همه وضعیت‌ها</option>${Object.entries(orderStates).map(([id,title])=>`<option value="${id}" ${orderStatus===id?"selected":""}>${title}</option>`).join("")}</select></label></div>
-      <div id="orderRows" aria-live="polite">${orderTable()}</div></section>`:resources([financeTab]));
+      <div id="orderRows" aria-live="polite">${orderTable()}</div></section>`:resources(financeTab));
   }
   main.addEventListener("input",e=>{
     if(e.target.id!=="orderSearch" && e.target.id!=="orderStatus") return;
@@ -661,43 +979,40 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
   function finance(o) {
     const act = (action, title) =>
       button("financeAction", title, action + "/" + o.id);
-    return card(
-      o.invoice.plan.title + " · " + money(o.amount),
-      esc(o.uid) +
-        " · " +
-        esc(o.id) +
-        "<p>" +
-        date(o.created) +
-        " · " +
-        esc(o.tracking || "") +
-        " " +
-        esc(o.last4 || "") +
-        "</p>" +
-        esc(o.invoice.destination?.destination || "") +
-        " " +
-        esc(o.invoice.units || "") +
-        " " +
-        esc(o.reason || "") +
-        esc(o.private_note || "") +
-        (o.review_required ? " · تطبیق دستی لازم است" : "") +
-        (o.receipt
-          ? '<a target="_blank" rel="noopener" href="/api/v1/proof/' +
-            o.id +
-            '">بازرسی رسید</a>'
+    const copy = (value) => '<bdi dir="ltr" class="mono">' + esc(value) + "</bdi>" + btn("copy", "", "copy", "mini bare", value, 'aria-label="کپی" title="کپی"');
+    return (
+      facts([
+        ["پلن", esc(o.invoice.plan.title)],
+        ["مبلغ", "<strong>" + money(o.amount) + "</strong>"],
+        ["روش پرداخت", esc(payMethods[o.method] || o.method)],
+        ["وضعیت", (orderStates[o.state] || esc(o.state)) + (o.state === "approved" ? " · " + (deliveryStates[o.delivery] || "تحویل شده") : "")],
+        ["زمان ثبت", date(o.created)],
+        ["شناسه کاربر", copy(o.uid)],
+        ["شناسه سفارش", copy(o.id)],
+        ["شماره پیگیری", o.tracking ? copy(o.tracking) : ""],
+        ["4 رقم آخر کارت", esc(o.last4 || "")],
+        ["مقصد پرداخت", o.invoice.destination ? '<bdi dir="ltr">' + esc(o.invoice.destination.destination) + "</bdi>" : ""],
+        ["مقدار ارز", esc(o.invoice.units || "")],
+        ["دلیل", esc(o.reason || "")],
+        ["یادداشت محرمانه", esc(o.private_note || "")],
+      ]) +
+      (o.review_required ? '<div class="notice amber"><div>این سفارش به تطبیق دستی نیاز دارد.</div></div>' : "") +
+      '<div class="actions">' +
+      (o.receipt ? '<a class="btn btn-glass sm" target="_blank" rel="noopener" href="/api/v1/proof/' + o.id + '">مشاهدهٔ رسید</a>' : "") +
+      (o.state === "pending_review"
+        ? act("approve", "تأیید پرداخت") + act("reject", "رد پرداخت")
+        : o.state === "approved"
+          ? (undelivered(o) && (o.invoice.plan.wui_panel || o.delivery !== "pending") ? btn("retryOrder", "تلاش دوباره برای ساخت", "refresh-cw", "sm primary", o.id) : "") +
+            (undelivered(o) && o.delivery !== "processing" ? act("deliver", "تحویل دستی") : "") +
+            act("revoke", o.delivery === "pending" ? "لغو تأیید" : "لغو پس از تطبیق")
           : "") +
-        (o.state === "pending_review"
-          ? act("approve", "تأیید پرداخت") + act("reject", "رد")
-          : o.state === "approved"
-            ? o.delivery === "pending"
-              ? act("deliver", "تحویل دستی") + act("revoke", "لغو تأیید")
-              : "تحویل شد" + act("revoke", "لغو پس از تطبیق")
-            : "رد یا لغو شد"),
+      "</div>"
     );
   }
   actions.schedule = () => {
     const s = op.schedule;
-    const select = (name, options) =>
-      '<select name="' +
+    const select = (name, label, options) =>
+      '<label class="field">' + label + '<select name="' +
       name +
       '">' +
       options
@@ -706,17 +1021,17 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
             '<option value="' +
             v +
             '" ' +
-            (v === s[name] ? "selected" : "") +
+            (v === String(s[name]) ? "selected" : "") +
             ">" +
             t +
             "</option>",
         )
         .join("") +
-      "</select>";
+      "</select></label>";
     show(
       "زمان‌بندی پشتیبان",
       form(
-        select("mode", [
+        select("mode", "بازهٔ اجرا", [
           ["", "خاموش"],
           ["1", "ساعتی"],
           ["3", "هر 3 ساعت"],
@@ -725,26 +1040,38 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
           ["daily", "روزانه"],
           ["weekly", "هفتگی"],
         ]) +
-          select("zone", [
+          select("zone", "منطقهٔ زمانی", [
             ["Asia/Tehran", "تهران"],
             ["UTC", "UTC"],
           ]) +
           fields(
             [
-              ["hour", "ساعت", "number", s.hour],
-              ["minute", "دقیقه", "number", s.minute],
-              ["weekday", "روز هفته، شنبه 6 و یکشنبه 0", "number", s.weekday],
+              ["hour", "ساعت", "number", s.hour, 'required min="0" max="23"'],
+              ["minute", "دقیقه", "number", s.minute, 'required min="0" max="59"'],
             ],
             esc,
-          ),
+          ) +
+          select("weekday", "روز هفته", [
+            ["6", "شنبه"], ["0", "یکشنبه"], ["1", "دوشنبه"], ["2", "سه‌شنبه"],
+            ["3", "چهارشنبه"], ["4", "پنجشنبه"], ["5", "جمعه"],
+          ]),
+        "بررسی نوبت‌ها",
       ),
     );
+    const plan = document.querySelector("#pvOnline");
+    const relevant = () => {
+      const mode = plan.elements.mode.value;
+      for (const [name, shown] of [["zone", mode], ["hour", mode], ["minute", mode], ["weekday", mode === "weekly"]])
+        plan.elements[name].closest("label").hidden = !shown;
+    };
+    plan.elements.mode.onchange = relevant;
+    relevant();
     bindModal(async (f) => {
       const body = { ...Object.fromEntries(f), version: s.version };
       const next = await api("admin/schedule", body);
       show(
         "تأیید نوبت‌های بعدی به وقت تهران",
-        form(next.slots.map(date).join(" · ") || "خاموش"),
+        form(next.slots.map((x) => "<p>" + date(x) + "</p>").join("") || "<p>پشتیبان‌گیری خودکار خاموش می‌شود.</p>", "تأیید و ذخیره"),
       );
       bindModal(async () => {
         await api("admin/schedule?commit=true", body);
@@ -755,7 +1082,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
   actions.receiptCleanup = () => {
     show(
       "تصاویر رسید سفارش‌های قطعی",
-      form(fields([["days", "حداقل عمر سفارش به روز", "number", 365]], esc)),
+      form(fields([["days", "حداقل عمر سفارش به روز", "number", 365]], esc), "بررسی"),
     );
     bindModal(async (f) => {
       const days = Number(f.get("days"));
@@ -764,7 +1091,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
         return show("پاک‌سازی رسید", "رسیدی با این شرایط وجود ندارد.");
       show(
         "حذف تصویر " + preview.count + " رسید",
-        form(fields([["password", "رمز مالک", "password"]], esc)),
+        form(fields([["password", "رمز مالک", "password", "", "required"]], esc), "حذف تصاویر"),
       );
       bindModal(async (confirmation) => {
         await api("admin/receipts/cleanup", {
@@ -784,8 +1111,8 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
   actions.restoreUpload = () => {
     show("بازگردانی از فایل", form(
       '<div class="notice crimson">'+icon("triangle-alert")+'<div>هشدار: همهٔ داده‌های فعلیِ این سرور پاک و با محتوای فایل جایگزین می‌شود. این کار بازگشت‌ناپذیر است و پس از آن باید دوباره وارد شوی.</div></div>'
-      +'<label class="field"><span>فایلِ بکاپ (.pv) یا بستهٔ مهاجرت (.tgz)</span><input type="file" name="file" accept=".pv,.tgz,.gz" required></label>'
-      +'<label class="field"><span>رمز مالک</span><input type="password" name="password" required autocomplete="current-password" minlength="12"></label>'));
+      +fileField("فایل بکاپ (.pv) یا بستهٔ مهاجرت (.tgz)", 'accept=".pv,.tgz,.gz" required')
+      +'<label class="field"><span>رمز مالک</span><input type="password" name="password" required autocomplete="current-password" minlength="12"></label>', "بازگردانی"));
     bindModal(async f => {
       const file = f.get("file");
       if (!file || !file.size) throw new Error("یک فایل انتخاب کنید.");
@@ -817,6 +1144,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
             (r) => "<p>" + esc(r.fullName) + " · " + esc(r.username) + "</p>",
           )
           .join(""),
+        "تأیید همه",
       ),
     );
     bindModal(async () => {
@@ -833,7 +1161,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
           toggle("sales","توقف فروش و تمدید","دسترسی به سرویس‌های قبلی باز می‌ماند.",true)+toggle("registration","توقف ثبت‌نام","ثبت درخواست عضویت جدید متوقف می‌شود.",true))+
         widget("اطلاعیه سراسری",`<label>سطح پیام<select name="priority">${["info","warning","critical"].map((k,i)=>`<option value="${k}" ${k===settings.priority?"selected":""}>${["اطلاع‌رسانی","هشدار","بحران فوری"][i]}</option>`).join("")}</select></label><label>متن اطلاعیه<textarea name="announcement" maxlength="500">${esc(settings.announcement)}</textarea></label>`)
       : widget("پرداخت و تحویل",toggle("auto","تحویل خودکار","با خاموش شدن، مدیر سرویس را از بخش مالی تحویل می‌دهد.")+toggle("unique_price","مبلغ یکتای واریز","مبلغ یکتا برای پرداخت کارت‌به‌کارت.")+toggle("observe","بررسی پرداخت رمزارز","تأیید پرداخت از طریق ناظر پیکربندی‌شده انجام می‌شود."))+
-        widget("عضویت و اتصال",toggle("webhook","ارسال وب‌هوک","ارسال رویداد به مقصد مجاز سرور.")+`<label>آستانه هشدار انقضا (روز)<input name="warn" type="number" min="1" max="90" value="${Number(settings.warn)}"></label>`);
+        widget("عضویت و اتصال",toggle("webhook","ارسال وب‌هوک","ارسال رویداد به مقصد مجاز سرور.")+`<label class="field">آستانه هشدار انقضا (روز)<input name="warn" type="number" min="1" max="90" value="${Number(settings.warn)}"></label>`);
     return `<form id="policyForm" class="stack">${content}<div class="actions">${btn("savePolicy","ذخیره تنظیمات","check","primary",crisis?"crisis":"automation")}</div></form>`;
   }
   actions.savePolicy = async mode => {
@@ -859,8 +1187,9 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
   actions.lessonToggle=async id=>{const x=data.products.find(p=>p.kind==="lesson" && p.id===id); await api("admin/resources",{...x,enabled:!x.enabled});await render();};
   actions.lessonView=id=>{const x=data.products.find(p=>p.kind==="lesson" && p.id===id);show(x.title,"<p>"+esc(x.body)+"</p><ol>"+(x.steps||"").split("\n").filter(Boolean).map(step=>"<li>"+esc(step)+"</li>").join("")+"</ol>");};
   actions.findAny = () => {
-    show("جستجوی سراسری", '<input id="opsSearch" type="search" aria-label="جستجوی سراسری"><div class="selectionList" id="opsMatches"></div>');
+    show("جستجوی سراسری", '<input id="opsSearch" type="search" aria-label="جستجوی سراسری" placeholder="نام کاربر، سرویس یا شماره سفارش"><div class="selectionList" id="opsMatches"></div>');
     const input=document.querySelector("#opsSearch"), results=document.querySelector("#opsMatches");
+    const found={person:"کاربر",ownerPage:"صفحه",manage:"سرویس",orderDetails:"سفارش"};
     async function search() {
       const q=input.value.trim();
       const people=await api("admin/people?q="+encodeURIComponent(q));
@@ -871,7 +1200,8 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
         ...data.orders.map(o=>["orderDetails",o.id,o.invoice.plan.title+" · "+o.id])
       ].filter(([,id,title])=>(id+" "+title).toLowerCase().includes(q.toLowerCase()));
       results.innerHTML=[...people.rows.map(p=>["person",p.id,p.fullName+" · "+p.username]),...matches].slice(0,40)
-        .map(([action,id,title])=>btn(action,title,"chevron-left","bare",id)).join("");
+        .map(([action,id,title])=>`<button type="button" data-a="${action}" data-id="${esc(id)}"><span>${esc(title)}</span><small>${found[action]}</small></button>`).join("")
+        || '<p class="dim">موردی پیدا نشد.</p>';
     }
     input.oninput=()=>search().catch(e=>{results.textContent=e.message;});
     input.focus(); return search();
@@ -886,7 +1216,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
     }
   });
   actions.addWui = () => {
-    show("افزودن پنل ادمین W-UI",form(fields([["title","نام پنل"],["url","آدرس HTTPS پنل ادمین با مسیر اختصاصی","url"],["token","توکن اپراتور (wuo_)","password"]],esc)));
+    show("افزودن پنل ادمین W-UI",form(fields([["title","نام پنل"],["url","آدرس HTTPS پنل ادمین با مسیر اختصاصی","url"],["token","توکن اپراتور (wuo_)","password"]],esc),"افزودن پنل"));
     bindModal(async f=>{await api("admin/panels",Object.fromEntries(f));location.reload();});
   };
   actions.resellerAccess = panel => {
@@ -956,12 +1286,12 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
     if (version !== renderVersion) return;
     data = snapshot;
     const heading=app.querySelector(".pageTop");
-    const descriptions={users:"عضویت، دسترسی و اعتبار حساب‌های کاربری",services:"مصرف، انقضا و وضعیت سرویس‌های کاربران",catalog:"تعرفه‌ها، ظرفیت، قوانین و پرسش‌های متداول",finance:"بررسی سفارش‌ها، پرداخت‌ها و روش‌های تسویه",lessons:"ویرایش، ترتیب و وضعیت انتشار راهنماهای سایت",automation:"سیاست عضویت، پرداخت و تحویل سرویس",crisis:"کنترل دسترسی، اطلاع‌رسانی و جبران اختلال",backup:"خروجی داده‌ها و بازگردانی تغییرات",telegram:"تنظیمات اتصال و دسترسی ربات‌ها"};
+    const descriptions={panels:"اتصال به W-UI و تعیین منبع تحویل پلن‌ها",users:"عضویت، دسترسی و اعتبار حساب‌های کاربری",services:"مصرف، انقضا و وضعیت سرویس‌های کاربران",catalog:"تعرفه‌ها، ظرفیت، قوانین و پرسش‌های متداول",finance:"بررسی سفارش‌ها، پرداخت‌ها و روش‌های تسویه",lessons:"ویرایش، ترتیب و وضعیت انتشار راهنماهای سایت",automation:"سیاست عضویت، پرداخت و تحویل سرویس",crisis:"کنترل دسترسی، اطلاع‌رسانی و جبران اختلال",backup:"خروجی داده‌ها و بازگردانی تغییرات",telegram:"تنظیمات اتصال و دسترسی ربات‌ها"};
     const intro=heading.querySelector("p");
     intro.className=page==="admin"?"phoneDate":"";
     intro.textContent=descriptions[page] || new Date().toLocaleDateString("fa-IR-u-nu-latn");
     heading.querySelector(".actions").innerHTML=page==="admin"?
-      btn("runBackup","ثبت نقطه بازیابی","database-backup","sm")+'<a class="btn primary sm" href="/api/v1/admin/report?download=true&days=7">'+icon("download",17)+'دریافت گزارش</a>':"";
+      btn("runBackup","ثبت نقطه بازیابی","database-backup","sm")+'<a class="btn btn-primary sm" href="/api/v1/admin/report?download=true&days=7">'+icon("download",17)+'دریافت گزارش</a>':"";
     if (page==="admin") {
       const policy=data.products.find(p=>p.kind==="settings") || defs.settings;
       const limited=policy.maintenance || !policy.sales || !policy.registration;
@@ -984,7 +1314,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       const planLabel=p=>{const t=data.products.find(x=>x.kind==="type" && x.id===p.type_id);return (t?t.title+" · ":"")+p.title;};
       const serverMap={};connections.panels.forEach((p,i)=>{serverMap[p.id]={};(serverLists[i]||[]).forEach(s=>{serverMap[p.id][s.id]=s;});});
       const bar=`<div class="supplierBar">`+
-        `<p class="dim">پنل‌های تأمین‌کنندهٔ W-UI و اتصال اینترفیس‌های هر پنل به پلن‌های فروش.</p>`+
+        `<p class="dim">هر اینترفیس را به پلن‌هایی که باید از آن سرویس بگیرند وصل کنید.</p>`+
         btn("addWui","افزودن پنل","plus","primary")+`</div>`;
       if (!connections.panels.length) {
         main.innerHTML=bar+`<div class="empty">${icon("plug-zap",36)}<h3>هنوز پنلی متصل نیست</h3>`+
@@ -1016,7 +1346,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
         return `<section class="glass panel stack supplierCard"><div class="supplierHead">`+
           `<div class="supplierId"><i class="statIcon">${icon("server-cog",22)}</i>`+
           `<div class="supplierMeta"><h3>${esc(panel.title)}</h3>${stat}</div></div>`+
-          `<div class="actions">${btn("resellerAccess","دسترسی نمایندگان","key","sm",panel.id)}`+
+          `<div class="actions">${btn("moveWui","انتقال سرویس‌های موجود","arrow-left","sm",panel.id)}${btn("checkWui","بررسی دسترسی","shield-check","sm",panel.id)}${btn("resellerAccess","دسترسی نمایندگان","key","sm",panel.id)}`+
           `${btn("bindWui","اتصال اینترفیس به پلن‌ها","server","sm primary",panel.id)}</div></div>${body}</section>`;
       };
       main.innerHTML=bar+connections.panels.map(card).join("");
@@ -1024,45 +1354,47 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
     }
     main.innerHTML = {
       users: () =>
-        button("credit", "تغییر موجودی", "") +
-        button("pendingBatch", "بررسی گروهی 25 درخواست بعدی", "") +
-        '<a href="/api/v1/admin/people?download=true">خروجی اعضا</a>',
-      services: () => table(["سرویس","مالک","مصرف / ظرفیت (GB)","اعتبار","وضعیت","عملیات"],data.services.map(s=>[
+        '<div class="actions">' + btn("grant", "اختصاص سرویس یا پنل", "plus", "sm primary") + btn("credit", "تغییر موجودی", "wallet", "sm") +
+        btn("pendingBatch", "بررسی گروهی 25 درخواست بعدی", "users-round", "sm") + "</div>",
+      services: () => '<div class="actions">' + btn("grant", "اختصاص سرویس یا پنل", "plus", "sm primary") + "</div>" + table(["سرویس","مالک","مصرف / ظرفیت","اعتبار","وضعیت","عملیات"],data.services.map(s=>[
         `<strong>${esc(s.title)}</strong><small>${esc(s.id)}</small>`,button("person",s.uid,s.uid),
-        `<div class="traffic"><bdi>${Number(s.used)/(s.bytes_per_gb || 1e9)} / ${Number(s.capacity)/(s.bytes_per_gb || 1e9)}</bdi><progress max="${Number(s.capacity)}" value="${Number(s.used)}"></progress></div>`,
-        (s.ends ? date(s.ends) : "نامحدود"),s.paused?"تعلیق‌شده":s.ends>0 && s.ends<=Date.now()/1000?"منقضی":s.used>=s.capacity?"اتمام حجم":"فعال",
+        usageCell(s),endCell(s),stateCell(s),
         '<div class="actions tools">'+button("manage","مدیریت",s.id)+button("transfer","واگذاری",s.id)+button("archiveService","بایگانی",s.id)+"</div>"
       ])),
       catalog,
       finance: financePage,
       lessons: lessonManager,
       crisis: () =>
-        settingsPage(true) + widget("جبران خسارت همگانی",button("compensate", "جبران گروهی", "")),
+        settingsPage(true) + widget("جبران خسارت همگانی",'<p class="dim">افزودن روز یا حجم به همهٔ سرویس‌های فعال.</p>',btn("compensate", "جبران گروهی", "", "sm")),
       automation: () =>
         settingsPage(false) +
-        card(
+        widget(
           "تحویل از موجودی",
-          button("addStock", "افزودن سرویس آماده", "") +
-            list(data.stock, (s) => card(s.plan, String(s.available))),
+          data.stock.length
+            ? facts(data.stock.map((s) => [esc(planName(s.plan)), Number(s.available) + " سرویس آماده"]))
+            : '<p class="dim">هنوز سرویس آماده‌ای ثبت نشده است.</p>',
+          btn("addStock", "افزودن سرویس آماده", "plus", "sm"),
         ) +
-        card(
+        widget(
           "اتصال بیرونی",
+          '<p class="dim">اتصال پلن‌ها به پنل‌های W-UI برای تحویل خودکار.</p>',
           btn("ownerPage","مدیریت پنل‌های تأمین‌کننده","server","sm","panels"),
         ),
       backup: () =>
         '<div class="two">'+widget("نسخهٔ رمزدار سرور",op.backup
           ? '<p class="dim" style="margin:0 0 11px">کلید پشتیبان تنظیم شده است. همین‌جا دانلود کن؛ نیازی به ترمینال نیست.</p>'
-            +'<div class="actions"><a class="btn primary sm" href="/api/v1/admin/backup/download">'+icon("download",17)+'دانلود بکاپ کامل</a>'
-            +'<a class="btn sm" href="/api/v1/admin/backup/migration">'+icon("download",17)+'بستهٔ مهاجرت</a></div>'
+            +'<div class="actions"><a class="btn btn-primary sm" href="/api/v1/admin/backup/download">'+icon("download",17)+'دانلود بکاپ کامل</a>'
+            +'<a class="btn btn-glass sm" href="/api/v1/admin/backup/migration">'+icon("download",17)+'بستهٔ مهاجرت</a></div>'
             +'<p class="dim" style="margin:11px 0 0">«بستهٔ مهاجرت» شاملِ کلیدهای رمز است؛ محرمانه نگه‌دار. بازگردانی روی سرور جدید با دستور <bdi dir="ltr" class="mono">phoenix-verify import</bdi>.</p>'
           : "کلید پشتیبان تنظیم نشده است.")+
-        widget("انتقال داده‌ها",'<div class="actions"><a href="/api/v1/admin/people?download=true">کاربران CSV</a><a href="/api/v1/admin/report?download=true&days=30">گزارش فروش CSV</a></div>')+"</div>"+
-        widget("نقاط بازیابی",list(op.jobs.filter(j=>j.kind==="backup"),j=>card(j.state,date(j.due)+" · "+esc(j.result || ""))),op.backup?btn("runBackup","ساخت نقطه بازیابی","plus","sm accent"):"")+
+        widget("انتقال داده‌ها",'<div class="actions"><a class="btn btn-glass sm" href="/api/v1/admin/people?download=true">کاربران CSV</a><a class="btn btn-glass sm" href="/api/v1/admin/report?download=true&days=30">گزارش فروش CSV</a></div>')+"</div>"+
+        widget("نقاط بازیابی",list(op.jobs.filter(j=>j.kind==="backup"),j=>card(({done:"انجام‌شده",failed:"ناموفق",ready:"در صف",review:"نیازمند بررسی",running:"در حال اجرا"})[j.state] || j.state,date(j.due)+" · "+esc(j.result || ""))),op.backup?btn("runBackup","ساخت نقطه بازیابی","plus","sm accent"):"")+
         widget("بازگردانی از فایل",'<p class="dim" style="margin:0">فایلِ بکاپ یا بستهٔ مهاجرت را آپلود کن تا داده‌ها بازگردانده شوند — بدون ترمینال. همهٔ داده‌های فعلی جایگزین می‌شود، پس روی سروری بزن که می‌خواهی داده‌اش را جایگزین کنی.</p>',op.backup?btn("restoreUpload","بازگردانی از فایل","database-backup","sm accent"):"")+
         widget("زمان‌بندی",op.slots.map(date).join(" · ") || "خاموش",btn("schedule","زمان‌بندی","calendar-clock","sm"))+
-        widget("نگهداری و پاک‌سازی",btn("receiptCleanup","پاک‌سازی رسیدهای قدیمی","trash-2","accent")),
+        widget("نگهداری و پاک‌سازی",'<p class="dim">حذف تصویر رسید سفارش‌های قطعی قدیمی؛ خود سفارش‌ها می‌مانند.</p>',btn("receiptCleanup","پاک‌سازی رسیدهای قدیمی","trash-2","sm accent")),
 
     }[page]();
+    pulse();
   }
   actions.openList = async key => {
     const [page, filter] = key.split(":");

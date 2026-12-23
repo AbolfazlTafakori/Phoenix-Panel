@@ -1,5 +1,14 @@
 import { api, money } from "./api.js";
 
+const deeds = {
+  quoted:"ثبت سفارش تازه", approved:"تأیید", rejected:"رد یا مسدودسازی", pending:"بازگشت به انتظار تأیید",
+  proof:"ارسال رسید پرداخت", approve:"تأیید پرداخت", reject:"رد پرداخت", revoke:"لغو پرداخت", deliver:"تحویل سرویس", allocate:"تحویل از موجودی",
+  grant:"اختصاص سرویس به کاربر", link:"انتقال سرویس از W-UI", retry:"تلاش دوباره برای ساخت", service:"تغییر سرویس", archive:"بایگانی سرویس", transfer:"واگذاری سرویس", compensate:"جبران گروهی", stock:"افزودن سرویس آماده",
+  readonly:"مشاهدهٔ پروندهٔ کاربر", password:"تغییر رمز", reauth:"تأیید هویت مدیر", "local-password-reset":"بازنشانی رمز از سرور", contact:"تغییر اطلاعات تماس", "edit-user":"ویرایش کاربر",
+  type:"ویرایش نوع سرویس", plan:"ویرایش پلن", card:"ویرایش کارت", crypto:"ویرایش رمزارز", coupon:"ویرایش کد تخفیف", lesson:"ویرایش آموزش", settings:"تغییر تنظیمات", media:"بارگذاری ویدیو",
+  backup:"ثبت نقطه بازیابی", schedule:"تغییر زمان‌بندی پشتیبان", "receipt-cleanup":"پاک‌سازی رسیدها", configure:"تنظیم ربات", disconnect:"قطع اتصال ربات",
+  "wui-connect":"اتصال پنل", "wui-bind":"اتصال پلن به پنل", "wui-bind-bulk":"اتصال گروهی پلن‌ها", "wui-unbind":"قطع پلن از پنل", "wui-reseller-access":"تغییر دسترسی نماینده",
+};
 export async function renderReport(main, actions, icon, esc, show, snapshot) {
   let period = 7, metric = "amount", data;
   const $ = selector => main.querySelector(selector);
@@ -230,11 +239,11 @@ function membershipChart() {
   let queueTab = "users", pending;
   const paid = snapshot.orders.filter(o => o.state === "approved");
   const receipts = snapshot.orders.filter(o => o.state === "pending_review");
-  const deliveries = paid.filter(o => o.delivery === "pending");
+  const deliveries = paid.filter(o => o.delivery !== "delivered");
   const tile = (key,title,value,glyph,color,detail,unit="") =>
     `<button class="summaryBox ${color}" data-a="openList" data-id="${key}">
       <span class="summaryTitle">${title}</span><i class="statIcon">${icon(glyph,23)}</i>
-      <strong>${num(value,unit)}</strong><span class="subStat">${detail}</span></button>`;
+      <strong><span class="fitMoney">${num(value,unit)}</span></strong><span class="subStat">${detail}</span></button>`;
   function summary() {
     const m = data.members;
     return '<div class="summaryRow">'+
@@ -264,7 +273,7 @@ function membershipChart() {
     main.innerHTML = `${summary()}<div class="dashboardGrid"><section id="chartCard" class="sheet">${renderChart()}</section>
       <section id="peopleCard" class="sheet">${membershipChart()}</section>
       <section class="sheet" id="queueCard">${queuePanel()}</section><section class="sheet" id="activityCard"><div class="chartHead"><h2>آخرین فعالیت‌ها</h2></div>
-      <div class="activityList">${entries.slice(0,4).map(x=>`<div><i class="lilac">${icon("history",17)}</i><span>${esc(x.action)}</span><time>${dayFormat(x.created*1000)}</time></div>`).join("")}</div></section></div>`;
+      <div class="activityList">${entries.slice(0,4).map(x=>`<div><i class="lilac">${icon("history",17)}</i><span>${esc(deeds[x.action] || x.action)}</span><time>${dayFormat(x.created*1000)}</time></div>`).join("") || '<p class="dim">هنوز فعالیتی ثبت نشده است.</p>'}</div></section></div>`;
     bindChart();
   };
   actions.plotStyle = value => {plotStyle = value; refreshChart();};

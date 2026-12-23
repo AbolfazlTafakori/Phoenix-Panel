@@ -614,11 +614,11 @@ let memberPage=1, memberSearch="", memberStatus="", memberQuery=0;
 async function ownerPanel() {
   const host = document.querySelector("#memberHost");
   host.innerHTML = `<section class="sheet listSheet"><div class="chartHead"><h2>فهرست کاربران</h2><div class="actions">
- ${btn("refresh","به‌روزرسانی","refresh-cw","sm")}<a id="memberExport">خروجی کاربران</a></div></div>
+ ${btn("refresh","به‌روزرسانی","refresh-cw","sm")}<a id="memberExport" class="btn btn-glass sm">خروجی کاربران</a></div></div>
  <div class="filterBar">${field("lookup","",memberSearch,'autocomplete="off" aria-label="جستجو در فهرست"',"search","نام، نام کاربری، شناسه یا تماس")}
  <label>فیلتر وضعیت<select id="memberStatus"><option value="">همه وضعیت‌ها</option><option value="pending">در انتظار تأیید</option><option value="approved">تأییدشده</option><option value="rejected">مسدود</option><option value="hasService">دارای سرویس فعال</option><option value="noService">بدون سرویس فعال</option></select></label>
  <label>مرتب‌سازی<select id="memberSort"><option value="pending">ابتدا منتظرها</option><option value="name">نام کاربر</option><option value="wallet">بیشترین اعتبار</option><option value="count">بیشترین سرویس</option></select></label></div>
- <div id="memberRows" aria-live="polite"></div><div class="listFoot"><span id="memberCount"></span><div class="actions"><button id="memberPrev" class="btn">قبلی</button><bdi id="memberPage"></bdi><button id="memberNext" class="btn">بعدی</button></div></div></section>`;
+ <div id="memberRows" aria-live="polite"></div><div class="listFoot"><span id="memberCount"></span><div class="actions"><button id="memberPrev" class="btn btn-glass sm">قبلی</button><bdi id="memberPage"></bdi><button id="memberNext" class="btn btn-glass sm">بعدی</button></div></div></section>`;
   $("#memberSort").value=memberSort;
   $("#memberSort").onchange=e=>{memberSort=e.target.value;memberPage=1;rows().catch(fail)};
   const search = $("[name=lookup]");
@@ -640,7 +640,7 @@ async function ownerPanel() {
     $("#memberRows").innerHTML=table(["کاربر","اطلاعات تماس","عضویت","سرویس فعال","اعتبار (تومان)","وضعیت","عملیات"],people.map(p=>[
       `<button class="userLink" data-a="person" data-id="${esc(p.id)}"><div class="who"><span class="avatar">${esc(p.fullName.slice(0,1))}</span><div><strong>${esc(p.fullName)}</strong><small dir="ltr">${esc(p.username)}</small></div></div></button>`,
       `<span class="pvContact">${mono(p.phone || "")}${mono(p.handle || "")}</span>`,
-      mono(date(p.registered*1000)),n(p.active_services),n(p.balance),statusTag(p.status,true),
+      date(p.registered*1000),n(p.active_services),n(p.balance),statusTag(p.status,true),
       `<div class="actions tools">${p.status!=="approved"?btn("allow",p.status==="pending"?"تأیید":"رفع مسدودی","check","sm good",p.id):""}${mini("person","پرونده کامل کاربر","user-round-search",p.id)}${mini("editMember","ویرایش حساب","user-round-cog",p.id)}${p.status!=="rejected"?mini("deny","مسدود کردن","ban",p.id,"danger"):""}</div>`
     ]));
   };

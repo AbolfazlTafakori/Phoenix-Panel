@@ -3,7 +3,7 @@ from cryptography.fernet import InvalidToken
 from fastapi import Request
 from pydantic import Field
 from database import conn
-from shop import Input, actor, check, cipher, now, resource, service, settings, router
+from shop import Input, actor, bought, check, cipher, now, renewal_block, resource, service, settings, router
 
 
 class Selection(Input):
@@ -26,6 +26,12 @@ def choose(c, uid, plan_id, sid):
             s["kind"] == plan["category"] and not s["paused"] and not s["archived"],
             "پلن و سرویس سازگار نیستند.",
         )
+        sells = c.execute("SELECT panel FROM wui_plan WHERE plan=?", (plan_id,)).fetchone()
+        mapping = c.execute(
+            "SELECT provider,external_id FROM provider_service WHERE service_id=?", (sid,)
+        ).fetchone()
+        blocked = renewal_block(s, bought(c, sid), mapping, sells["panel"] if sells else None, plan)
+        check(not blocked, blocked)
     return {"plan": plan_id, "service": sid}
 
 

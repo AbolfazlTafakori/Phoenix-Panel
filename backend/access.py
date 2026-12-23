@@ -797,7 +797,7 @@ async def resid_webhook(request: Request):
     return Response(status_code=200)
 
 
-import management, compensate, stock, scheduler, wui  # noqa: F401
+import management, compensate, stock, scheduler, wui, live  # noqa: F401
 
 
 def confirm_owner_password(request, password):

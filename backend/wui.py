@@ -1,15 +1,16 @@
 """W-UI operator API for customer provisioning. Network calls require an explicit panel."""
 import json
-from resellers import Resellers
+from resellers import AccessError, Resellers, user_ceiling
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import Request
+from fastapi import Query, Request
 from pydantic import Field, SecretStr
 
 from database import conn
-from shop import Input, actor, audit, check, cipher, key, resource, router
+from shop import Input, actor, audit, check, cipher, key, lock, notify, resource, router
 
 
 class Connection(Input):
@@ -24,16 +25,30 @@ class Binding(Input):
     tunnels: list[int] = Field(min_length=1, max_length=50)
 
 
+class PanelError(ValueError):
+    """A request W-UI did not answer, with its status when it gave one."""
+    status = None
+
+
+class LinkError(ValueError):
+    """W-UI has the customer but no link that can be handed out."""
+
+
+def epoch(value):
+    return int(datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()) if value else 0
+
+
 class WUI:
     def __init__(self, base, token, transport=None):
         self.base = base.rstrip("/") + "/api/"
         self.token = token
         self.transport = transport
         self.external = None
+        self.timeout = 15
 
     def request(self, method, path, **kwargs):
         try:
-            with httpx.Client(timeout=15, follow_redirects=False, trust_env=False,
+            with httpx.Client(timeout=self.timeout, follow_redirects=False, trust_env=False,
                               transport=self.transport) as client:
                 response = client.request(method, self.base + path, headers={
                     "Authorization": "Bearer " + self.token}, **kwargs)
@@ -41,8 +56,11 @@ class WUI:
                 return response.json()
         except httpx.TimeoutException:
             raise TimeoutError("مهلت پاسخ پنل تمام شد.") from None
-        except (httpx.HTTPError, ValueError):
-            raise ValueError("درخواست از پنل W-UI موفق نبود. آدرس و مجوز اپراتور را بررسی کنید.") from None
+        except (httpx.HTTPError, ValueError) as error:
+            failed = PanelError("درخواست از پنل W-UI موفق نبود. آدرس و مجوز اپراتور را بررسی کنید.")
+            if isinstance(error, httpx.HTTPStatusError):
+                failed.status = error.response.status_code
+            raise failed from None
 
     def tunnels(self):
         rows = self.request("GET", "operator/servers")
@@ -50,12 +68,22 @@ class WUI:
             raise ValueError("پاسخ سرورهای اپراتور معتبر نیست.")
         return [{"id": int(r["id"]), "name": r["name"], "status": r["status"]} for r in rows]
 
+    def subscription(self, cid):
+        answer = self.request("GET", f"clients/{int(cid)}/subscription")
+        if not answer.get("enabled"):
+            raise LinkError("سرویس اشتراک (Subscription) در W-UI خاموش است.")
+        link = urlsplit(answer["link"])
+        # Served on the panel's own port, W-UI writes the link as http even when
+        # that port speaks TLS, which is how we have just reached it.
+        if link.scheme == "http" and link.netloc == urlsplit(self.base).netloc:
+            link = link._replace(scheme="https")
+        if link.scheme != "https":
+            raise LinkError("لینک اشتراک در W-UI با HTTPS نیست. در تنظیمات اشتراک، آدرس را با https ثبت کنید.")
+        return link.geturl()
+
     def result(self, order, customer):
         cid = int(customer["id"])
-        link = self.request("GET", f"clients/{cid}/subscription")
-        if not link.get("enabled") or urlsplit(link["link"]).scheme != "https":
-            raise ValueError("لینک اشتراک HTTPS فعال نیست.")
-        return dict(confirmed=True, order_id=order, external_id=str(cid), credential=link["link"])
+        return dict(confirmed=True, order_id=order, external_id=str(cid), credential=self.subscription(cid))
 
     def provision(self, order, plan):
         from naming import account_name
@@ -77,10 +105,16 @@ class WUI:
             self.request("PATCH", path, json={"note": "phoenix:" + order, "status": "active",
                          "quotaBytes": int(customer["quotaBytes"]) + plan["gb"] * 10**9})
             return self.reconcile(order)
-        end = datetime.fromisoformat(customer["expiresAt"].replace("Z", "+00:00"))
-        expiry = max(datetime.now(timezone.utc), end) + timedelta(days=plan["days"])
         # status "active" revives a client W-UI auto-disabled on expiry or quota.
-        body = {"note": "phoenix:" + order, "status": "active", "expiresAt": expiry.isoformat()}
+        body = {"note": "phoenix:" + order, "status": "active"}
+        if customer.get("expiresAt"):
+            end = datetime.fromisoformat(customer["expiresAt"].replace("Z", "+00:00"))
+            body["expiresAt"] = (max(datetime.now(timezone.utc), end)
+                                 + timedelta(days=plan["days"])).isoformat()
+        elif customer.get("startOnFirstUse"):
+            # A term waiting for the first connection grows; one without an end stays so.
+            body.update(startOnFirstUse=True,
+                        durationDays=int(customer.get("durationDays", 0)) + plan["days"])
         # Unlimited config keeps quota at 0; a volume config tops its quota up.
         if not plan.get("unlimited_traffic"):
             body["quotaBytes"] = int(customer["quotaBytes"]) + plan["gb"] * 10**9
@@ -129,6 +163,8 @@ class WUI:
         # note "phoenix:<order>" is our unique marker; the client name is the
         # operator's template and is not relied on for matching.
         matches = [r for r in rows if r.get("note") == "phoenix:" + order]
+        if len(matches) > 1:
+            raise ValueError("چند کاربر برای یک سفارش روی پنل هست.")
         return self.result(order, matches[0]) if len(matches) == 1 else {}
 
 
@@ -155,6 +191,8 @@ def reseller_access(id: str, d: AdminLogin, request: Request):
     auth = dict(username=d.username, password=d.password.get_secret_value())
     try:
         Resellers(client.base.removesuffix("/api/"), auth, {}, transport=client.transport).validate()
+    except AccessError as error:
+        check(False, str(error), 422)
     except (httpx.HTTPError, ValueError, KeyError):
         check(False, "ورود ادمین یا دسترسی به بخش نمایندگان تأیید نشد.", 422)
     with conn(True) as c:
@@ -289,3 +327,195 @@ def bind_plans(d: BulkBinding, request: Request):
                 c.execute("DELETE FROM wui_plan WHERE plan=? AND panel=?", (plan_id, d.panel))
         audit(c, uid, "wui-bind-bulk", d.panel)
     return {"ok": True}
+
+
+def inspect(client, bound):
+    """What the saved access can do on W-UI, one line per ability. Reads only."""
+    out = []
+
+    def say(ok, text):
+        out.append({"ok": ok, "text": text})
+
+    try:
+        servers = {row["id"] for row in client.tunnels()}
+        page = client.request("GET", "clients", params={"perPage": 1})
+        total = page["total"]
+        say(bool(servers), f"ساخت یوزر: مجاز است؛ {len(servers)} سرور و {total} یوزر در دسترس این ادمین است."
+            if servers else "ساخت یوزر: هیچ سروری در W-UI به این ادمین داده نشده است.")
+        if page["items"]:
+            try:
+                client.subscription(page["items"][0]["id"])
+                say(True, "لینک سابسکریپشن: فعال و HTTPS است.")
+            except LinkError as error:
+                say(False, "لینک سابسکریپشن: " + str(error) + " تا درست نشود، یوزر ساخته می‌شود ولی تحویل نمی‌شود.")
+        else:
+            say(None, "لینک سابسکریپشن: این ادمین هنوز یوزری ندارد؛ پس از ساخت اولین یوزر دوباره بررسی کنید.")
+        missing = bound - servers
+        if missing:
+            say(False, f"{len(missing)} سرور متصل به پلن‌ها دیگر در دسترس این ادمین نیست. اتصال پلن‌ها را به‌روز کنید.")
+    except (PanelError, TimeoutError, KeyError, TypeError) as error:
+        say(False, "ساخت یوزر: " + {
+            401: "توکن پذیرفته نشد؛ منقضی یا لغو شده است. یک توکن تازه بسازید.",
+            403: "بخش «مشتریان» برای این ادمین در W-UI باز نیست.",
+        }.get(getattr(error, "status", None), "پنل W-UI پاسخ درستی نداد."))
+    if not client.admin:
+        say(False, "ساخت پنل ریسلر: ورود ادمین ثبت نشده است. از «دسترسی نمایندگان» نام کاربری و رمز همان ادمین را وارد کنید.")
+        return out
+    try:
+        with Resellers(client.base.removesuffix("/api/"), client.admin, {},
+                       transport=client.transport).session() as (http, admin):
+            rows = Resellers.allowed(http)
+            say(True, f"ساخت پنل ریسلر: مجاز است؛ {len(rows)} ریسلر زیر این ادمین است.")
+            free = user_ceiling(admin)
+            if free is not None:
+                say(free > 0 or None, f"این ادمین سقف کاربر دارد و {free} کاربر آزاد مانده است؛ پنل با کاربر نامحدود نمی‌تواند بسازد.")
+            if admin.get("quotaBytes"):
+                left = max(0, int(admin["quotaBytes"]) - int(admin.get("usedBytes", 0))) // 1024**3
+                say(left > 0 or None, f"این ادمین سقف حجم دارد و {left} گیگابایت آزاد مانده است.")
+            if admin.get("saleMaxDays"):
+                say(None, f"این ادمین در هر فروش حداکثر {admin['saleMaxDays']} روز می‌تواند بدهد؛ پلن طولانی‌تر ساخته نمی‌شود.")
+            tokens = http.get("operator/tokens")
+            if tokens.status_code == 200:
+                mine = [t for t in tokens.json()["items"] if t.get("prefix") == client.token[:12]
+                        and t.get("adminId") == admin.get("id")]
+                if not mine:
+                    say(None, "توکن ثبت‌شده مال این ادمین نیست؛ یوزرها و ریسلرها زیر دو حساب جدا ساخته می‌شوند.")
+                elif mine[0].get("expiresAt"):
+                    days = (epoch(mine[0]["expiresAt"]) - int(datetime.now(timezone.utc).timestamp())) // 86400
+                    say(None if days < 14 else True, f"توکن {max(0, days)} روز دیگر منقضی می‌شود. برای توکن بدون انقضا، مدت آن را در W-UI صفر بگذارید.")
+    except AccessError as error:
+        say(False, "ساخت پنل ریسلر: " + str(error))
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        say(False, "ساخت پنل ریسلر: پنل W-UI پاسخ درستی نداد.")
+    return out
+
+
+@router.get("/admin/panels/{id}/access")
+def access(id: str, request: Request):
+    with conn() as c:
+        actor(c, request, True)
+        client = client_for(c, id)
+        bound = {t for r in c.execute("SELECT tunnel,tunnels FROM wui_plan WHERE panel=?", (id,))
+                 for t in (json.loads(r["tunnels"]) if r["tunnels"] else [r["tunnel"]])}
+    return {"checks": inspect(client, bound)}
+
+
+# Services and reseller panels that existed on W-UI before this site.
+
+
+def client_account(row):
+    return dict(external=str(int(row["id"])), title=row["name"], note=row.get("note", ""),
+                used=int(row.get("usedBytes", 0)), capacity=int(row.get("quotaBytes", 0)),
+                ends=epoch(row.get("expiresAt")), unit=10**9,
+                paused=row.get("status") == "disabled")
+
+
+def reseller_account(row):
+    # A seat-metered reseller has a user ceiling and no traffic quota.
+    counted = not row.get("quotaBytes") and bool(row.get("clientLimit"))
+    return dict(external="reseller:" + str(int(row["id"])), title=row["username"], note=row.get("note", ""),
+                used=0 if counted else int(row.get("usedBytes", 0)),
+                capacity=int(row["clientLimit"]) if counted else int(row.get("quotaBytes", 0)),
+                ends=epoch(row.get("expiresAt")), unit=1 if counted else 1024**3,
+                paused=not row.get("enabled", True))
+
+
+def reseller_client(client, external=None):
+    check(client.admin, "ابتدا از «دسترسی نمایندگان» ورود ادمین W-UI را ثبت کنید.")
+    return Resellers(client.base.removesuffix("/api/"), client.admin, {}, external, client.transport)
+
+
+@router.get("/admin/panels/{id}/accounts")
+def accounts(id: str, request: Request, kind: Literal["config", "panel"] = "config",
+             q: str = Query("", max_length=100)):
+    with conn() as c:
+        actor(c, request, True)
+        client = client_for(c, id)
+    try:
+        if kind == "panel":
+            found = [reseller_account(r) for r in reseller_client(client).accounts()]
+            word = q.strip().lower()
+            found = [r for r in found if word in (r["title"] + " " + r["note"]).lower()]
+            total = len(found)
+        else:
+            page = client.request("GET", "clients", params={"search": q.strip(), "perPage": 50})
+            found, total = [client_account(r) for r in page["items"]], page["total"]
+    except AccessError as error:
+        check(False, str(error), 422)
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, TimeoutError):
+        check(False, "فهرست حساب‌ها از W-UI دریافت نشد. «بررسی دسترسی» را در پنل‌های تأمین‌کننده بزنید.", 422)
+    with conn() as c:
+        for r in found[:50]:
+            r["owner"] = (c.execute(
+                """SELECT m.fullName FROM provider_service p JOIN service s ON s.id=p.service_id
+                JOIN member m ON m.id=s.uid WHERE p.provider=? AND p.external_id=? AND s.archived=0""",
+                ("wui:" + id, r["external"])).fetchone() or [None])[0]
+    return {"rows": found[:50], "total": total}
+
+
+class Link(Input):
+    uid: str
+    accounts: list[str] = Field(min_length=1, max_length=50)
+    password: SecretStr = SecretStr("")
+    reset: bool = False
+
+
+@router.post("/admin/panels/{id}/link")
+def link(id: str, d: Link, request: Request):
+    """Put accounts that already exist on W-UI into a member's own account."""
+    wanted = list(dict.fromkeys(d.accounts))
+    panels = [x for x in wanted if x.startswith("reseller:")]
+    check(all(x.removeprefix("reseller:").isdigit() for x in wanted))
+    # A reseller's password belongs to that one panel.
+    check(not panels or len(wanted) == 1, "پنل‌های ریسلر را یکی‌یکی منتقل کنید.")
+    password = d.password.get_secret_value()
+    check("\n" not in password and len(password) <= 200)
+    check(not d.reset or (panels and len(password) >= 8), "رمز تازه باید حداقل 8 نویسه باشد.")
+    provider = "wui:" + id
+
+    def free(c):
+        check(c.execute("SELECT 1 FROM member WHERE id=? AND status='approved' AND role='user'" + lock,
+                        (d.uid,)).fetchone(), "کاربر تأییدشده یافت نشد.")
+        for x in wanted:
+            old = c.execute("""SELECT s.archived,s.title FROM provider_service p JOIN service s ON s.id=p.service_id
+                            WHERE p.provider=? AND p.external_id=?""", (provider, x)).fetchone()
+            check(not old or old["archived"], "«" + (old["title"] if old else "") + "» قبلاً به یک کاربر وصل شده است.")
+
+    with conn(True) as c:
+        actor(c, request, True, True)
+        free(c)
+        client = client_for(c, id)
+    ready = []
+    try:
+        for x in wanted:
+            if panels:
+                remote = reseller_client(client, x)
+                row = reseller_account(remote.account_row())
+                if d.reset:
+                    remote.set_password(password)
+                row["credential"] = "\n".join(filter(None, [client.base.removesuffix("api/") + "login",
+                                                             row["title"], password]))
+            else:
+                raw = client.request("GET", "clients/" + x)
+                row = dict(client_account(raw), credential=client.result("", raw)["credential"])
+            ready.append(row)
+    except (AccessError, LinkError) as error:
+        check(False, str(error), 422)
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, TimeoutError):
+        check(False, "اطلاعات این حساب از W-UI دریافت نشد؛ چیزی منتقل نشد. «بررسی دسترسی» را در پنل‌های تأمین‌کننده بزنید.", 422)
+    with conn(True) as c:
+        admin = actor(c, request, True, True)
+        free(c)
+        for row in ready:
+            sid = key()
+            c.execute("DELETE FROM provider_service WHERE provider=? AND external_id=?", (provider, row["external"]))
+            c.execute("""INSERT INTO service(id,uid,kind,title,credential,ends,capacity,used,paused,bytes_per_gb)
+                      VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                      (sid, d.uid, "panel" if panels else "config", row["title"],
+                       cipher().encrypt(row["credential"].encode()).decode(), row["ends"], row["capacity"],
+                       row["used"], int(row["paused"]), row["unit"]))
+            c.execute("INSERT INTO provider_service VALUES(?,?,?)", (sid, provider, row["external"]))
+            audit(c, admin, "link", sid)
+        notify(c, d.uid, ("پنل «" if panels else "سرویس «") + ready[0]["title"] + "» به حساب شما منتقل شد."
+               if len(ready) == 1 else f"{len(ready)} سرویس به حساب شما منتقل شد.")
+    return {"linked": len(ready)}

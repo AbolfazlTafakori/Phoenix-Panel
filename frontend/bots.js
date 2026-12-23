@@ -19,7 +19,7 @@ export async function renderBots(main, actions, button, icon, esc, show) {
         <div class="pvOwner"><small>یک مدیر مشترک برای هر دو ربات</small></div>
         ${archive?`<details class="pvExtra" ${current.topic?"open":""}><summary>موضوع گروه (اختیاری)</summary>${fields([["topic","شناسه عددی موضوع","number",current.topic || ""]],esc)}</details>`:""}
         <label><input type="checkbox" required> هویت و مقصد را بررسی کرده‌ام و استعلام از تلگرام را تأیید می‌کنم.</label>
-        <div class="tgSave"><button type="submit" class="btn primary">ذخیره تنظیمات</button><button type="reset" class="btn sm">بازنشانی فرم</button><output role="alert"></output></div>
+        <div class="tgSave"><button type="submit" class="btn btn-primary">ذخیره تنظیمات</button><button type="reset" class="btn btn-glass sm">بازنشانی فرم</button><output role="alert"></output></div>
       </form><div class="tgLeft"><section class="sheet tgPreview">${head("وضعیت اتصال","shield-check")}
       <div class="tgNote">${icon("info",17)}<span>${current.identity?"@"+esc(current.username)+" · "+esc(current.identity):"هویت تأیید نشده است."}</span></div>
       <p>${archive?"فقط نسخهٔ رمزدار به گروه خصوصی تأییدشده ارسال می‌شود.":"پاسخ فقط در گفت‌وگوی خصوصی حساب متصل مجاز است."}</p>
@@ -34,7 +34,7 @@ export async function renderBots(main, actions, button, icon, esc, show) {
     });
   };
   actions.disconnectBot = (kind) => {
-    show("قطع اتصال", form(names[kind]));
+    show("قطع اتصال", form("<p>"+names[kind]+" از پنل جدا می‌شود و دیگر پیامی نمی‌فرستد.</p>","قطع اتصال"));
     bindModal(async () => {
       await api("admin/bots", {
         kind,

@@ -9,6 +9,21 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 
+kept_sessions = {}
+
+
+class AccessError(ValueError):
+    """An admin login W-UI turned down, worded for the owner of this panel."""
+
+
+def user_ceiling(admin):
+    """Users this admin may still hand to a reseller, or None without a ceiling."""
+    capacity = admin.get("userCapacity")
+    if capacity:
+        return int(capacity.get("free", 0))
+    return int(admin.get("users") or 0) or None
+
+
 class Resellers:
     def __init__(self, base, credentials, plan, external=None, transport=None):
         self.base = base.rstrip("/") + "/"
@@ -17,37 +32,80 @@ class Resellers:
         self.external = external
         self.transport = transport
 
+    def connect(self, timeout=15):
+        return httpx.Client(base_url=self.base + "api/", timeout=timeout, trust_env=False,
+                            follow_redirects=False, transport=self.transport)
+
+    def sign_in(self, client):
+        response = client.post("auth/login", json=self.credentials)
+        if response.status_code == 401:
+            raise AccessError("نام کاربری یا رمز ادمین W-UI پذیرفته نشد.")
+        if response.status_code == 403:
+            raise AccessError("این حساب ادمین روی W-UI متوقف شده است.")
+        response.raise_for_status()
+        login = response.json()
+        if login.get("needCode"):
+            raise AccessError("ورود دومرحله‌ای این ادمین روشن است. برای اتصال سایت، یک ادمین بدون ورود دومرحله‌ای بسازید.")
+        admin = login.get("admin") or {}
+        if admin.get("role") == "owner":
+            raise AccessError("این حساب مالک W-UI است. نام کاربری و رمز یک «ادمین» را وارد کنید.")
+        if not (admin.get("role") == "admin" and admin.get("managesResellers")
+                and login.get("token")):
+            raise AccessError("این حساب ادمین نیست و نمی‌تواند نماینده بسازد.")
+        client.headers["Authorization"] = "Bearer " + login["token"]
+        return admin
+
     @contextmanager
     def session(self):
-        with httpx.Client(base_url=self.base + "api/", timeout=15, trust_env=False,
-                          follow_redirects=False, transport=self.transport) as client:
-            response = client.post("auth/login", json=self.credentials)
-            response.raise_for_status()
-            login = response.json()
-            admin = login.get("admin") or {}
-            if not (admin.get("role") == "admin" and admin.get("managesResellers")
-                    and login.get("token")):
-                raise ValueError("ورود ادمین W-UI با دسترسی نمایندگان لازم است.")
-            client.headers["Authorization"] = "Bearer " + login["token"]
-            yield client, admin
+        with self.connect() as client:
+            yield client, self.sign_in(client)
+
+    def watch(self):
+        """The admin's resellers for the live report. The sign-in is kept while W-UI
+        honours it: each new one costs W-UI a password check and alerts its owner."""
+        name = hashlib.sha256(repr((self.base, sorted(self.credentials.items()))).encode()).hexdigest()
+        while True:
+            kept = kept_sessions.get(name)
+            with self.connect(6) as client:
+                if kept:
+                    client.headers["Authorization"], client.cookies = kept
+                else:
+                    self.sign_in(client)
+                try:
+                    rows = self.allowed(client)
+                except httpx.HTTPStatusError as error:
+                    if kept and error.response.status_code == 401:
+                        kept_sessions.pop(name, None)
+                        continue
+                    raise
+                kept_sessions[name] = client.headers["Authorization"], httpx.Cookies(client.cookies)
+                return [row for row in rows if row.get("role") == "reseller"]
 
     def validate(self, limit=None, tunnel=None):
         with self.session() as (client, admin):
-            client.get("admins").raise_for_status()
+            self.allowed(client)
             if tunnel is not None:
                 rows = client.get("operator/servers").raise_for_status().json()
                 if not any(row["id"] == tunnel for row in rows):
                     raise ValueError("این سرور در دسترسی ادمین نمایندگان نیست.")
-            if limit == 0 and admin.get("users"):
+            if limit == 0 and user_ceiling(admin) is not None:
                 raise ValueError("ادمین بالادست برای تعداد کاربر سقف دارد.")
+
+    @staticmethod
+    def allowed(client):
+        """The resellers this admin made; refused when that page is closed to them."""
+        response = client.get("admins")
+        if response.status_code == 403:
+            raise AccessError("بخش «نمایندگان» برای این ادمین در W-UI باز نیست. مالک W-UI باید آن را فعال کند.")
+        return response.raise_for_status().json()["items"]
 
     @classmethod
     def validate_all(cls, base, credentials, transport, requirements):
         """Validate many (user_limit, tunnels) pairs in a single admin session."""
         with cls(base, credentials, {}, transport=transport).session() as (client, admin):
-            client.get("admins").raise_for_status()
+            cls.allowed(client)
             valid = {row["id"] for row in client.get("operator/servers").raise_for_status().json()}
-            ceiling = bool(admin.get("users"))
+            ceiling = user_ceiling(admin) is not None
             for limit, tunnels in requirements:
                 if not set(tunnels) <= valid:
                     raise ValueError("این سرور در دسترسی ادمین نمایندگان نیست.")
@@ -97,11 +155,14 @@ class Resellers:
                        quotaBytes=plan["gb"] * 1024**3 if traffic else 0,
                        clientLimit=plan.get("user_limit", 0),
                        userMode=plan.get("user_mode", "open"),
-                       saleMaxDays=plan.get("sale_max_days", 0),
                        interfaceIds=plan.get("wui_tunnels") or [plan["wui_tunnel"]],
                        expiresAt=expiry.isoformat() if expiry else None)
+        # Left out, a reseller starts on the admin's own rule. Sending 0 asks for
+        # none, which W-UI refuses under an admin who is held to one.
+        if plan.get("sale_max_days"):
+            payload["saleMaxDays"] = plan["sale_max_days"]
         with self.session() as (client, admin):
-            if payload["clientLimit"] == 0 and admin.get("users"):
+            if payload["clientLimit"] == 0 and user_ceiling(admin) is not None:
                 raise ValueError("ادمین بالادست برای تعداد کاربر سقف دارد.")
             response = client.post("admins", json=payload)
             response.raise_for_status()
@@ -112,6 +173,21 @@ class Resellers:
                     or bool(row.get("expiresAt")) != bool(expiry)):
                 raise ValueError("سقف‌های نماینده تطبیق ندارند.")
             return self.result(row, order)
+
+    def accounts(self):
+        with self.session() as (client, _):
+            return [r for r in self.allowed(client) if r.get("role") == "reseller"]
+
+    def account_row(self):
+        with self.session() as (client, _):
+            row = client.get(self.path()).raise_for_status().json()
+            if row.get("role") != "reseller":
+                raise ValueError("نماینده معتبر لازم است.")
+            return row
+
+    def set_password(self, password):
+        with self.session() as (client, _):
+            client.patch(self.path(), json={"password": password}).raise_for_status()
 
     def path(self):
         prefix, _, value = (self.external or "").partition(":")

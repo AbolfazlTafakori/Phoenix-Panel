@@ -546,7 +546,7 @@ const txStatus = {
   revoked: "لغو تأیید",
   rejected: "رد شده",
 };
-const methods = { card: "کارت‌به‌کارت", crypto: "رمزارز", wallet: "کیف پول" },
+const methods = { gateway: "درگاه پرداخت", card: "کارت‌به‌کارت", crypto: "رمزارز", wallet: "کیف پول" },
   kinds = { config: "کانفیگ", panel: "پنل" };
 const colors = {
   crimson: "قرمز",
@@ -567,7 +567,21 @@ const statusTag = (s, person = false) =>
 const by = (list, k) => list.find((x) => x.id === k),
   dayLeft = (s) => s.end === 0 ? Infinity : Math.max(0, Math.ceil((s.end - now()) / DAY)),
   active = (s) =>
-    s.status === "active" && dayLeft(s) > 0 && (s.unlimited || s.totalGb > s.usedGb);
+    s.status === "active" && dayLeft(s) > 0 && (s.unlimited || s.counted || s.totalGb > s.usedGb);
+// A panel sold by users is measured in users; everything else in traffic.
+const gbText = (v) => n(Math.round(v * 100) / 100),
+  sizeText = (s, v) =>
+    s.counted
+      ? n(v) + " کاربر"
+      : v > 0 && v < 1
+        ? n(Math.round(v * (s.bytes_per_gb === 1e9 ? 1000 : 1024))) + " مگابایت"
+        : gbText(v) + " گیگابایت",
+  timeText = (s) => {
+    if (!s.end) return s.waiting ? n(s.waiting) + " روز از اولین اتصال" : "نامحدود";
+    const rest = s.end - now();
+    return rest <= 0 ? "تمام شده" : rest < DAY ? n(Math.ceil(rest / 3.6e6)) + " ساعت" : n(dayLeft(s)) + " روز";
+  },
+  clock = (at) => `<bdi dir="ltr">${new Date(at * 1000).toLocaleTimeString("en-GB", { timeZone: "Asia/Tehran" })}</bdi>`;
 const account = (k) => by(db.users, k),
   service = (k) => by(db.services, k),
   transaction = (k) => by(db.tx, k);
@@ -736,51 +750,81 @@ const serviceStatus = (s) =>
       ? pill("فعال", "emerald")
       : pill(dayLeft(s) ? "اتمام حجم" : "منقضی", "amber");
 let ordersDense = false;
-function ordersLedger(items) {
-  const dateOf = new Intl.DateTimeFormat("fa-IR-u-ca-persian-nu-latn", {
-      timeZone:"Asia/Tehran",day: "numeric",
-      month: "long",
-      year: "numeric",
-    }),
-    clock = new Intl.DateTimeFormat("en-GB", {
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23", timeZone:"Asia/Tehran",
-    });
-  return `<div class="orderSheet" role="table" aria-label="فهرست سفارش‌ها">
+const orderDate = new Intl.DateTimeFormat("fa-IR-u-ca-persian-nu-latn", {
+    timeZone: "Asia/Tehran",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }),
+  orderClock = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Tehran",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+const orderSheet = (label, when, action, rows) => `<div class="orderSheet" role="table" aria-label="${label}">
   <div class="orderLine orderLabels" role="row">
-   <div role="columnheader">سرویس</div><div role="columnheader">شماره سفارش</div><div role="columnheader">زمان ثبت</div>
+   <div role="columnheader">سرویس</div><div role="columnheader">شماره سفارش</div><div role="columnheader">${when}</div>
    <div role="columnheader"><span class="together">مبلغ و وضعیت</span><span class="apart">وضعیت</span><span class="apart">مبلغ</span></div>
-   <div role="columnheader">فاکتور</div>
+   <div role="columnheader">${action}</div>
   </div>
-  ${items
-    .map((t, index) => {
-      const panel = t.m.kind === "panel",
-        title = digits(t.m.name);
-      return `<div class="orderLine orderEntry" role="row" style="--seq:${Math.min(5, index)}">
+  ${rows.join("")}
+ </div>`;
+const orderRow = ({ id, name, kind, renew, at, amount, tone, status, action }, index) => {
+  const panel = kind === "panel";
+  return `<div class="orderLine orderEntry" role="row" style="--seq:${Math.min(5, index)}">
    <div class="orderService" role="cell">
     <i class="pvSymbol ${panel ? "lilac" : "sky"}">${icon(panel ? "server" : "network", 21)}</i>
-    <div><strong dir="rtl">${esc(title)}</strong><small>${t.m.renew ? "تمدید" : "خرید"} ${kinds[t.m.kind]}</small></div>
+    <div><strong dir="rtl">${esc(digits(name))}</strong><small>${renew ? "تمدید" : "خرید"} ${kinds[kind]}</small></div>
    </div>
-   <div class="orderNumber" role="cell">${mono(t.id)}${mini("copy", "کپی شماره سفارش " + t.id, "copy", t.id, "bare")}</div>
-   <div class="orderWhen" role="cell"><span>${dateOf.format(t.at)}</span><bdi dir="ltr">${clock.format(t.at)}</bdi></div>
+   <div class="orderNumber" role="cell">${mono(id)}${mini("copy", "کپی شماره سفارش " + id, "copy", id, "bare")}</div>
+   <div class="orderWhen" role="cell"><span>${orderDate.format(at)}</span><bdi dir="ltr">${orderClock.format(at)}</bdi></div>
    <div class="orderPayment" role="cell">
-    <div class="orderPrice"><bdi dir="ltr">${n(t.amount)}</bdi><small>تومان</small></div>
-    <div class="orderStatus ${t.status === "approved" ? "paid" : t.status === "pending_review" ? "review" : "denied"}">${esc(txStatus[t.status])}</div>
+    <div class="orderPrice"><bdi dir="ltr">${n(amount)}</bdi><small>تومان</small></div>
+    <div class="orderStatus ${tone}">${esc(status)}</div>
    </div>
-   <div class="orderInvoice" role="cell"><button type="button" class="orderOpen" data-a="invoice" data-id="${esc(t.id)}" aria-label="مشاهده فاکتور ${esc(t.id)}">${icon("receipt-text", 17)}<span><span class="orderVerb">مشاهده </span>فاکتور</span></button></div>
+   <div class="orderInvoice" role="cell">${action}</div>
   </div>`;
-    })
-    .join("")}
- </div>`;
-}
-Views.orders = () => {
+};
+const ordersLedger = (items) =>
+  orderSheet("فهرست سفارش‌ها", "زمان ثبت", "فاکتور", items.map((t, index) =>
+    orderRow({
+      id: t.id,
+      name: t.m.name,
+      kind: t.m.kind,
+      renew: t.m.renew,
+      at: t.at,
+      amount: t.amount,
+      tone: t.status === "approved" ? "paid" : t.status === "pending_review" ? "review" : "denied",
+      status: txStatus[t.status],
+      action: `<button type="button" class="orderOpen" data-a="invoice" data-id="${esc(t.id)}" aria-label="مشاهده فاکتور ${esc(t.id)}">${icon("receipt-text", 17)}<span><span class="orderVerb">مشاهده </span>فاکتور</span></button>`,
+    }, index)));
+// Unpaid quotes: same table as the orders, with the payment step as the row action.
+const quotesLedger = (quotes) =>
+  orderSheet("سفارش‌های پرداخت‌نشده", "مهلت پرداخت", "پرداخت", quotes.map((o, index) => {
+    const { plan, gateway } = o.invoice,
+      late = o.state === "expired" || o.expires * 1000 <= Date.now(),
+      online = o.method === "gateway" && gateway;
+    return orderRow({
+      id: o.id,
+      name: plan.title,
+      kind: plan.category,
+      renew: o.requested,
+      at: o.expires * 1000,
+      amount: o.amount,
+      tone: late ? "lapsed" : "review",
+      status: late ? "مهلت گذشته" : "در انتظار پرداخت",
+      action: `<button type="button" class="orderOpen${late ? "" : " orderPay"}" data-a="${online ? "resumeGateway" : "resumeProof"}" data-id="${esc(o.id)}" aria-label="${online ? "ادامهٔ پرداخت" : "ثبت واریز قبلی"} ${esc(o.id)}">${icon(online ? "shopping-bag" : "receipt-text", 17)}<span>${online ? '<span class="orderVerb">ادامهٔ </span>پرداخت' : "ثبت واریز"}</span></button>`,
+    }, index);
+  }));
+Views.orders = (quotes = []) => {
   const items = myTx().sort((a, b) => b.at - a.at);
   return `<div class="ordersWrap${ordersDense ? " compactOrders" : ""}">
  <div class="orderHeading"><h1>سفارش‌های من <bdi>${n(items.length)}</bdi></h1>
- <div class="orderTools">${items.length ? `<button data-a="orderDensity" type="button" class="orderDensity" aria-pressed="${ordersDense}" title="نمای فشرده">${icon("rows-3", 17)}<span>نمای فشرده</span></button>` : ""}
+ <div class="orderTools">${items.length || quotes.length ? `<button data-a="orderDensity" type="button" class="orderDensity" aria-pressed="${ordersDense}" title="نمای فشرده">${icon("rows-3", 17)}<span>نمای فشرده</span></button>` : ""}
  <button data-a="home" type="button" class="orderHome" aria-label="بازگشت به صفحه اصلی"><span class="orderVerb">بازگشت به صفحه اصلی</span>${icon("arrow-left", 18)}</button></div></div>
- ${items.length ? ordersLedger(items) : `<div class="orderSheet">${empty("هنوز سفارشی ثبت نکرده‌اید.", btn("home", "رفتن به صفحه اصلی", "house", "primary"), "receipt-text")}</div>`}
+ ${items.length ? ordersLedger(items) : quotes.length ? "" : `<div class="orderSheet">${empty("هنوز سفارشی ثبت نکرده‌اید.", btn("home", "رفتن به صفحه اصلی", "house", "primary"), "receipt-text")}</div>`}
+ ${quotes.length ? `<section class="orderPending"><div class="orderHeading"><h2>پرداخت‌نشده <bdi>${n(quotes.length)}</bdi></h2></div>${quotesLedger(quotes)}</section>` : ""}
  </div>`;
 };
 actions.orderDensity = (_, el) => {
@@ -861,7 +905,7 @@ function profileInfo(u) {
   return `<div class="pvInfo">${profileItem("شناسه حساب", u.id, true)}${profileItem("عضویت", u.createdAt + (u.registered ? " · " + new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" }).format(u.registered) : ""))}
  ${profileItem("شماره تماس", mobileOf(u), true)}${profileItem("نام کاربری تلگرام", tgHandleOf(u), true)}
  ${!tgHandleOf(u) && !mobileOf(u) && u.contact ? profileItem("راه تماس قبلی", u.contact, true) : ""}
- ${profileItem("شناسه عددی تلگرام", linked ? tgNumberOf(u) : "", true)}${profileItem("وضعیت اتصال ربات", linked ? "متصل · " + date(u.tg.at) : "متصل نیست")}</div>`;
+ ${botReady() ? profileItem("شناسه عددی تلگرام", linked ? tgNumberOf(u) : "", true) + profileItem("وضعیت اتصال ربات", linked ? "متصل · " + date(u.tg.at) : "متصل نیست") : ""}</div>`;
 }
 const pvPict = (i, tone = "ruby") =>
   `<i class="pvSymbol ${tone}">${icon(i, 21)}</i>`;
@@ -882,22 +926,22 @@ function pvServices() {
     .sort((a, b) => a.end - b.end);
   const count = sorted.length;
   pvPage = Math.min(Math.max(0, Math.ceil(count / 5) - 1), pvPage);
-  return `<div class="pvBoxHead"><h2>سرویس‌های من <bdi>${n(count)}</bdi></h2>
+  return `<div class="pvBoxHead"><h2>سرویس‌های من <bdi>${n(count)}</bdi></h2>${db.live ? `<span class="liveNote ${db.live.fresh ? "" : "stale"}">${db.live.fresh ? "زنده · " : "آخرین به‌روزرسانی "}${clock(db.live.at)}</span>` : ""}
  ${segmentButtons("pvFilter", [["all", "همه"], ["config", "کانفیگ"], ["panel", "پنل"], ...(pvFilter === "soon" ? [["soon", "نزدیک انقضا"]] : pvFilter === "active" ? [["active", "فعال"]] : [])], pvFilter)}</div>
  ${
    count
      ? `<div class="pvItems">${sorted
          .slice(5 * pvPage, 5 * pvPage + 5)
          .map((s) => {
-           const used = s.unlimited ? 0 : Math.min(Math.round((100 * s.usedGb) / s.totalGb), 100),
+           const used = s.unlimited || !s.known ? 0 : Math.min(Math.round((100 * s.usedGb) / s.totalGb), 100),
              left = dayLeft(s),
              soon = closeToEnd(s);
            return `<button class="pvItem" data-a="pvService" data-id="${esc(s.id)}">
  <span class="pvItemName">${pvPict(s.kind === "config" ? "network" : "server", s.kind === "config" ? "sky" : "lilac")}<span><b>${esc(s.name)}</b>${mono(s.id)}</span></span>
  <span class="deskType"><small>نوع سرویس</small><b>${kinds[s.kind]}</b></span>
- <span class="pvUsage ${used >= 80 ? "gold" : "sky"}"><small>مصرف ${s.unlimited ? "نامحدود" : `<bdi dir="ltr">${n(s.usedGb)} / ${n(s.totalGb)} GB</bdi>`}</small><i><em style="width:${s.unlimited ? 100 : used}%"></em></i></span>
- <span class="deskLeft"><small>حجم باقی‌مانده</small>${s.unlimited ? "نامحدود" : `<bdi dir="ltr">${n(Math.max(0, s.totalGb - s.usedGb))} GB</bdi>`}</span>
- <span class="pvExpiry ${!active(s) ? "expired" : soon ? "attention" : ""}"><b>${active(s) ? (s.end ? n(left) + " روز مانده" : "زمان نامحدود") : (s.status==="suspended"?"معلق":"پایان اعتبار")}</b><small>${s.end ? dayFormat(s.end, { day: "numeric", month: "long", year: "numeric" }) : ""}</small></span>
+ <span class="pvUsage ${used >= 80 ? "gold" : "sky"}"><small>مصرف ${s.counted ? `<bdi>${s.known ? n(s.usedGb) + " از " : "تا "}${s.unlimited ? "نامحدود" : n(s.totalGb)} کاربر</bdi>` : s.unlimited ? `<bdi>${sizeText(s, s.usedGb)}</bdi>` : `<bdi dir="ltr">${gbText(s.usedGb)} / ${gbText(s.totalGb)} GB</bdi>`}</small><i><em style="width:${s.unlimited ? 100 : used}%"></em></i></span>
+ <span class="deskLeft"><small>${s.counted ? "کاربر" : "حجم"} باقی‌مانده</small>${s.unlimited ? "نامحدود" : s.known ? `<bdi>${sizeText(s, Math.max(0, s.totalGb - s.usedGb))}</bdi>` : "—"}</span>
+ <span class="pvExpiry ${!active(s) ? "expired" : soon ? "attention" : ""}"><b>${active(s) ? (s.end ? timeText(s) + " مانده" : s.waiting ? timeText(s) : "زمان نامحدود") : (s.status==="suspended"?"معلق":"پایان اعتبار")}</b><small>${s.end ? dayFormat(s.end, { day: "numeric", month: "long", year: "numeric" }) : ""}</small></span>
  <span class="deskDetails">جزئیات ${icon("chevron-left", 16)}</span></button>`;
          })
          .join("")}</div>`
@@ -1036,6 +1080,8 @@ Views.landing = () => {
     .join("")}</div>
  </div>`;
 };
+// Telegram controls stay out of the way until the owner has set up the bot.
+const botReady = () => !!(subject.bot || subject.telegram);
 const tgLinked = (u) => !!u?.tg,
   tgAlerts = () => (db.notices||[]).filter(n=>!n.seen),
   tgSettings = () => ({ sale: {} }),
@@ -1069,7 +1115,7 @@ Object.assign(actions, {
         : "";
     show(
       "حساب من",
-      `<div class="pvProfile">${profileHead(subject)}${profileInfo(subject)}${connect}<div class="actions">${btn("tgMe", "تلگرام و اعلان‌ها", "bell")}${btn("logout", "خروج", "log-out", "bare")}</div></div>`,
+      `<div class="pvProfile">${profileHead(subject)}${profileInfo(subject)}${connect}<div class="actions">${botReady() ? btn("tgMe", "تنظیمات تلگرام", "send") : ""}${btn("logout", "خروج", "log-out", "bare")}</div></div>`,
     );
   },
   tgInbox: channel,
@@ -1207,6 +1253,11 @@ const Router = {
           hub: "میز کار",
           pending: "در انتظار تأیید",
           orders: "سفارش‌های من",
+          lessons: "آموزش‌ها",
+          config: "خرید کانفیگ",
+          panel: "خرید پنل",
+          "renew-config": "تمدید کانفیگ",
+          "renew-panel": "تمدید پنل",
         }[v] || "Phoenix Verify") + " | فونیکس وریفای";
     app.innerHTML =
       banner +
@@ -1259,7 +1310,7 @@ window.addEventListener("popstate", () => Router.render());
 
 actions.logout = signOut;
 CanvasEngine.init();
-import("/ui/member.js").then(m=>m.start({db,subject,actions,Views,Router,esc,show,btn,channel,n,kinds,pill,empty,active,dayLeft,serviceStatus})).catch(fail);
+import("/ui/member.js").then(m=>m.start({db,subject,actions,Views,Router,esc,show,btn,channel,n,kinds,pill,empty,active,dayLeft,serviceStatus,statusTag,methods,mono,mini,icon,pvPict,closeToEnd,sizeText,timeText,clock})).catch(fail);
 </script>
 <!-- Third-party notices
 Copyright 2015 The Vazirmatn Project Authors (https://github.com/rastikerdar/vazirmatn)

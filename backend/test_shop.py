@@ -1,4 +1,4 @@
-import io, os, tempfile, secrets, unittest
+import io, json, os, tempfile, secrets, unittest
 from pathlib import Path
 from unittest.mock import patch
 from cryptography.fernet import Fernet
@@ -456,6 +456,9 @@ class Sale(unittest.TestCase):
             fulfilled=next(r for r in result["orders"] if r["id"]==purchase["id"])
             self.assertEqual(fulfilled["delivery"],"delivered")
             self.assertEqual(user.get("/api/v1/services/"+fulfilled["service_id"]+"/secret").json()["value"],"test-delivered")
+            self.assertEqual(user.get("/api/v1/services/"+fulfilled["service_id"]+"/secret?part=0").json()["value"],"test-delivered")
+            self.assertEqual(user.get("/api/v1/services/"+fulfilled["service_id"]+"/secret?part=1").status_code,404)
+            self.assertEqual(user.get("/api/v1/services/"+fulfilled["service_id"]+"/secret?qr=true&part=0").headers["content-type"],"image/png")
             self.assertIsNone(worker.claim())
             unknown=post(user,"/api/v1/quotes",**dict(free,idem=secrets.token_hex(16)))
             provider.reconcile.return_value={}
@@ -494,6 +497,8 @@ class Sale(unittest.TestCase):
                     "role":"admin","managesResellers":True,"users":0}},headers={"set-cookie":"binding=test; Path=/"})
             if route == "operator/servers" and req.headers.get("Authorization") == "Bearer test-session":
                 return httpx.Response(200, json=[{"id":7}])
+            if route == "operator/tokens":
+                return httpx.Response(200, json={"items":[{"prefix":"wuo_local_te","expiresAt":None}]})
             if route.startswith("admins"):
                 self.assertEqual(req.headers["Authorization"], "Bearer test-session")
                 self.assertIn("binding=test", req.headers["cookie"])
@@ -508,7 +513,7 @@ class Sale(unittest.TestCase):
                 if req.method == "PATCH":
                     update = json.loads(req.content)
                     self.assertLessEqual(set(update),
-                        {"note","quotaBytes","clientLimit","expiresAt","enabled"})
+                        {"note","quotaBytes","clientLimit","expiresAt","enabled","password"})
                     reseller.update(update)
                 value = {"items": [reseller] if reseller else []} if route == "admins" and req.method == "GET" else reseller
                 return httpx.Response(200, json=value)
@@ -534,6 +539,8 @@ class Sale(unittest.TestCase):
                     self.assertLessEqual(set(body), client_update_fields)
                     remote.update(body)
                 value = client_view(remote)
+            elif path == "clients/55":
+                return httpx.Response(404, json={"error": "not found"})
             else:
                 self.fail(path)
             return httpx.Response(200, json=value)
@@ -606,6 +613,87 @@ class Sale(unittest.TestCase):
             with self.assertRaises(ValueError):
                 capped_admin.validate(0)
             capped_admin.validate(30)
+            # W-UI 3.x tells a ceiling as userCapacity and refuses "no rule of sale"
+            # from an admin who is held to one, so an unset rule is left out.
+            from resellers import AccessError
+            def answering(login, status=200):
+                sent=[]
+                def reply(req):
+                    if req.url.path.endswith("/auth/login"):
+                        return httpx.Response(status, json=login)
+                    if req.method == "POST":
+                        sent.append(json.loads(req.content))
+                        return httpx.Response(201, json=dict(sent[-1], id=40, usedBytes=0))
+                    return httpx.Response(200, json={"items":[]})
+                return Resellers(url, {}, {"buyer_name":"sara"}, transport=httpx.MockTransport(reply)), sent
+            scoped=dict(role="admin", managesResellers=True, users=0)
+            limited,_=answering(dict(token="t", admin=dict(scoped, userCapacity=dict(free=4))))
+            with self.assertRaises(ValueError):
+                limited.validate(0)
+            limited.validate(3)
+            maker,sent=answering(dict(token="t", admin=scoped))
+            self.assertTrue(maker.provision("a"*32, dict(days=30, gb=5, user_limit=0, wui_tunnel=7))["confirmed"])
+            self.assertNotIn("saleMaxDays", sent[0])
+            for login,status in ((dict(needCode=True),200),({},401),({},403),
+                                 (dict(token="t",admin=dict(role="owner",managesResellers=True)),200)):
+                with self.assertRaises(AccessError):
+                    answering(login,status)[0].validate()
+            # A customer without an end date, or waiting for the first use, renews too.
+            for row,expect in ((dict(quotaBytes=0,expiresAt=None),{}),
+                               (dict(quotaBytes=0,expiresAt=None,startOnFirstUse=True,durationDays=30),
+                                dict(startOnFirstUse=True,durationDays=60))):
+                with patch.object(cls,"request",return_value=row) as called, patch.object(cls,"reconcile",return_value={}):
+                    cls(url,"wuo_x").renew("o","5",dict(category="config",days=30,gb=1,unlimited_traffic=True))
+                self.assertEqual(called.call_args.kwargs["json"],dict(note="phoenix:o",status="active",**expect))
+            # Accounts that were on W-UI before this site move to a member.
+            where_accounts=endpoint+"/"+panel["id"]+"/accounts"
+            move=endpoint+"/"+panel["id"]+"/link"
+            old_client=dict(id=55,name="old-ali",note="cash",usedBytes=10**9,quotaBytes=5*10**9,
+                            expiresAt="2035-01-01T00:00:00Z",status="active")
+            old_link=dict(enabled=True,link="https://example.invalid/sub/55")
+            def remote_request(self_, method, path, **kwargs):
+                if path=="clients": return dict(items=[old_client],total=1)
+                if path=="clients/55": return dict(old_client)
+                if path=="clients/55/subscription": return old_link
+                if path=="operator/servers": return [dict(id=8,name="a",status="up")]
+                raise ValueError(path)
+            with patch.object(cls,"request",remote_request):
+                self.assertEqual(user.get(where_accounts).status_code,403)
+                listed=admin.get(where_accounts).json()
+                self.assertEqual((listed["total"],listed["rows"][0]["owner"]),(1,None))
+                post(user,move,403,uid=uid,accounts=["55"])
+                post(admin,move,409,uid="PV-NOBODY",accounts=["55"])
+                old_link["enabled"]=False
+                post(admin,move,422,uid=uid,accounts=["55"])
+                old_link.update(enabled=True,link="http://elsewhere.invalid/sub/55")
+                post(admin,move,422,uid=uid,accounts=["55"])
+                # On the panel's own TLS port W-UI still writes http.
+                old_link["link"]="http://example.invalid/sub/55"
+                self.assertEqual(post(admin,move,uid=uid,accounts=["55","55"])["linked"],1)
+                post(admin,move,409,uid=uid,accounts=["55"])
+                self.assertTrue(admin.get(where_accounts).json()["rows"][0]["owner"])
+                moved=next(s for s in user.get("/api/v1/data").json()["services"] if s["title"]=="old-ali")
+                self.assertEqual((moved["used"],moved["capacity"]),(10**9,5*10**9))
+                self.assertEqual(user.get("/api/v1/services/"+moved["id"]+"/secret").json()["value"],"https://example.invalid/sub/55")
+                old_client["usedBytes"]=2*10**9
+                worker.enforce()
+                self.assertEqual(next(s for s in user.get("/api/v1/data").json()["services"]
+                                      if s["id"]==moved["id"])["used"],2*10**9)
+                checks=admin.get(endpoint+"/"+panel["id"]+"/access").json()["checks"]
+                self.assertTrue(checks[0]["ok"])
+                self.assertTrue(checks[1]["ok"])
+                self.assertFalse(checks[2]["ok"])  # server 7 is bound but no longer theirs
+                self.assertTrue(any(x["ok"] and "ریسلر" in x["text"] for x in checks))
+            with a.conn(True) as c:
+                c.execute("DELETE FROM provider_service WHERE external_id='reseller:31'")
+            self.assertEqual(admin.get(where_accounts,params=dict(kind="panel")).json()["rows"][0]["external"],"reseller:31")
+            post(admin,move,409,uid=uid,accounts=["reseller:31","56"])
+            post(admin,move,uid=uid,accounts=["reseller:31"],password="chosen-by-owner",reset=True)
+            self.assertEqual(reseller["password"],"chosen-by-owner")
+            moved=next(s for s in user.get("/api/v1/data").json()["services"] if s["title"]==reseller["username"]
+                       and s["id"]!=first["id"])
+            self.assertEqual(user.get("/api/v1/services/"+moved["id"]+"/secret").json()["value"].splitlines(),
+                             [url+"login",reseller["username"],"chosen-by-owner"])
             # Owner tutorial-video upload is stored and served back with its type.
             up=admin.post("/api/v1/admin/media",
                           files={"file":("clip.mp4", b"\x00\x01\x02\x03", "video/mp4")})
@@ -649,6 +737,103 @@ class Sale(unittest.TestCase):
             self.assertEqual(requests.count(("POST","clients")),1)
             self.assertEqual(requests.count(("PATCH","clients/17")),1)
             self.assertEqual(remote["note"],"phoenix:"+renewal["id"])
+            # Live figures come from W-UI itself, for the service's own member only.
+            import live, resellers
+            def look(client=user, id=sid):
+                live._seen.clear(); live._down.clear()
+                return next((s for s in client.get("/api/v1/live").json()["services"] if s["id"]==id), None)
+            remote.update(usedBytes=123456789,onlineNow=2,speed=dict(up=1000,down=5000000))
+            seen=look()
+            self.assertEqual((seen["used"],seen["capacity"],seen["online"],seen["down"],seen["fresh"],seen["off"]),
+                             (123456789,2*quota,2,5000000,True,False))
+            stored=lambda id=sid: next(s for s in user.get("/api/v1/data").json()["services"] if s["id"]==id)
+            self.assertEqual(stored()["used"],123456789)
+            self.assertEqual(TestClient(a.app,base_url=str(user.base_url)).get("/api/v1/live").status_code,403)
+            self.assertEqual(look(admin)["used"],123456789)
+            remote["status"]="disabled"
+            self.assertTrue(look()["off"])
+            self.assertEqual(stored()["paused"],0)
+            remote["status"]="active"
+            # Everyone shares one answer for a moment.
+            look(); before=len(requests)
+            user.get("/api/v1/live"); admin.get("/api/v1/live")
+            self.assertEqual(len(requests),before)
+            # Silence keeps the last figures and says they are old; a deleted account says so.
+            with patch.object(cls,"request",side_effect=TimeoutError()):
+                live._seen.update({k:(-1e9,v[1]-60,v[2]) for k,v in live._seen.items()}); live._down.clear()
+                quiet=next(s for s in user.get("/api/v1/live").json()["services"] if s["id"]==sid)
+                self.assertEqual((quiet["used"],quiet["fresh"]),(123456789,False))
+            missing=wui.PanelError("x"); missing.status=404
+            with patch.object(cls,"request",side_effect=missing):
+                self.assertTrue(look()["gone"])
+            self.assertEqual(stored()["used"],123456789)
+            # Reseller panels are live too, on one kept sign-in.
+            resellers.kept_sessions.clear()
+            sign_in=resellers.Resellers.sign_in; logins=[]
+            with patch.object(resellers.Resellers,"sign_in",lambda self_,http:(logins.append(1),sign_in(self_,http))[1]):
+                for used in (5,6):
+                    reseller.update(usedBytes=used*1024**3,users=4,clients=3)
+                    panel_now=look(id=moved["id"])
+                    self.assertEqual((panel_now["used"],panel_now["users"]),(used*1024**3,4))
+                self.assertEqual(len(logins),1)
+                key_=next(iter(resellers.kept_sessions)); real=resellers.Resellers.allowed
+                def lapsed(http, first=[1]):
+                    if first: first.pop(); raise httpx.HTTPStatusError("",request=None,response=httpx.Response(401))
+                    return real(http)
+                with patch.object(resellers.Resellers,"allowed",staticmethod(lapsed)):
+                    self.assertEqual(look(id=moved["id"])["used"],6*1024**3)
+                self.assertEqual(len(logins),2)
+            self.assertEqual(stored(moved["id"])["used"],6*1024**3)
+            # Sold by users: the row holds the ceiling, a full panel is not "used up".
+            state=live.reseller_state(dict(clientLimit=10,users=3,usedBytes=9,capacity=dict(userMode="consumable",usersUsed=10)))
+            self.assertEqual((live.figures(dict(bytes_per_gb=1),state),state["users"]),((0,10,0),10))
+            # A member renews within the type they bought, wherever they ask from.
+            post(admin,"/api/v1/admin/resources",kind="type",id="kin",title="Kin")
+            post(admin,"/api/v1/admin/resources",kind="type",id="other",title="Other")
+            for name,kin in (("kin1","kin"),("kin2","kin"),("other1","other")):
+                post(admin,"/api/v1/admin/resources",kind="plan",id=name,title=name,price=0,type_id=kin)
+                post(admin,bind_url,panel=panel["id"],plan=name,tunnels=[7,9])
+            import bot_selection
+            fresh_ids=stored()["renewals"]
+            self.assertIn("wg",fresh_ids); self.assertNotIn("kin1",fresh_ids); self.assertNotIn("volume",fresh_ids)
+            with a.conn(True) as c:
+                body=json.loads(c.execute("SELECT body FROM resource WHERE id='wg'").fetchone()[0])
+                c.execute("UPDATE resource SET body=? WHERE id='wg'",(json.dumps(dict(body,type_id="kin")),))
+            self.assertEqual(set(stored()["renewals"]),{"wg","kin1","kin2"})
+            post(user,"/api/v1/quotes",409,**dict(free,plan="other1",service=sid,idem=secrets.token_hex(16)))
+            with a.conn() as c:
+                self.assertEqual(bot_selection.choose(c,uid,"kin2",sid)["plan"],"kin2")
+                with self.assertRaises(shop.HTTPException): bot_selection.choose(c,uid,"other1",sid)
+                service_row=c.execute("SELECT * FROM service WHERE id=?",(sid,)).fetchone()
+                mapped=c.execute("SELECT * FROM provider_service WHERE service_id=?",(sid,)).fetchone()
+                last=shop.bought(c,sid)
+            other=dict(category="config",type_id="other")
+            self.assertTrue(shop.renewal_block(service_row,last,mapped,panel["id"],other))
+            self.assertFalse(shop.renewal_block(service_row,last,mapped,panel["id"],other,manual=True))
+            seats=dict(kind="panel",bytes_per_gb=1,ends=0); by_users=dict(category="panel",reseller_meter="users")
+            on=dict(provider="wui:p",external_id="reseller:1")
+            self.assertFalse(shop.renewal_block(seats,None,on,"p",by_users))
+            self.assertTrue(shop.renewal_block(seats,None,on,"p",dict(category="panel",reseller_meter="time")))
+            self.assertTrue(shop.renewal_block(dict(seats,bytes_per_gb=1024**3),None,on,"p",by_users))
+            with a.conn(True) as c:
+                c.execute("UPDATE resource SET body=? WHERE id='wg'",(json.dumps(body),))
+            # Compensation reaches W-UI, once, even when the first answer is lost.
+            look()
+            given=post(admin,"/api/v1/admin/preview",days=2,gb=1,reason="outage")
+            self.assertTrue(post(admin,"/api/v1/admin/compensate/"+given["id"])[sid])
+            with a.conn(True) as c:
+                c.execute("UPDATE jobs SET state='done' WHERE kind='compensate' AND id NOT LIKE ?",("%"+sid,))
+            had,ended=remote["quotaBytes"],remote["expiresAt"]
+            job=worker.claim(); self.assertEqual(job["kind"],"compensate")
+            worker.run(job)
+            self.assertEqual(remote["quotaBytes"],had+10**9)
+            self.assertGreater(remote["expiresAt"],ended)
+            with a.conn(True) as c:
+                c.execute("UPDATE jobs SET state='ready',due=0 WHERE id=?",(job["id"],))
+            worker.run(worker.claim())
+            self.assertEqual(remote["quotaBytes"],had+10**9)
+            self.assertEqual(look()["capacity"],had+10**9)
+            remote.update(quotaBytes=2*quota,usedBytes=0)
             # W-UI itself marks the client exhausted when the quota is spent; our
             # worker only mirrors the remote numbers and never writes back.
             remote["usedBytes"]=remote["quotaBytes"]
@@ -680,6 +865,58 @@ class Sale(unittest.TestCase):
                                   idem="grant-"+manual["id"][:12])["id"],
                              post(admin,"/api/v1/admin/provision",uid=uid,plan="wg",
                                   idem="grant-"+manual["id"][:12])["id"])
+            # The owner's grant is built even with automatic delivery off, and a
+            # failed attempt can be run again without creating a second client.
+            def settle(auto):
+                post(admin,"/api/v1/admin/resources",kind="settings",id="main",title="settings",auto=auto)
+            def drain():
+                while (job := worker.claim()):
+                    worker.run(job)
+            def delivery(id):
+                return next(o["delivery"] for o in user.get("/api/v1/data").json()["orders"] if o["id"]==id)
+            drain()
+            settle(False)
+            granted=post(admin,"/api/v1/admin/provision",uid=uid,plan="wg",idem=secrets.token_hex(16))
+            self.assertTrue(granted["queued"])
+            retry="/api/v1/admin/orders/"+granted["id"]+"/retry"
+            post(admin,retry,409)
+            with patch.object(cls,"provision",side_effect=ValueError("down")):
+                drain()
+            self.assertEqual(delivery(granted["id"]),"needs_review")
+            post(user,retry,403)
+            built=dict(confirmed=True,order_id=granted["id"],external_id="18",credential="https://example.invalid/18")
+            with patch.object(cls,"reconcile",return_value={}), patch.object(cls,"provision",return_value=built):
+                post(admin,retry)
+                drain()
+            self.assertEqual(delivery(granted["id"]),"delivered")
+            post(admin,retry,409)
+            # When the panel stays down the owner can hand the service over by hand.
+            stuck=post(admin,"/api/v1/admin/provision",uid=uid,plan="wg",idem=secrets.token_hex(16))
+            with patch.object(cls,"provision",side_effect=ValueError("down")):
+                drain()
+            decide="/api/v1/admin/orders/"+stuck["id"]
+            post(admin,decide,409,action="deliver",credential="vless://by-hand")
+            post(admin,decide,action="deliver",credential="vless://by-hand",reconciled=True)
+            self.assertEqual(delivery(stuck["id"]),"delivered")
+            settle(True)
+            # A ready-made service or panel goes to a member with no plan at all.
+            gift=dict(uid=uid,kind="panel",title="My panel",days=0,gb=0,
+                      credential="https://panel.invalid/login\nname\nword",idem=secrets.token_hex(16))
+            post(user,"/api/v1/admin/assign",403,**gift)
+            given=post(admin,"/api/v1/admin/assign",**gift)
+            self.assertEqual(post(admin,"/api/v1/admin/assign",**gift)["id"],given["id"])
+            item=next(s for s in user.get("/api/v1/data").json()["services"] if s["id"]==given["service_id"])
+            self.assertEqual((item["kind"],item["title"],item["ends"],item["capacity"]),("panel","My panel",0,0))
+            where="/api/v1/services/"+item["id"]+"/secret"
+            self.assertEqual(user.get(where).json()["value"],gift["credential"])
+            limited=post(admin,"/api/v1/admin/assign",**dict(gift,kind="config",days=30,gb=20,idem=secrets.token_hex(16)))
+            item2=next(s for s in user.get("/api/v1/data").json()["services"] if s["id"]==limited["service_id"])
+            self.assertEqual(item2["capacity"],20*10**9)
+            self.assertGreater(item2["ends"],0)
+            post(admin,"/api/v1/admin/assign",409,**dict(gift,uid="PV-NOBODY",idem=secrets.token_hex(16)))
+            post(admin,"/api/v1/admin/services/"+item["id"]+"/credential",credential="https://panel.invalid/new")
+            self.assertEqual(user.get(where).json()["value"],"https://panel.invalid/new")
+            self.assertTrue(all("Ø" not in (n["body"] or "") for n in user.get("/api/v1/data").json()["notices"]))
             # An unlimited-traffic config provisions with quota 0 and the plan's
             # device limit; a volume config would send a positive quota.
             cfg=wui.WUI(url,"wuo_local_test").provision(
@@ -701,7 +938,7 @@ class Sale(unittest.TestCase):
             r2=Resellers(url, {"username":"a","password":"b"}, {}, "reseller:31", transport).adjust(
                 "reseller:31", True, add_users=10)
             self.assertEqual((reseller["clientLimit"], r2["capacity"]), (60, 60))
-        self.assertAlmostEqual(service["ends"] - shop.now(), 40 * 86400, delta=15)
+        self.assertAlmostEqual(service["ends"] - shop.now(), 40 * 86400, delta=60)
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@ def configured(kind):
 def adapter(kind, name):
     entries = list(entry_points(group="phoenix_verify." + kind, name=name))
     if len(entries) != 1:
-        raise RuntimeError("Ø§ØªØµØ§Ù„ ØªÙ†Ø¸ÛŒÙ… Ù†Ø´Ø¯Ù‡ Ø§Ø³Øª.")
+        raise RuntimeError("اتصال تنظیم نشده است.")
     return entries[0].load()()
 
 
@@ -95,11 +95,16 @@ def payment(job):
             return "review"
         c.execute("UPDATE sale SET state='approved',paid=? WHERE id=?", (now(), id))
         audit(c, None, "approve", id)
-        notify(c, r["uid"], "Ù¾Ø±Ø¯Ø§Ø®Øª Ù¾Ø³ Ø§Ø² ØªØ·Ø¨ÛŒÙ‚ ØªØ±Ø§Ú©Ù†Ø´ ØªØ£ÛŒÛŒØ¯ Ø´Ø¯.")
+        notify(c, r["uid"], "پرداخت پس از تطبیق تراکنش تأیید شد.")
         from stock import allocate
 
         allocate(c, id)
     return "done"
+
+
+def automatic(c, sale):
+    """An owner's own grant is delivered even while automatic sales delivery is off."""
+    return bool(settings(c).get("auto") or json.loads(sale["snapshot"]).get("granted_by"))
 
 
 def fulfill(job):
@@ -114,7 +119,7 @@ def fulfill(job):
         ):
             return "cancelled"
         plan = json.loads(r["snapshot"])["plan"]
-        if name != provider_name(plan) or not settings(c).get("auto"):
+        if name != provider_name(plan) or not automatic(c, r):
             return "review"
         uid = r["uid"]
         if not c.execute(
@@ -132,6 +137,8 @@ def fulfill(job):
                 return "review"
             external = mapped[0]
         recovery = r["delivery"] != "pending"
+        # Only an owner's retry reaches here with needs_review.
+        retry = r["delivery"] == "needs_review"
         c.execute("UPDATE sale SET delivery='processing' WHERE id=?", (id,))
     try:
         if name.startswith("wui:"):
@@ -147,9 +154,10 @@ def fulfill(job):
             client.external = external
         else:
             client = adapter("provider", name)
-        if recovery:
-            result = client.reconcile(id)
-        else:
+        result = client.reconcile(id) if recovery else None
+        # W-UI marks every change with the order id, so an empty answer means
+        # the earlier attempt never landed and it is safe to run it again.
+        if not recovery or (retry and name.startswith("wui:") and result == {}):
             try:
                 result = (
                     client.renew(id, external, plan)
@@ -183,7 +191,7 @@ def fulfill(job):
                 or r["delivery"] != "processing"
             ):
                 return "review"
-            check(provider_name(plan) == name and settings(c).get("auto"))
+            check(provider_name(plan) == name and automatic(c, r))
             sid = deliver(c, r, result.get("credential", ""))
             if remote.startswith("reseller:") and name.startswith("wui:"):
                 c.execute("UPDATE service SET capacity=?,used=?,ends=? WHERE id=?",
@@ -194,7 +202,7 @@ def fulfill(job):
                 c.execute(
                     "INSERT INTO provider_service VALUES(?,?,?)", (sid, name, remote)
                 )
-            notify(c, uid, "Ø³Ø±ÙˆÛŒØ³ Ù¾Ø³ Ø§Ø² ØªØ£ÛŒÛŒØ¯ ØªØ£Ù…ÛŒÙ†â€ŒÚ©Ù†Ù†Ø¯Ù‡ ØªØ­ÙˆÛŒÙ„ Ø´Ø¯.")
+            notify(c, uid, "سرویس پس از تأیید تأمین‌کننده تحویل شد.")
             audit(c, None, "deliver", id)
         return "done"
     except Exception:

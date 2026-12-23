@@ -101,37 +101,18 @@ def scan():
 
 
 def enforce():
-    """Sync remote W-UI usage and quota into local services.
+    """Mirror W-UI's own figures into local services.
 
     W-UI enforces expiry and quota itself (a client turns 'expired' or
-    'exhausted' and stops serving), so this only mirrors the remote numbers
-    into the local record; it never writes back to the panel.
+    'exhausted' and stops serving), so this never writes back to the panel.
     """
-    with conn() as c:
-        rows = list(
-            c.execute(
-                """SELECT ps.provider,ps.external_id FROM provider_service ps
-                JOIN service s ON s.id=ps.service_id
-                WHERE s.archived=0 AND ps.provider LIKE 'wui:%'
-                AND ps.external_id NOT LIKE 'reseller:%'"""
-            )
-        )
-    from wui import client_for
+    import live
 
-    for row in rows:
-        panel = row["provider"].split("wui:", 1)[1]
-        external = row["external_id"]
-        try:
-            with conn() as c:
-                client = client_for(c, panel)
-            state = client.status(external)
-        except Exception:
-            continue
-        with conn(True) as c:
-            c.execute(
-                "UPDATE service SET used=?,capacity=?,ends=? WHERE id=(SELECT service_id FROM provider_service WHERE provider=? AND external_id=?) AND archived=0",
-                (state["used"], state["capacity"], state["ends"], row["provider"], external),
-            )
+    try:
+        live.sync()
+    except Exception:
+        # The next round tries again; jobs and alerts must not wait for W-UI.
+        pass
 
 
 def claim():
@@ -217,6 +198,10 @@ def run(job):
                     )
                 except Exception:
                     state = "review"
+        elif job["kind"] == "compensate":
+            import compensate
+
+            state = compensate.carry(job)
         elif job["kind"] == "webhook":
             import webhooks
 

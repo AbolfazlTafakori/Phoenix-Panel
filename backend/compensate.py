@@ -1,4 +1,6 @@
 import json
+from datetime import datetime, timedelta, timezone
+
 from fastapi import Request
 from pydantic import Field
 from shop import router, actor, Input, check, now, key, audit, lock, notify
@@ -19,7 +21,7 @@ def preview(d: Adjustment, request: Request):
         rows = list(
             c.execute(
                 """SELECT s.id,s.uid FROM service s JOIN member m ON m.id=s.uid
-            WHERE s.paused=0 AND m.status='approved' AND (s.ends=0 OR s.ends>?) AND s.capacity>s.used ORDER BY s.id""",
+            WHERE s.paused=0 AND m.status='approved' AND (s.ends=0 OR s.ends>?) AND (s.capacity=0 OR s.capacity>s.used) ORDER BY s.id""",
                 (now(),),
             )
         )
@@ -46,9 +48,12 @@ def apply(id: str, request: Request):
         payload = json.loads(item["payload"])
         result = {}
         for s in payload["rows"]:
+            # 0 is "no end" and "no quota"; a panel sold by users has no traffic to add.
             changed = c.execute(
-                """UPDATE service SET ends=CASE WHEN ends=0 THEN 0 ELSE ends+? END,capacity=capacity+?*bytes_per_gb WHERE id=? AND uid=? AND paused=0
-                AND (ends=0 OR ends>?) AND capacity>used AND uid IN (SELECT id FROM member WHERE status='approved')""",
+                """UPDATE service SET ends=CASE WHEN ends=0 THEN 0 ELSE ends+? END,
+                capacity=CASE WHEN capacity=0 OR bytes_per_gb=1 THEN capacity ELSE capacity+?*bytes_per_gb END
+                WHERE id=? AND uid=? AND paused=0
+                AND (ends=0 OR ends>?) AND (capacity=0 OR capacity>used) AND uid IN (SELECT id FROM member WHERE status='approved')""",
                 (
                     payload["days"] * 86400,
                     payload["gb"],
@@ -59,6 +64,12 @@ def apply(id: str, request: Request):
             ).rowcount
             result[s["id"]] = bool(changed)
             if changed:
+                if c.execute("SELECT 1 FROM provider_service WHERE service_id=? AND provider LIKE 'wui:%'",
+                             (s["id"],)).fetchone():
+                    # W-UI is what cuts a service off, so it has to learn of this too.
+                    c.execute("INSERT INTO jobs(id,kind,body,due) VALUES(?,?,?,?)",
+                              ("compensate/" + id + "/" + s["id"], "compensate",
+                               json.dumps(dict(service=s["id"], days=payload["days"], gb=payload["gb"])), now()))
                 notify(c, s["uid"], "جبران سرویس ثبت شد. " + payload["reason"])
         c.execute(
             "UPDATE compensation SET result=? WHERE id=?", (json.dumps(result), id)
@@ -105,3 +116,53 @@ def transfer(id: str, d: Transfer, request: Request):
         )
         audit(c, uid, "transfer", id)
         return {"ok": True}
+
+
+def raised(row, days, size):
+    """The W-UI fields that give this account more; what has no limit stays so."""
+    body = {}
+    if size and row.get("quotaBytes"):
+        body["quotaBytes"] = int(row["quotaBytes"]) + size
+    if days and row.get("expiresAt"):
+        end = datetime.fromisoformat(row["expiresAt"].replace("Z", "+00:00"))
+        body["expiresAt"] = (max(datetime.now(timezone.utc), end) + timedelta(days=days)).isoformat()
+    elif days and row.get("startOnFirstUse"):
+        body.update(startOnFirstUse=True, durationDays=int(row.get("durationDays") or 0) + days)
+    if body and row.get("status") in ("expired", "exhausted"):
+        body["status"] = "active"
+    return body
+
+
+def carry(job):
+    """Put one service's compensation on W-UI. The figures to reach are kept with the
+    job before they are sent, so a second attempt cannot add them twice."""
+    from resellers import Resellers
+    from wui import client_for
+
+    d = json.loads(job["body"])
+    with conn() as c:
+        row = c.execute("""SELECT p.provider,p.external_id,s.bytes_per_gb FROM service s
+            JOIN provider_service p ON p.service_id=s.id WHERE s.id=? AND s.archived=0""",
+            (d["service"],)).fetchone()
+        if not row:
+            return "cancelled"
+        client = client_for(c, row["provider"].removeprefix("wui:"))
+    external = row["external_id"]
+
+    def send(ask):
+        if "target" not in d:
+            size = 0 if row["bytes_per_gb"] == 1 else d["gb"] * row["bytes_per_gb"]
+            d["target"] = raised(ask("GET"), d["days"], size)
+            with conn(True) as c:
+                if not c.execute("UPDATE jobs SET body=? WHERE id=? AND lease=?",
+                                 (json.dumps(d), job["id"], job["lease"])).rowcount:
+                    return "review"
+        if d["target"]:
+            ask("PATCH", json=d["target"])
+        return "done"
+
+    if external.startswith("reseller:"):
+        remote = Resellers(client.base.removesuffix("/api/"), client.admin, {}, external, client.transport)
+        with remote.session() as (http, _):
+            return send(lambda method, **kw: http.request(method, remote.path(), **kw).raise_for_status().json())
+    return send(lambda method, **kw: client.request(method, "clients/" + str(int(external)), **kw))

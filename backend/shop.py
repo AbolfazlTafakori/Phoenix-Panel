@@ -211,6 +211,21 @@ class Grant(Input):
     idem: str = Field(min_length=12, max_length=100)
 
 
+class Assign(Input):
+    """A service or reseller panel the owner made elsewhere and hands to a member."""
+    uid: str
+    kind: Literal["config", "panel"]
+    title: str = Field(min_length=1, max_length=150)
+    days: int = Field(default=0, ge=0, le=3650)
+    gb: int = Field(default=0, ge=0, le=10**6)
+    credential: str = Field(min_length=1, max_length=1800)
+    idem: str = Field(min_length=12, max_length=100)
+
+
+class Credential(Input):
+    credential: str = Field(min_length=1, max_length=1800)
+
+
 class Edit(Input):
     label: str = Field(max_length=80)
     mute: bool
@@ -373,7 +388,48 @@ def extra():
     return secrets.randbelow(999) + 1
 
 
-def prepare_plan(c, uid, plan, service=None):
+def bought(c, service_id):
+    """The plan a service was last bought or renewed with; None when it came without one."""
+    row = c.execute(
+        """SELECT snapshot FROM sale WHERE service_id=? AND state='approved' AND delivery='delivered'
+        ORDER BY created DESC,paid DESC LIMIT 1""", (service_id,)).fetchone()
+    plan = json.loads(row[0])["plan"] if row else {}
+    if not plan or plan["id"] == "manual":
+        return None
+    # The owner may have moved the plan to another type since.
+    current = c.execute("SELECT body FROM resource WHERE kind='plan' AND id=?", (plan["id"],)).fetchone()
+    return dict(plan, type_id=(json.loads(current[0]) if current else plan).get("type_id", ""))
+
+
+def renewal_block(s, last, mapping, panel, plan, manual=False):
+    """Why this plan cannot renew this service, or "". `last` is what bought() gave,
+    `mapping` where the service lives and `panel` the W-UI panel the plan sells from."""
+    if s["kind"] != plan["category"]:
+        return "سرویس سازگار نیست."
+    if last and not manual and last["type_id"] != plan.get("type_id", ""):
+        return "این سرویس فقط با پلن‌های همان نوعی که خریده‌اید تمدید می‌شود."
+    if panel or (mapping and mapping["provider"].startswith("wui:")):
+        if not (panel and mapping and mapping["provider"] == "wui:" + panel):
+            return "پلن تمدید باید از همان پنل سرویس باشد."
+        if plan["category"] == "config":
+            # Mixing the two would cut off an unlimited service, or sell
+            # "unlimited" to one that keeps its old quota.
+            endless = s["capacity"] == 0
+            if endless != bool(plan.get("unlimited_traffic")):
+                return ("حجم این سرویس نامحدود است؛ برای تمدید یک پلن نامحدود انتخاب کنید." if endless
+                        else "این سرویس حجمی است؛ برای تمدید یک پلن حجمی انتخاب کنید.")
+        else:
+            if not mapping["external_id"].startswith("reseller:"):
+                return "سرویس قدیمی به مشتری W-UI وصل است؛ پیش از شارژ، اتصال نماینده را بررسی کنید."
+            # A renewal adds what the plan is sold by, so it must be what the panel is sold by.
+            meter = ("traffic" if s["bytes_per_gb"] != 1
+                     else (last or {}).get("reseller_meter") or ("time" if s["ends"] else "users"))
+            if plan.get("reseller_meter", "traffic") != meter:
+                return "نوع سهمیهٔ این پلن با پنل شما یکی نیست."
+    return ""
+
+
+def prepare_plan(c, uid, plan, service=None, manual=False):
     """Resolve a plan's W-UI binding and buyer into its snapshot, and validate a
     renewal target. Shared by customer quotes and owner-side manual grants."""
     binding = c.execute(
@@ -393,18 +449,16 @@ def prepare_plan(c, uid, plan, service=None):
             plan.update(wui_reseller=True)
         tunnels = json.loads(binding["tunnels"]) if binding["tunnels"] else [binding["tunnel"]]
         plan.update(wui_panel=binding["panel"], wui_tunnel=binding["tunnel"], wui_tunnels=tunnels)
-        check(settings(c).get("auto"), "تحویل خودکار این پلن فعال نیست.")
+        check(manual or settings(c).get("auto"), "تحویل خودکار این پلن فعال نیست.")
     if service:
-        compatible(c, uid, service, plan)
+        service_row = compatible(c, uid, service, plan)
         previous_panel = c.execute(
             "SELECT provider,external_id FROM provider_service WHERE service_id=?",
             (service,)).fetchone()
-        if binding or (previous_panel and previous_panel[0].startswith("wui:")):
-            check(binding and previous_panel and previous_panel[0] == "wui:" + binding["panel"],
-                  "پلن تمدید باید از همان پنل سرویس باشد.")
-            if plan.get("wui_reseller"):
-                check(previous_panel["external_id"].startswith("reseller:"),
-                      "سرویس قدیمی به مشتری W-UI وصل است؛ پیش از شارژ، اتصال نماینده را بررسی کنید.")
+        blocked = renewal_block(service_row, bought(c, service), previous_panel,
+                                binding["panel"] if binding else None, plan, manual)
+        check(not blocked, blocked)
+        if binding:
             check(not c.execute(
                 "SELECT 1 FROM sale WHERE requested=? AND (state IN ('quoted','pending_review') OR (state='approved' AND delivery!='delivered'))",
                 (service,)).fetchone(), "درخواست تمدید قبلی هنوز نهایی نشده است.")
@@ -540,7 +594,7 @@ def grant(d: Grant, request: Request):
             "کاربر تأییدشده یافت نشد.",
         )
         plan = resource(c, "plan", d.plan)
-        prepare_plan(c, d.uid, plan, d.service)
+        prepare_plan(c, d.uid, plan, d.service, manual=True)
         snap = {"plan": plan, "discount": 0, "base": 0, "granted_by": admin}
         id = key()
         row = c.execute(
@@ -553,11 +607,95 @@ def grant(d: Grant, request: Request):
         ).fetchone()
         from stock import allocate
 
-        if allocate(c, id):
-            row = c.execute("SELECT * FROM sale WHERE id=?", (id,)).fetchone()
-        notify(c, d.uid, "یک سرویس توسط مدیر برای شما ساخته شد و در حال تحویل است.")
+        # A renewal of a service that lives on no provider needs nobody else.
+        if not allocate(c, id) and d.service and not plan.get("wui_panel") and not c.execute(
+            "SELECT 1 FROM provider_service WHERE service_id=?", (d.service,)
+        ).fetchone():
+            deliver(c, row, "")
+        row = c.execute("SELECT * FROM sale WHERE id=?", (id,)).fetchone()
+        notify(c, d.uid, "سرویس شما توسط مدیر تمدید شد." if d.service and row["delivery"] == "delivered"
+               else "یک سرویس توسط مدیر به شما اختصاص داده شد."
+               + ("" if row["delivery"] == "delivered" else " پس از آماده‌شدن خبرتان می‌کنیم."))
         audit(c, admin, "grant", id)
-        return output(row)
+        # queued: a provider job is on its way; otherwise the owner must deliver it.
+        return dict(output(row), queued=bool(c.execute(
+            "SELECT 1 FROM jobs WHERE id=?", ("provider/" + id,)).fetchone()))
+
+
+@router.post("/admin/assign")
+def assign(d: Assign, request: Request):
+    """Hand a member a ready-made service or panel, with no plan, stock or W-UI."""
+    with conn(True) as c:
+        admin = actor(c, request, True, True)
+        fingerprint = hashlib.sha256(d.model_dump_json().encode()).hexdigest()
+        previous = c.execute(
+            "SELECT * FROM sale WHERE uid=? AND idem=?", (d.uid, d.idem)
+        ).fetchone()
+        if previous:
+            check(previous["request_hash"] == fingerprint)
+            return output(previous)
+        check(
+            c.execute(
+                "SELECT 1 FROM member WHERE id=? AND status='approved' AND role='user'",
+                (d.uid,),
+            ).fetchone(),
+            "کاربر تأییدشده یافت نشد.",
+        )
+        plan = Resource(
+            kind="plan", id="manual", title=d.title.strip() or d.title, category=d.kind,
+            days=d.days, gb=d.gb or 1, unlimited_traffic=not d.gb,
+        ).model_dump()
+        id = key()
+        row = c.execute(
+            """INSERT INTO sale(id,uid,snapshot,amount,expires,method,state,created,paid,request_hash,idem,unique_price)
+            VALUES(?,?,?,0,?,'wallet','approved',?,?,?,?,0) RETURNING *""",
+            (id, d.uid, json.dumps({"plan": plan, "discount": 0, "base": 0, "granted_by": admin}),
+             now(), now(), now(), fingerprint, d.idem),
+        ).fetchone()
+        deliver(c, row, d.credential)
+        notify(c, d.uid, "پنل «" + d.title + "» به شما اختصاص داده شد." if d.kind == "panel"
+               else "سرویس «" + d.title + "» به شما اختصاص داده شد.")
+        audit(c, admin, "grant", id)
+        return output(c.execute("SELECT * FROM sale WHERE id=?", (id,)).fetchone())
+
+
+@router.post("/admin/services/{id}/credential")
+def recredential(id: str, d: Credential, request: Request):
+    with conn(True) as c:
+        admin = actor(c, request, True, True)
+        check(d.credential.strip() and len(d.credential.encode()) <= 1800)
+        row = c.execute(
+            "UPDATE service SET credential=? WHERE id=? AND archived=0 RETURNING uid,title",
+            (cipher().encrypt(d.credential.encode()).decode(), id),
+        ).fetchone()
+        check(row, "سرویس یافت نشد.", 404)
+        notify(c, row["uid"], "اطلاعات اتصال سرویس «" + row["title"] + "» به‌روز شد.")
+        audit(c, admin, "service", id)
+        return {"ok": True}
+
+
+@router.post("/admin/orders/{id}/retry")
+def retry(id: str, request: Request):
+    """Run a delivery again after the provider failed or was unreachable."""
+    with conn(True) as c:
+        admin = actor(c, request, True, True)
+        r = c.execute("SELECT * FROM sale WHERE id=?" + lock, (id,)).fetchone()
+        check(r and r["state"] == "approved" and r["delivery"] != "delivered")
+        from integrations import automatic
+        from stock import allocate
+
+        check(automatic(c, r), "تحویل خودکار خاموش است؛ آن را در اتوماسیون روشن کنید.")
+        job = c.execute("SELECT state FROM jobs WHERE id=?" + lock, ("provider/" + id,)).fetchone()
+        if job:
+            check(job["state"] not in ("ready", "running"), "این سفارش همین حالا در صف ساخت است.")
+            c.execute("UPDATE jobs SET state='ready',attempts=0,due=?,lease=NULL WHERE id=?",
+                      (now(), "provider/" + id))
+            if r["delivery"] == "processing":
+                c.execute("UPDATE sale SET delivery='needs_review' WHERE id=?", (id,))
+        else:
+            check(allocate(c, id), "این پلن به پنل یا موجودی وصل نیست؛ دستی تحویل دهید.")
+        audit(c, admin, "retry", id)
+        return {"ok": True}
 
 
 def image_bytes(file):
@@ -722,7 +860,9 @@ def decide(id: str, d: Decision, request: Request):
                 s = service(c, uid, r["service_id"], True)
                 check(
                     grant
-                    and grant["after_end"] == s["ends"]
+                    # W-UI stamps the end itself, moments apart from ours.
+                    and bool(grant["after_end"]) == bool(s["ends"])
+                    and abs(grant["after_end"] - s["ends"]) <= 3600
                     and grant["after_capacity"] == s["capacity"]
                     and not s["archived"],
                     "تغییر سهمیه پس از خرید نیازمند تطبیق دستی است.",
@@ -751,9 +891,14 @@ def decide(id: str, d: Decision, request: Request):
             )
             message = "تأیید پرداخت لغو شد."
         else:
-            check(r["state"] == "approved" and r["delivery"] == "pending")
-            check(not json.loads(r["snapshot"])["plan"].get("wui_panel"),
+            check(r["state"] == "approved" and r["delivery"] in ("pending", "needs_review"))
+            # A renewal must reach W-UI, or the next sync would undo it.
+            wui = json.loads(r["snapshot"])["plan"].get("wui_panel")
+            check(not wui or (d.reconciled and not r["requested"]),
                   "این سفارش باید با تأیید W-UI تحویل شود.")
+            if wui:
+                check(not c.execute("SELECT 1 FROM jobs WHERE id=? AND state='running'",
+                                    ("provider/" + id,)).fetchone(), "پنل همین حالا در حال ساخت این سرویس است.")
             deliver(c, r, d.credential)
             message = "سرویس تحویل شد."
         audit(c, admin, d.action, id)
@@ -783,8 +928,9 @@ def deliver(c, r, credential):
         s = compatible(c, uid, sid, plan)
         c.execute(
             "UPDATE service SET ends=?,capacity=capacity+?,paused=0 WHERE id=?",
-            (s["ends"] if plan["category"] == "panel" else max(now(), s["ends"]) + days,
-             0 if unlimited else plan["gb"] * s["bytes_per_gb"], sid),
+            # 0 is "no end" and "no quota"; a renewal leaves both as they are.
+            (s["ends"] if plan["category"] == "panel" or not s["ends"] else max(now(), s["ends"]) + days,
+             0 if unlimited or not s["capacity"] else plan["gb"] * s["bytes_per_gb"], sid),
         )
     else:
         check(
@@ -844,11 +990,16 @@ def payment_qr(id: str, request: Request):
 
 
 @router.get("/services/{id}/secret")
-def secret(id: str, request: Request, qr: bool = False):
+def secret(id: str, request: Request, qr: bool = False, part: int | None = None):
     with conn() as c:
         s = service(c, actor(c, request), id)
         check(not s["paused"] and (s["ends"] == 0 or s["ends"] > now()) and (s["capacity"] == 0 or s["used"] < s["capacity"]))
         value = cipher().decrypt(s["credential"].encode()).decode()
+    if part is not None:
+        # One link of a delivery that holds several, one per line.
+        links = [x.strip() for x in value.split("\n") if x.strip()]
+        check(0 <= part < len(links), status=404)
+        value = links[part]
     if qr:
         buf = io.BytesIO()
         qrcode.make(value).save(buf, format="PNG")
@@ -904,6 +1055,9 @@ def manage(id: str, d: Manage, request: Request):
                                        add_days=d.days, paused=d.paused)
         except Exception:
             check(False, "اعمال تغییر روی پنل W-UI موفق نبود.", 502)
+        import live
+
+        live.forget(mapping["provider"], external)
         with conn(True) as c:
             admin = actor(c, request, True, True)
             c.execute(
@@ -981,6 +1135,18 @@ def data(request: Request):
                 args,
             )
         )
+        if not admin:
+            panels = {r["plan"]: r["panel"] for r in c.execute("SELECT plan,panel FROM wui_plan")}
+            for s in services:
+                last = bought(c, s["id"])
+                mapping = c.execute(
+                    "SELECT provider,external_id FROM provider_service WHERE service_id=?", (s["id"],)
+                ).fetchone()
+                # What this service may be renewed with, and nothing else.
+                s["renewals"] = [
+                    p["id"] for p in products
+                    if p["kind"] == "plan" and not renewal_block(s, last, mapping, panels.get(p["id"]), p)
+                ]
         open_quotes = (
             []
             if admin

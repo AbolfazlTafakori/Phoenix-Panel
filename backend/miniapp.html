@@ -18,6 +18,7 @@ img{width:84px;height:84px;border-radius:50%;animation:p 1.4s ease-in-out infini
   // Only a real Telegram window: a link with somebody else's data must not sign a browser in as them.
   const inside = window.TelegramWebviewProxy || (window.external && "notify" in window.external) || parent !== window;
   const ask = new URLSearchParams(location.search), page = ask.get("page") || "", token = ask.get("selection");
+  const desk = ask.get("desk") === "1", hash = /^[a-z]{1,20}$/.test(page) ? page : "";
   const next = "/" + (token ? "?selection=" + encodeURIComponent(token) : "") + (/^[a-z]{1,20}$/.test(page) ? "#" + page : "");
   if (!data || !inside) return say('این صفحه از داخل ربات تلگرام باز می‌شود.<br><a href="/">ورود از سایت</a>');
   sessionStorage.setItem("pvTelegram", data);
@@ -26,11 +27,12 @@ img{width:84px;height:84px;border-radius:50%;animation:p 1.4s ease-in-out infini
     const r = await fetch("/account/telegram", {
       method: "POST",
       headers: { "X-PV": "1", "Content-Type": "application/json" },
-      body: JSON.stringify({ data, framed: parent !== window }),
+      body: JSON.stringify({ data, framed: parent !== window, desk }),
     });
     const answer = await r.json().catch(() => ({}));
     if (!r.ok) return say((answer.detail === undefined ? "ورود ممکن نشد." : "پنجره را ببندید و دوباره از ربات باز کنید.") + '<br><a href="/">ورود با نام کاربری</a>');
-    location.replace(next);
+    // The owner's panel asks for its password when there is no session of theirs.
+    location.replace(desk && answer.owner && !answer.signed ? "/?desk=" + (hash || "admin") : next);
   } catch {
     say('ارتباط برقرار نشد.<br><a href="">تلاش دوباره</a>');
   }

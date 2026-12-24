@@ -1,6 +1,6 @@
 """Private membership and Telegram gate. No static file mount, debug or public docs."""
 
-import base64
+import base64, collections
 import hashlib
 import hmac
 import os
@@ -66,7 +66,7 @@ def derive(password, salt):
     ).hex()
 
 
-import shop, bots, bot_selection, salesbot, adminbot
+import words, shop, bots, bot_selection, salesbot, adminbot, care, club, clubbot, growth
 from database import conn
 from sqlalchemy.exc import IntegrityError
 from argon2 import PasswordHasher
@@ -184,6 +184,7 @@ class Signup(Credentials):
     fullName: str = Field(min_length=3, max_length=80)
     phone: str = Field(default="", max_length=24)
     handle: str = Field(default="", max_length=33)
+    ref: str = Field(default="", max_length=40)
 
 
 class Decision(BaseModel):
@@ -271,26 +272,32 @@ def current(c, req, access="approved"):
     return u
 
 
-def enter(c, req, response, uid, framed=False):
+def enter(c, req, response, uid, framed=False, keep=False):
     key = secrets.token_urlsafe(32)
-    c.execute("DELETE FROM session WHERE key=? OR expires<=?", (sid(req), now()))
+    c.execute("DELETE FROM session WHERE (key=? AND ?=0) OR expires<=?", (sid(req), int(keep), now()))
     c.execute("INSERT INTO session VALUES(?,?,?)", (digest(key), uid, now() + ttl))
     if c.execute(
         "SELECT id FROM member WHERE id=? AND role='admin'", (uid,)
     ).fetchone():
         c.execute("INSERT INTO owner_check VALUES(?,?)", (digest(key), now()))
-    # In Telegram's web client the site is a frame, where a strict cookie is never sent.
-    # Partitioned keeps that one inside Telegram; POSTs are held to our own origin anyway.
-    framed = SECURE and (framed or req.cookies.get(FRAME) == "1")
-    response.set_cookie(
-        COOKIE, key, secure=SECURE, httponly=True, samesite="none" if framed else "strict", max_age=ttl
-    )
-    if framed:
-        partition(response)
+    remember(req, response, COOKIE, key, framed)
     return {"ok": True}
 
 
 FRAME = "__Host-pvframe"
+# The owner's own session, set aside while they look at the site as a customer.
+DESK = "__Host-pvdesk" if SECURE else "pv_desk"
+
+
+def remember(req, response, name, key, framed=False):
+    # In Telegram's web client the site is a frame, where a strict cookie is never sent.
+    # Partitioned keeps that one inside Telegram; POSTs are held to our own origin anyway.
+    framed = SECURE and (framed or req.cookies.get(FRAME) == "1")
+    response.set_cookie(
+        name, key, secure=SECURE, httponly=True, samesite="none" if framed else "strict", max_age=ttl if key else 0
+    )
+    if framed:
+        partition(response)
 
 
 def partition(response):
@@ -318,7 +325,12 @@ def register(d: Signup, request: Request, response: Response):
         with conn(True) as c:
             shop.check(shop.settings(c).get("registration", True), "ثبت‌نام متوقف است.")
             uid = create(c, d, salt, hashed)
-            shop.tell_owner(c, f"👤 درخواست عضویت تازه: {d.fullName.strip()} ({d.username.lower()})", ("👤 بررسی درخواست", "m", uid))
+            inviter = d.ref and next((r["id"] for r in c.execute(
+                "SELECT id FROM member WHERE role='user' AND status='approved'") if salesbot.short(r["id"]) == d.ref), None)
+            if inviter:
+                c.execute("UPDATE member SET inviter=? WHERE id=?", (inviter, uid))
+                shop.notify(c, inviter, "🎉 زیرمجموعهٔ تازه\n\nیک نفر با لینک شما ثبت‌نام کرد.")
+            shop.tell_owner(c, f"👤 درخواست عضویت تازه\n\n👤 نام: {d.fullName.strip()}\n🔑 نام کاربری: {d.username.lower()}", ("👤 بررسی درخواست", "m", uid), room="join")
             return enter(c, request, response, uid)
     except IntegrityError:
         raise HTTPException(409, "امکان ثبت با این مشخصات وجود ندارد.")
@@ -401,8 +413,10 @@ def change_password(d: Password, request: Request, response: Response):
 @app.post("/account/logout")
 def logout(request: Request, response: Response):
     with conn(True) as c:
-        c.execute("DELETE FROM session WHERE key=?", (sid(request),))
+        c.execute("DELETE FROM session WHERE key IN (?,?)", (sid(request), digest(request.cookies.get(DESK, ""))))
     response.delete_cookie(COOKIE, secure=SECURE, httponly=True, samesite="strict")
+    if request.cookies.get(DESK):
+        response.delete_cookie(DESK, secure=SECURE, httponly=True, samesite="strict")
     return {"ok": True}
 
 
@@ -415,14 +429,13 @@ def decide(d: Decision, request: Request):
 
 
 def linked(c, u):
-    BOT, _, OWNER = bots.sales(c)
+    BOT = bots.sales(c)[0]
     return bool(
         BOT
         and u
         and u["status"] == "approved"
         and u["role"] == "user"
         and u["peer"]
-        and u["peer"] != OWNER
         and u["bot"] == BOT
     )
 
@@ -529,6 +542,7 @@ class Opened(BaseModel):
     model_config = ConfigDict(extra="forbid")
     data: str = Field(max_length=6000)
     framed: bool = False
+    desk: bool = False
 
 
 @app.get("/app")
@@ -546,13 +560,39 @@ def telegram_login(d: Opened, request: Request, response: Response):
     account alone must not open the management panel."""
     with conn(True) as c:
         peer = opened_by(c, d.data)
-        member = permitted_peer(c, peer)
-        if member:
-            enter(c, request, response, member["id"], d.framed)
+        owner = peer == bots.sales(c)[2]
+        if owner:
+            member = owner_opens(c, request, response, d)
+        else:
+            member = permitted_peer(c, peer)
+            if member:
+                enter(c, request, response, member["id"], d.framed)
     if d.framed and SECURE:
         response.set_cookie(FRAME, "1", secure=True, httponly=True, samesite="none", max_age=86400)
         partition(response)
-    return {"signed": bool(member)}
+    return {"signed": bool(member), "owner": owner}
+
+
+def owner_opens(c, request, response, d):
+    """From the owner's menu only the panel opens, never a customer's page: with the session
+    they have, or else at its password. From the customers' menu, their own account opens."""
+    u = current(c, request, "optional")
+    admin = bool(u) and u["role"] == "admin"
+    if d.desk:
+        if admin:
+            return True
+        c.execute("DELETE FROM session WHERE key=?", (sid(request),))
+        aside = request.cookies.get(DESK, "")
+        valid = aside and c.execute("""SELECT 1 FROM session s JOIN member m ON m.id=s.uid
+            WHERE s.key=? AND s.expires>? AND m.role='admin' AND m.status='approved'""", (digest(aside), now())).fetchone()
+        remember(request, response, COOKIE, aside if valid else "", d.framed)
+        return bool(valid)
+    mine = club.shopper(c)
+    if mine and (not u or u["id"] != mine):
+        if admin:
+            remember(request, response, DESK, request.cookies[COOKIE], d.framed)
+        enter(c, request, response, mine, d.framed, keep=admin)
+    return bool(mine)
 
 
 @app.post("/pair/telegram")
@@ -573,7 +613,7 @@ def attach(c, u, peer):
         raise HTTPException(409, "این تلگرام به حساب دیگری وصل است.")
     c.execute("DELETE FROM pairing WHERE uid=?", (u["id"],))
     c.execute("UPDATE member SET peer=?,bot=?,linkedAt=?,alerts=1 WHERE id=?", (peer, BOT, now(), u["id"]))
-    shop.notify(c, u["id"], "حساب تلگرام متصل شد.")
+    shop.notify(c, u["id"], words.say(c, "linked"))
 
 
 TELEGRAM_WEB = "https://web.telegram.org"
@@ -635,7 +675,7 @@ def confirm(d: Peer, request: Request):
             )
         except IntegrityError:
             raise HTTPException(409, "شناسه قابل اتصال نیست.")
-        shop.notify(c, u["id"], "حساب تلگرام متصل شد.")
+        shop.notify(c, u["id"], words.say(c, "linked"))
     return {"ok": True}
 
 
@@ -643,7 +683,7 @@ def confirm(d: Peer, request: Request):
 def disconnect(request: Request):
     with conn(True) as c:
         u = customer(c, request)
-        BOT, username, OWNER = bots.sales(c)
+        shop.check(u["peer"] != bots.sales(c)[2], "این حساب، حساب خرید مدیر است و به تلگرام او وصل می‌ماند.", 409)
         c.execute("DELETE FROM pairing WHERE uid=?", (u["id"],))
         c.execute(
             "UPDATE member SET bot=NULL,peer=NULL,linkedAt=NULL WHERE id=?", (u["id"],)
@@ -689,7 +729,7 @@ def pressed(query):
     edit = None if fresh or type(msg.get("message_id")) != int else msg["message_id"]
     told = msg.get("text")
     return person(query.get("from"), msg.get("chat")), edit, {
-        "data": data.lstrip("+"), "told": told if isinstance(told, str) else ""}
+        "data": data.lstrip("+"), "told": salesbot.unaired(told) if isinstance(told, str) else ""}
 
 
 def written(msg):
@@ -698,7 +738,7 @@ def written(msg):
         return None, None
     told = msg.get("reply_to_message")
     told = told.get("text") if isinstance(told, dict) else None
-    event = {"told": told if isinstance(told, str) else ""}
+    event = {"told": salesbot.unaired(told) if isinstance(told, str) else ""}
     photo = msg.get("photo")
     if isinstance(photo, list) and photo and isinstance(photo[-1], dict) and isinstance(photo[-1].get("file_id"), str):
         # Bank apps' receipts are often forwarded, so a photo may be.
@@ -706,9 +746,13 @@ def written(msg):
         event.update(photo=photo[-1]["file_id"], text=caption[:180] if isinstance(caption, str) else "")
     else:
         text = msg.get("text")
-        if not isinstance(text, str) or len(text) > 2000 or "forward_origin" in msg:
-            return None, None
-        event["text"] = text
+        event["text"] = text if isinstance(text, str) else ""
+        # What a customer has no reason to send; the owner may pass it on to others.
+        event["odd"] = not isinstance(text, str) or len(text) > 2000 or "forward_origin" in msg
+        event["odd"] &= "successful_payment" not in msg
+    if type(msg.get("message_id")) == int:
+        said = msg.get("text") or msg.get("caption")
+        event.update(id=msg["message_id"], forwarded="forward_origin" in msg, said=said if isinstance(said, str) else "")
     return person(msg.get("from"), msg.get("chat")), event
 
 
@@ -729,12 +773,15 @@ def fetch_photo(row):
 def sales_update(c, update, later):
     """The reply to an update, or None. No Telegram method (including chat action or
     callback) until authorization; what must follow the reply goes into `later`."""
+    c.lightly()
     BOT, _, OWNER = bots.sales(c)
     if not isinstance(update, dict) or not BOT:
         return
     update_id, edit = update.get("update_id"), None
     if type(update_id) != int or update_id < 0:
         return
+    if isinstance(update.get("pre_checkout_query"), dict):
+        return care.star_check(c, update["pre_checkout_query"])
     if "callback_query" in update:
         recipient, edit, event = pressed(update["callback_query"])
     else:
@@ -742,28 +789,43 @@ def sales_update(c, update, later):
     if not recipient:
         return
     sender = str(recipient)
-    c.execute("DELETE FROM updates WHERE at<?", (now() - 172800,))
+    if event.get("odd") and not (sender == OWNER and adminbot.takes_anything(c, event)):
+        return
     if not c.execute(
         "INSERT INTO updates VALUES(?,?) ON CONFLICT DO NOTHING",
         (f"{BOT}/{update_id}", now()),
     ).rowcount:
         return
+    paid = (update.get("message") or {}).get("successful_payment") if isinstance(update.get("message"), dict) else None
+    if isinstance(paid, dict):
+        return care.star_paid(c, paid)
+    if sender != OWNER and hurried(sender):
+        return
     row = bots.get(c, "sales")
 
     def show(screen):
+        if not screen:
+            return None
         out = salesbot.message(recipient, screen, salesbot.icons(row))
         if edit is None or isinstance(screen[1], str):
             return dict(out, method="sendMessage")
         return dict(out, method="editMessageText", message_id=edit)
 
-    if sender == OWNER:
+    if sender == OWNER and event.get("photo") and not shops(c):
+        adminbot.takes_anything(c, event)
+    if sender == OWNER and buying(c, event):
+        uid = club.shopper(c)
+        if uid:
+            return show(as_member(c, uid, event, row, later, salesbot.for_owner))
+    helper = sender != OWNER and sender in growth.load(c).helpers
+    if sender == OWNER or helper:
         admin = c.execute("SELECT id FROM member WHERE role='admin' AND status='approved'").fetchone()
-        if not admin or not (event.get("text") or event.get("data") or event.get("photo")):
+        if not admin or not (event.get("text") or event.get("data") or event.get("photo") or event.get("odd")):
             return
-        screen = adminbot.owner(c, admin["id"], event, ORIGIN, later)
+        screen = adminbot.owner(c, admin["id"], event, ORIGIN, later, sender if helper else None)
         return show(screen) if screen else None
     # A long message is only ever an answer to our own question.
-    if len(event.get("text") or "") > 180 and "#support" not in event.get("told", ""):
+    if len(event.get("text") or "") > 180 and "#support" not in event.get("told", "") and not clubbot.tagged(event.get("told")):
         return
     if shop.settings(c).get("maintenance"):
         return
@@ -792,13 +854,62 @@ def sales_update(c, update, later):
     if not member:
         return
     uid = member["id"]
+    if not salesbot.open_to_all(event):
+        missing = growth.outside(c, row, sender)
+        if missing:
+            return show(salesbot.locked(c, missing, event))
+    return show(as_member(c, uid, event, row, later))
+
+
+presses = {}
+
+
+def hurried(sender, most=30, seconds=10):
+    """Whether this person is flooding the bot; what they send then is dropped unanswered."""
+    at = time.monotonic()
+    if len(presses) > 5000:
+        presses.clear()
+    mine = presses.setdefault(sender, collections.deque(maxlen=most))
+    full = len(mine) == most and at - mine[0] < seconds
+    if not full:
+        mine.append(at)
+    return full
+
+
+def as_member(c, uid, event, row, later, turn=lambda screen: screen):
+    direct = re.fullmatch(r"/start p_([0-9a-f]{8})", event.get("text", "").strip())
+    if direct:
+        event = {"data": f"p:{direct[1]}:-", "told": ""}
     try:
         choice = bot_selection.command(c, uid, event.get("text", ""), ORIGIN)
     except HTTPException as error:
         choice = error.detail
     screen = ((salesbot.esc(choice), [[salesbot.HOME]]) if choice
-              else salesbot.member(c, uid, event, ORIGIN, fetch_photo(row)))
-    return show(screen) if screen else None
+              else salesbot.member(c, uid, event, ORIGIN, fetch_photo(row), later))
+    return turn(screen) if screen else None
+
+
+def shops(c):
+    return bool(c.execute("SELECT 1 FROM updates WHERE id='owner/shops'").fetchone())
+
+
+def buying(c, event):
+    """Whether the owner is at the shop, as any customer, or at their own menu. A button says so
+    itself (see salesbot.for_owner); what is typed belongs to where the last button was."""
+    data, text = event.get("data"), event.get("text", "").strip()
+    if data:
+        shopping = data.startswith("~")
+        event["data"] = data.removeprefix("~") or "h"
+    elif text.split(" ")[0] in ("/start", "/menu"):
+        shopping = True
+    elif text == "/admin" or text in adminbot.COMMANDS:
+        shopping = False
+    else:
+        return shops(c)
+    c.execute("DELETE FROM updates WHERE id='owner/shops'")
+    if shopping:
+        c.execute("INSERT INTO updates VALUES('owner/shops',?)", (now(),))
+    return shopping
 
 
 @app.post("/bot/backup")
@@ -872,11 +983,11 @@ async def resid_webhook(request: Request):
                           (r["uid"],)).fetchone()):
                 c.execute("UPDATE sale SET state='approved',paid=? WHERE id=?", (now(), order_ref))
                 audit(c, None, "approve", order_ref)
-                notify(c, r["uid"], "پرداخت از طریق درگاه تأیید شد.")
+                notify(c, r["uid"], "✅ پرداخت شما تأیید شد\n\n💳 روش: درگاه آنلاین")
                 if not allocate(c, order_ref):
                     shop.tell_owner(c, shop.WAITING.format(order_ref), ("📦 دیدن سفارش", "i", order_ref))
             elif r["state"] == "expired":
-                shop.tell_owner(c, "⚠️ مشتری بعد از پایان مهلت در درگاه پرداخت کرد؛ دستی رسیدگی کنید: " + order_ref,
+                shop.tell_owner(c, "⚠️ پرداخت دیرهنگام در درگاه\n\n🧾 سفارش: " + order_ref + "\nمشتری بعد از پایان مهلت پرداخت کرده است؛ دستی رسیدگی کنید.",
                                 ("🧾 دیدن سفارش", "i", order_ref))
         elif event == "payment_link.reversed":
             if r["state"] in ("quoted", "pending_review"):

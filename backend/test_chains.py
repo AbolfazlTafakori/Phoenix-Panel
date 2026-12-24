@@ -161,7 +161,7 @@ class Paying(unittest.TestCase):
         self.assertEqual((shown["w"]["rate"], shown["w"]["title"], shown["w"]["asset"], shown["w"]["symbol"]), (285204, "تتر", TRON, "USDT"))
         with a.conn() as c:
             rows = salesbot.methods(c, "{}")
-        self.assertEqual([[b[0] for b in r] for r in rows][-1], ["🪙 USDT · TRC20", "🪙 GRAM · TON"])
+        self.assertEqual([[b[0] for b in r] for r in rows][-1], ["💵 USDT · TRC20", "💠 GRAM · TON"])
 
         def buy(code=200, dest="w"):
             return post(user, "/api/v1/quotes", code, plan="p", rules="1", method="crypto", destination=dest, idem=secrets.token_hex(16))

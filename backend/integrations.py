@@ -6,6 +6,7 @@ from decimal import Decimal
 from importlib.metadata import entry_points
 from database import conn
 from providers import Transfer, matches
+import words
 from shop import audit, check, compatible, deliver, lock, notify, now, settings, tell_owner, WAITING
 
 
@@ -108,7 +109,7 @@ def paid(c, r):
 
     c.execute("UPDATE sale SET state='approved',paid=? WHERE id=?", (now(), r["id"]))
     audit(c, None, "approve", r["id"])
-    notify(c, r["uid"], "پرداخت پس از تطبیق تراکنش تأیید شد.")
+    notify(c, r["uid"], words.say(c, "chain"))
     if not allocate(c, r["id"]):
         tell_owner(c, WAITING.format(r["id"]), ("📦 دیدن سفارش", "i", r["id"]))
 
@@ -154,8 +155,8 @@ def on_chain(id, since):
             doubt = "حساب این کاربر فعال نیست."
         if doubt:
             c.execute("UPDATE sale SET review_required=1,reason=? WHERE id=?", (doubt, id))
-            notify(c, r["uid"], "تراکنش شما خودکار تأیید نشد و مدیر آن را بررسی می‌کند. دوباره پرداخت نکنید.")
-            tell_owner(c, "🧾 پرداخت رمزارز نیاز به بررسی شما دارد: " + doubt, ("🧾 بررسی سفارش", "i", id))
+            notify(c, r["uid"], "🕓 تراکنش شما در حال بررسی است\n\nخودکار تأیید نشد و مدیر آن را بررسی می‌کند.\n\n⚠️ دوباره پرداخت نکنید.")
+            tell_owner(c, "🧾 پرداخت رمزارز نیاز به بررسی شما دارد\n\n" + doubt, ("🧾 بررسی سفارش", "i", id), room="receipt")
             return "review"
         c.execute("UPDATE proof SET tracking=? WHERE sale_id=?", (own, id))
         paid(c, r)
@@ -262,7 +263,8 @@ def fulfill(job):
                 c.execute(
                     "INSERT INTO provider_service VALUES(?,?,?)", (sid, name, remote)
                 )
-            notify(c, uid, "سرویس پس از تأیید تأمین‌کننده تحویل شد.")
+            if "/mint/" not in r["idem"]:
+                notify(c, uid, words.ready(c, plan))
             audit(c, None, "deliver", id)
         return "done"
     except Exception:
@@ -272,5 +274,5 @@ def fulfill(job):
                 (id, job["id"], job["lease"]),
             ).rowcount
             if stuck:
-                tell_owner(c, f"⚠️ ساخت خودکار سفارش {id} ناموفق بود.", ("📦 بررسی سفارش", "i", id))
+                tell_owner(c, f"⚠️ ساخت خودکار ناموفق بود\n\n🧾 سفارش: {id}", ("📦 بررسی سفارش", "i", id))
         return "review"

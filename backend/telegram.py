@@ -1,4 +1,6 @@
-import httpx, re
+import re
+from functools import cached_property, lru_cache
+import httpx
 
 
 class Unavailable(Exception):
@@ -9,6 +11,12 @@ class Refused(Unavailable):
     """Telegram read the message and would not take it; nothing was sent."""
 
 
+@lru_cache(1)
+def line():
+    """One line to Telegram for the whole process: a new one costs several times the message itself."""
+    return httpx.Client(timeout=15, trust_env=False, limits=httpx.Limits(max_connections=20, max_keepalive_connections=5, keepalive_expiry=60))
+
+
 class Bot:
     def __init__(self, token, transport=None):
         if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]{20,}", token):
@@ -16,22 +24,19 @@ class Bot:
         self.token = token
         self.transport = transport
 
+    @cached_property
+    def http(self):
+        return httpx.Client(timeout=15, transport=self.transport, trust_env=False) if self.transport else line()
+
     def call(self, method, **fields):
         files = fields.pop("files", None)
         try:
-            with httpx.Client(
-                timeout=15, transport=self.transport, trust_env=False
-            ) as client:
-                response = client.post(
-                    "https://api.telegram.org/bot" + self.token + "/" + method,
-                    data=fields,
-                    files=files,
-                )
-                result = response.json()
-                if response.status_code == 200 and result["ok"]:
-                    return result["result"]
-                if response.status_code == 400:
-                    raise Refused("تلگرام این درخواست را نپذیرفت.")
+            response = self.http.post("https://api.telegram.org/bot" + self.token + "/" + method, data=fields, files=files)
+            result = response.json()
+            if response.status_code == 200 and result["ok"]:
+                return result["result"]
+            if response.status_code == 400:
+                raise Refused("تلگرام این درخواست را نپذیرفت.")
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             pass
         raise Unavailable("ارتباط با تلگرام موفق نبود.")
@@ -39,15 +44,14 @@ class Bot:
     def download(self, file_id, limit=10_000_000):
         path = self.call("getFile", file_id=file_id).get("file_path") or ""
         try:
-            with httpx.Client(timeout=15, transport=self.transport, trust_env=False) as client:
-                with client.stream("GET", "https://api.telegram.org/file/bot" + self.token + "/" + path) as response:
-                    response.raise_for_status()
-                    data = b""
-                    for part in response.iter_bytes():
-                        data += part
-                        if len(data) > limit:
-                            raise Unavailable("فایل بزرگ است.")
-                    return data
+            with self.http.stream("GET", "https://api.telegram.org/file/bot" + self.token + "/" + path) as response:
+                response.raise_for_status()
+                data = b""
+                for part in response.iter_bytes():
+                    data += part
+                    if len(data) > limit:
+                        raise Unavailable("فایل بزرگ است.")
+                return data
         except httpx.HTTPError:
             raise Unavailable("ارتباط با تلگرام موفق نبود.")
 

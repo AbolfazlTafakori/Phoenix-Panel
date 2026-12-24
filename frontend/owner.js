@@ -69,6 +69,9 @@ const labels = {coin:"رمزارز و شبکه",live:"نرخ لحظه‌ای ب�
   maintenance: "تعمیرات",
   paused: "تعلیق",
   refund: "استرداد به کیف پول",
+  cap: "ظرفیت فروش (0 = بدون سقف)",
+  agents: "فقط برای همکاران فروش",
+  after: "پیام بعد از خرید",
 };
 // Wording that only makes sense for one kind of record.
 const kindLabels = {
@@ -78,7 +81,7 @@ const kindLabels = {
     title: "نام رمزارز", destination: "آدرس کیف پول", price: "نرخ هر واحد (تومان)", precision: "تعداد رقم اعشار",
     asset: "شناسه دارایی یا قرارداد (برای بررسی خودکار)", confirmations: "تعداد تأیید شبکه (برای بررسی خودکار)",
   },
-  coupon: { id: "کد تخفیف (حروف لاتین، عدد، - و _)", title: "عنوان (فقط برای مدیر)", percent: "درصد تخفیف", limit: "حداکثر تعداد استفاده" },
+  coupon: { id: "کد تخفیف (حروف لاتین، عدد، - و _)", title: "عنوان (فقط برای مدیر)", percent: "درصد تخفیف", limit: "حداکثر تعداد استفاده", each: "سقف استفادهٔ هر نفر (0 = بدون سقف)", agents: "فقط برای همکاران فروش" },
   lesson: { body: "توضیح" },
 };
 const targets = {
@@ -116,9 +119,12 @@ const defs = {
     sale_max_days: 0,
     unlimited_traffic: false,
     device_limit: 1,
+    cap: 0,
+    agents: false,
+    after: "",
   },
   lesson: { body: "", steps: "", video: "", section: "", target: "", position: 0 },
-  coupon: { percent: 20, limit: 1 },
+  coupon: { percent: 20, limit: 1, each: 0, agents: false },
   card: { destination: "" },
   crypto: { coin: "usdt-tron", destination: "", network: "", price: 1, precision: 6, asset: "", confirmations: 12, live: true, markup: 0, verify: true },
   settings: {observe:false,webhook:false,

@@ -3,6 +3,7 @@ from pydantic import Field
 import hmac, os
 from database import conn, pg
 import shop
+import words
 from shop import (
     router,
     actor,
@@ -53,7 +54,7 @@ def allocate(c, id):
         shop.wallet(c, r["uid"], r["amount"], "topup/" + id, None, "شارژ کیف پول")
         c.execute("UPDATE sale SET delivery='delivered' WHERE id=?", (id,))
         audit(c, None, "topup", id)
-        notify(c, r["uid"], f"کیف پول شما {r['amount']:,} تومان شارژ شد.")
+        notify(c, r["uid"], words.say(c, "filled", amount=f"{r['amount']:,}"))
         return True
     if not r or not automatic(c, r):
         return False
@@ -92,7 +93,8 @@ def allocate(c, id):
     c.execute("UPDATE sale SET service_id=?,delivery='delivered' WHERE id=?", (sid, id))
     shop.record_grant(c, id, sid, None)
     audit(c, None, "allocate", id)
-    notify(c, r["uid"], "سرویس از موجودی تحویل شد.")
+    if "/mint/" not in r["idem"]:  # The owner takes those all together.
+        notify(c, r["uid"], words.ready(c, plan))
     return True
 
 

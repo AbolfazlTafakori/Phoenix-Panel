@@ -1,0 +1,471 @@
+"""What brings customers and keeps them: invitations, a free trial, automatic discounts,
+cashback, automatic renewal, extra volume or time, follow-up messages and the channel lock.
+
+Everything is off until the owner turns it on in the bot. Money given here is written to
+the ledger under a reference made from the order, so no order is ever rewarded twice.
+"""
+import json
+import time
+from typing import Annotated
+from fastapi import HTTPException
+from pydantic import Field
+import shop
+import words
+from shop import Input, check, key, notify, now, settings, wallet
+
+DAY = 86400
+# An order that is neither a wallet top-up nor free.
+PAID = "sale.amount>0 AND sale.request_hash<>'topup'"
+
+
+Channel = Annotated[str, Field(pattern=r"^@[A-Za-z][A-Za-z0-9_]{3,31}$")]
+# A public name, a channel's or large group's number, or a small group's.
+PLACE = r"(@[A-Za-z][A-Za-z0-9_]{3,31}|-[0-9]{5,16})"
+
+
+class Growth(Input):
+    version: int = 0
+    panels: bool = False  # invitations and discounts for reseller panels too
+    referral: bool = False
+    referral_percent: int = Field(default=5, ge=1, le=50)
+    referral_once: bool = False
+    first: bool = False
+    first_percent: int = Field(default=10, ge=1, le=90)
+    cashback: bool = False
+    cashback_percent: int = Field(default=5, ge=1, le=50)
+    cashback_min: int = Field(default=500_000, ge=0, le=10**12)
+    trial: bool = False
+    trial_plan: str = ""
+    autorenew: bool = False
+    extra: bool = False
+    gb_price: int = Field(default=0, ge=0, le=10**9)
+    day_price: int = Field(default=0, ge=0, le=10**9)
+    join: bool = False
+    channel: str = Field(default="", pattern=r"^(@[A-Za-z][A-Za-z0-9_]{3,31})?$")
+    more: list[Channel] = Field(default=[], max_length=4)  # to be joined as well
+    nobuy: bool = False
+    nobuy_days: int = Field(default=7, ge=1, le=365)
+    nobuy_percent: int = Field(default=10, ge=0, le=90)
+    unpaid: bool = False
+    unpaid_minutes: int = Field(default=45, ge=30, le=1440)
+    unpaid_percent: int = Field(default=0, ge=0, le=90)
+    after: bool = False
+    after_days: int = Field(default=3, ge=1, le=90)
+    after_percent: int = Field(default=0, ge=0, le=90)
+    ended: bool = False
+    ended_percent: int = Field(default=10, ge=0, le=90)
+    offer_hours: int = Field(default=48, ge=1, le=720)
+    transfer: bool = False
+    bulk: bool = False
+    bulk_max: int = Field(default=10, ge=2, le=20)
+    bulk_percent: int = Field(default=0, ge=0, le=90)
+    custom: bool = False
+    custom_plan: str = ""
+    custom_gb_price: int = Field(default=0, ge=0, le=10**9)
+    custom_day_price: int = Field(default=0, ge=0, le=10**9)
+    custom_gb_max: int = Field(default=200, ge=1, le=10_000)
+    custom_days_max: int = Field(default=90, ge=1, le=3650)
+    shift: bool = False  # money from one member's wallet to another's
+    shift_min: int = Field(default=10_000, ge=1000, le=10**9)
+    wheel: bool = False
+    wheel_buyers: bool = True
+    wheel_days: int = Field(default=7, ge=1, le=365)
+    wheel_chance: int = Field(default=30, ge=1, le=100)
+    wheel_min: int = Field(default=5_000, ge=1000, le=10**9)
+    wheel_max: int = Field(default=20_000, ge=1000, le=10**9)
+    rotate: bool = False  # a customer may replace the link of a config
+    claim: bool = False  # …add one made elsewhere, by its link
+    halt: bool = False  # …pause and resume their own
+    rescue: bool = False  # …have a little more, once, after it has ended
+    rescue_gb: int = Field(default=1, ge=1, le=100)
+    rescue_days: int = Field(default=1, ge=1, le=30)
+    stars: bool = False
+    star_price: int = Field(default=0, ge=0, le=10**7)  # tomans one Telegram Star is taken for
+    sweep: bool = False
+    sweep_days: int = Field(default=30, ge=3, le=365)
+    trust: bool = False
+    trust_minutes: int = Field(default=30, ge=5, le=1440)
+    trust_max: int = Field(default=500_000, ge=10_000, le=10**9)
+    drip: bool = False
+    drip_hours: int = Field(default=24, ge=6, le=46)  # its record is kept two days, see worker.forget
+    contact: str = Field(default="", pattern=r"^(@[A-Za-z][A-Za-z0-9_]{3,31})?$")
+    banner: str = Field(default="", max_length=250)
+    logo: str = Field(default="", max_length=250)
+    agents: bool = False
+    agent_percent: int = Field(default=15, ge=1, le=90)
+    # Words of the bot the owner has written themselves.
+    welcome: str = Field(default="", max_length=600)
+    terms: str = Field(default="", max_length=3000)
+    labels: dict[str, str] = {}
+    words: dict[str, str] = {}  # see words.py
+    topics: dict[str, str] = Field(default={}, max_length=8)  # of tickets; empty means ours
+    links: list[dict[str, str]] = Field(default=[], max_length=10)
+    # The front page as the owner arranged it, row by row; empty means ours.
+    layout: list[list[str]] = Field(default=[], max_length=40)
+    hidden: list[str] = Field(default=[], max_length=40)
+    # Who else hears the owner's news, and who else may work in the owner's menu.
+    report: str = Field(default="", pattern=f"^{PLACE}?$")
+    # News of one kind goes to a place of its own instead: {kind: place}.
+    rooms: dict[str, Annotated[str, Field(pattern=f"^{PLACE}$")]] = {}
+    daily: bool = False
+    helpers: dict[str, str] = Field(default={}, max_length=10)
+    # When each one was last turned on: nothing older is rewarded or written to.
+    since: dict[str, int] = {}
+
+
+def load(c):
+    return c.once("resource", "growth", lambda: read(c))
+
+
+def read(c):
+    row = c.execute("SELECT body FROM resource WHERE kind='growth' AND id='main'").fetchone()
+    return Growth.model_validate_json(row[0]) if row else Growth()
+
+
+def store(c, admin, seen, **fields):
+    g = load(c)
+    check(str(g.version) == str(seen), "تنظیمات در این فاصله تغییر کرده است؛ دوباره بازش کنید.")
+    since = dict(g.since, **{k: now() for k, v in fields.items() if v is True})
+    try:
+        g = Growth.model_validate({**g.model_dump(), **fields, "since": since, "version": g.version + 1})
+    except ValueError:
+        check(False, "این مقدار پذیرفته نیست.")
+    check(not g.trial or g.trial_plan, "اول پلن تست را انتخاب کنید.")
+    check(not g.extra or g.gb_price or g.day_price, "اول قیمت هر گیگ یا هر روز را بنویسید.")
+    check(not g.custom or g.custom_plan and g.custom_gb_price, "اول پلن پایه را انتخاب کنید و قیمت هر گیگ را بنویسید.")
+    check(g.wheel_min <= g.wheel_max, "کمترین جایزه نباید از بیشترین بیشتر باشد.")
+    check(not (g.join or g.drip) or g.channel, "اول کانال را ثبت کنید.")
+    check(not g.drip or g.trial_plan, "اول پلن تست را انتخاب کنید.")
+    check(not g.stars or g.star_price, "اول بنویسید هر استارز را چند تومان حساب کنیم.")
+    c.execute("INSERT INTO resource VALUES('growth','main',?,1) ON CONFLICT(kind,id) DO UPDATE SET body=excluded.body",
+              (g.model_dump_json(),))
+    shop.audit(c, admin, "growth", ",".join(fields))
+    return g
+
+
+# ---- discounts nobody has to type a code for
+
+def used(c, uid, tag, since=0):
+    return any(json.loads(r[0]).get("deal") == tag for r in c.execute(
+        "SELECT snapshot FROM sale WHERE uid=? AND created>=? AND state IN ('pending_review','approved','revoked')",
+        (uid, since)))
+
+
+def deal(c, uid, plan, service=None):
+    """(percent, tag) of the best discount this member has for this plan."""
+    g = load(c)
+    if plan["category"] == "panel" and not g.panels:
+        return 0, ""
+    m = c.execute("SELECT agent,offer,offer_from,offer_until FROM member WHERE id=?", (uid,)).fetchone()
+    best = m["agent"], "agent" if m["agent"] else ""
+    if m["offer"] > best[0] and m["offer_until"] > now() and not used(c, uid, "offer", m["offer_from"]):
+        best = m["offer"], "offer"
+    if (g.first and not service and g.first_percent > best[0] and not used(c, uid, "first") and not c.execute(
+            f"SELECT 1 FROM sale WHERE uid=? AND state IN ('approved','revoked') AND {PAID}", (uid,)).fetchone()):
+        best = g.first_percent, "first"
+    return best
+
+
+def bulk_rate(c, uid, g):
+    return max(g.bulk_percent, c.execute("SELECT agent FROM member WHERE id=?", (uid,)).fetchone()[0])
+
+
+def off(price, percent):
+    return (price * percent + 50) // 100
+
+
+def claim(c, uid, tag):
+    """One open order at a time may hold a personal discount. An older one that was not
+    paid gives it up; a gateway link cannot be taken back, so that one is waited for."""
+    if tag == "agent":
+        return  # A reseller's percent is theirs on every order.
+    c.execute("SELECT id FROM member WHERE id=?" + shop.lock, (uid,)).fetchone()
+    check(not used(c, uid, tag, c.execute("SELECT offer_from FROM member WHERE id=?", (uid,)).fetchone()[0]
+                   if tag == "offer" else 0), "این تخفیف قبلاً استفاده شده است؛ دوباره شروع کنید.")
+    for r in list(c.execute("SELECT id,method,snapshot FROM sale WHERE uid=? AND state='quoted'", (uid,))):
+        if json.loads(r["snapshot"]).get("deal") == tag:
+            check(r["method"] != "gateway",
+                  "یک سفارش باز با همین تخفیف دارید؛ از «سفارش‌ها» پرداختش کنید یا چند دقیقه بعد دوباره امتحان کنید.")
+            c.execute("UPDATE sale SET state='expired' WHERE id=?", (r["id"],))
+
+
+# ---- orders that do not come from the catalogue
+
+def record(c, uid, snap, amount, idem, mark, service=None):
+    id = key()
+    c.execute(
+        """INSERT INTO sale(id,uid,requested,snapshot,amount,coupon,expires,method,state,created,paid,request_hash,idem,unique_price)
+        VALUES(?,?,?,?,?,'',?,'wallet','approved',?,?,?,?,0)""",
+        (id, uid, service, json.dumps(snap), amount, now(), now(), now(), mark, idem))
+    return id
+
+
+def hand_over(c, uid, id, by_hand=False):
+    from stock import allocate
+
+    if by_hand or not allocate(c, id):
+        shop.tell_owner(c, shop.WAITING.format(id), ("📦 دیدن سفارش", "i", id))
+    shop.audit(c, uid, "approved", id)
+    return id
+
+
+def trial(c, uid):
+    g = load(c)
+    row = c.execute("SELECT body FROM resource WHERE kind='plan' AND id=?", (g.trial_plan,)).fetchone()
+    check(g.trial and row, "اکانت تست فعلاً فعال نیست.")
+    check(c.execute("UPDATE member SET trial=? WHERE id=? AND trial IS NULL", (now(), uid)).rowcount,
+          "شما اکانت تست را قبلاً گرفته‌اید.")
+    plan = json.loads(row[0])
+    check(plan["category"] == "config", "اکانت تست فعلاً فعال نیست.")
+    shop.prepare_plan(c, uid, plan)
+    m = c.execute("SELECT fullName,username FROM member WHERE id=?", (uid,)).fetchone()
+    shop.tell_owner(c, f"🎁 اکانت تست گرفته شد\n\n👤 کاربر: {m['fullName']} ({m['username']})", ("👤 کاربر", "m", uid), room="trial")
+    return hand_over(c, uid, record(c, uid, {"plan": plan, "discount": 0, "base": 0, "trial": True}, 0,
+                                    f"trial/{uid}/{now()}", "trial"))
+
+
+def extras(g, s):
+    """What may be added to this service: [(what, label, price)]."""
+    if not g.extra or s["kind"] != "config" or s["paused"] or s["archived"] or 0 < s["ends"] <= now():
+        return []
+    out = []
+    if g.gb_price and s["capacity"]:
+        out += [(f"g{n}", f"{n} گیگابایت", n * g.gb_price) for n in (5, 10, 20, 50)]
+    if g.day_price and s["ends"]:
+        out += [(f"d{n}", f"{n} روز", n * g.day_price) for n in (7, 15, 30)]
+    return out
+
+
+def busy(c, sid):
+    return c.execute(
+        """SELECT 1 FROM sale WHERE requested=? AND (state IN ('quoted','pending_review')
+        OR (state='approved' AND delivery<>'delivered'))""", (sid,)).fetchone()
+
+
+def add(c, uid, sid, what, seen, idem):
+    """Extra volume or time for a running service, paid from the wallet."""
+    done = c.execute("SELECT id FROM sale WHERE uid=? AND idem=?", (uid, idem)).fetchone()
+    if done:
+        return done[0]
+    s = shop.service(c, uid, sid, True)
+    found = next((x for x in extras(load(c), s) if x[0] == what), None)
+    check(found and settings(c).get("sales", True), "این گزینه دیگر در دسترس نیست.")
+    _, label, price = found
+    check(str(price) == str(seen), "قیمت تغییر کرده است؛ دوباره انتخاب کنید.")
+    c.execute("SELECT id FROM service WHERE id=?" + shop.lock, (sid,)).fetchone()
+    check(not busy(c, sid), "درخواست قبلی این سرویس هنوز نهایی نشده است.")
+    n = int(what[1:])
+    plan = dict(id="extra", category="config", title=f"افزایش {label}", price=price, rules="", type_id="",
+                days=n if what[0] == "d" else 0, gb=n if what[0] == "g" else 0,
+                unlimited_traffic=not s["capacity"])
+    home = c.execute("SELECT provider FROM provider_service WHERE service_id=?", (sid,)).fetchone()
+    if home and home[0].startswith("wui:"):
+        check(settings(c).get("auto"), "تحویل خودکار خاموش است؛ به پشتیبانی پیام دهید.")
+        plan["wui_panel"] = home[0].split(":", 1)[1]
+    id = record(c, uid, {"plan": plan, "discount": 0, "base": price}, price, idem, "extra", sid)
+    wallet(c, uid, -price, "purchase/" + id, uid, f"افزایش {label}")
+    # A service no panel is connected to is changed by the owner.
+    return hand_over(c, uid, id, not home)
+
+
+# ---- the worker's round
+
+def rewards(c, g):
+    if g.referral:
+        for r in list(c.execute(
+                f"""SELECT sale.id,sale.uid,sale.snapshot,sale.created,i.id AS inviter FROM sale
+                JOIN member b ON b.id=sale.uid JOIN member i ON i.id=b.inviter
+                WHERE sale.state='approved' AND sale.delivery='delivered' AND {PAID} AND sale.paid>=?
+                AND i.status='approved' AND i.role='user'
+                AND NOT EXISTS(SELECT 1 FROM ledger WHERE ref='referral/'||sale.id)""", (g.since.get("referral", 0),))):
+            snap = json.loads(r["snapshot"])
+            gift = snap["base"] * g.referral_percent // 100
+            if not gift or snap["plan"]["category"] == "panel" and not g.panels:
+                continue
+            if g.referral_once and c.execute(
+                    f"SELECT 1 FROM sale WHERE uid=? AND state='approved' AND created<? AND {PAID}",
+                    (r["uid"], r["created"])).fetchone():
+                continue
+            wallet(c, r["inviter"], gift, "referral/" + r["id"], None, "پورسانت خرید زیرمجموعه")
+            notify(c, r["inviter"], words.say(c, "gift", amount=f"{gift:,}"))
+    if g.cashback:
+        for r in list(c.execute(
+                """SELECT sale.id,sale.uid,sale.snapshot FROM sale JOIN member m ON m.id=sale.uid
+                WHERE sale.request_hash='topup' AND sale.state='approved' AND sale.delivery='delivered' AND sale.paid>=?
+                AND m.status='approved' AND NOT EXISTS(SELECT 1 FROM ledger WHERE ref='cashback/'||sale.id)""",
+                (g.since.get("cashback", 0),))):
+            base = json.loads(r["snapshot"])["base"]
+            gift = base * g.cashback_percent // 100
+            if gift and base >= g.cashback_min:
+                wallet(c, r["uid"], gift, "cashback/" + r["id"], None, "کش‌بک شارژ کیف پول")
+                notify(c, r["uid"], words.say(c, "cashback", amount=f"{gift:,}"))
+
+
+def takeback(c, g):
+    """The gift of an order that was revoked goes back, as far as the balance reaches."""
+    for kind in ("referral", "cashback"):
+        for r in list(c.execute(
+                f"""SELECT l.ref,l.uid,l.delta FROM sale JOIN ledger l ON l.ref='{kind}/'||sale.id
+                JOIN member m ON m.id=l.uid WHERE sale.state='revoked' AND m.status='approved'
+                AND NOT EXISTS(SELECT 1 FROM ledger b WHERE b.ref='back/'||l.ref)""")):
+            balance = c.execute("SELECT balance FROM member WHERE id=?", (r["uid"],)).fetchone()[0]
+            wallet(c, r["uid"], -min(balance, r["delta"]), "back/" + r["ref"], None, "برگشت جایزهٔ سفارش لغوشده")
+
+
+def renew(c, g):
+    """Renew from the wallet what is about to end, with the same plan at a price already paid."""
+    from salesbot import renewals
+
+    if not g.autorenew or not settings(c).get("sales", True):
+        return
+    at = now()
+    for s in list(c.execute(
+            """SELECT s.* FROM service s JOIN member m ON m.id=s.uid WHERE s.autorenew=1 AND s.archived=0 AND s.paused=0
+            AND s.kind='config' AND m.status='approved' AND (s.ends=0 OR s.ends>?)
+            AND ((s.ends>0 AND s.ends<=?) OR (s.capacity>0 AND s.used>=s.capacity*0.95))""", (at - 3 * DAY, at + DAY))):
+        # W-UI's figures may arrive a little after a renewal; never act on the old ones.
+        if busy(c, s["id"]) or c.execute(
+                "SELECT 1 FROM sale WHERE requested=? AND state='approved' AND created>?", (s["id"], at - DAY)).fetchone():
+            continue
+        name = s["label"] or s["title"]
+        last, plans = renewals(c, s)
+        plan = next((p for p in plans if last and p["id"] == last["id"]), None)
+        mark = f"{s['id']}/{s['ends']}/{s['capacity']}"
+        if not plan or plan.get("price", 0) > last.get("price", 0) or plan["rules"] != last["rules"]:
+            notify(c, s["uid"], f"⚠️ تمدید خودکار انجام نشد\n\n📦 سرویس: {name}\nپلن آن تغییر کرده یا دیگر فروخته نمی‌شود.\n\nلطفاً خودتان تمدیدش کنید.",
+                   "autofail/plan/" + mark)
+            continue
+        price = plan.get("price", 0) - off(plan.get("price", 0), deal(c, s["uid"], plan, s["id"])[0])
+        balance = c.execute("SELECT balance FROM member WHERE id=?", (s["uid"],)).fetchone()[0]
+        if balance < price:
+            notify(c, s["uid"], words.say(c, "short", service=name, amount=f"{price - balance:,}"),
+                   "autofail/money/" + mark)
+            continue
+        c.execute("SAVEPOINT renewal")
+        try:
+            shop.place(c, s["uid"], shop.Quote(plan=plan["id"], service=s["id"], method="wallet",
+                                                rules=plan["rules"], idem="autorenew/" + mark))
+            notify(c, s["uid"], words.say(c, "renewed", service=name, amount=f"{price:,}"))
+        except HTTPException as error:
+            c.execute("ROLLBACK TO SAVEPOINT renewal")
+            notify(c, s["uid"], f"⚠️ تمدید خودکار انجام نشد\n\n📦 سرویس: {name}\n📋 علت: {error.detail}", "autofail/other/" + mark)
+        c.execute("RELEASE SAVEPOINT renewal")
+
+
+BOUGHT = f"EXISTS(SELECT 1 FROM sale WHERE sale.uid=m.id AND sale.state IN ('approved','revoked') AND {PAID})"
+
+
+def quiet(c, g):
+    """Members who joined some days ago and never bought."""
+    return list(c.execute(
+        f"""SELECT m.id FROM member m WHERE m.role='user' AND m.status='approved' AND m.registered<=?
+        AND NOT {BOUGHT} AND NOT EXISTS(SELECT 1 FROM notice WHERE id='camp/nobuy/'||m.id)""",
+        (now() - g.nobuy_days * DAY,)))
+
+
+def campaigns(c, g):
+    at = now()
+
+    def send(kind, id, uid, body, percent):
+        if percent:
+            body += f"\n\n🎁 {percent}% تخفیف برای خرید بعدی شما فعال شد و تا {g.offer_hours} ساعت خودکار حساب می‌شود."
+        if notify(c, uid, body, f"camp/{kind}/{id}") and percent:
+            c.execute("""UPDATE member SET offer=?,offer_from=?,offer_until=?
+                      WHERE id=? AND (offer_until<=? OR offer<=?)""", (percent, at, at + g.offer_hours * 3600, uid, at, percent))
+
+    if g.nobuy:
+        for m in quiet(c, g):
+            send("nobuy", m["id"], m["id"], words.say(c, "nobuy"), g.nobuy_percent)
+    if g.unpaid:
+        for r in list(c.execute(
+                f"""SELECT sale.id,sale.uid,sale.snapshot FROM sale JOIN member m ON m.id=sale.uid
+                WHERE m.status='approved' AND sale.state='expired' AND sale.reason IS NULL AND {PAID}
+                AND sale.created>=? AND sale.created<=? AND NOT EXISTS(SELECT 1 FROM sale o WHERE o.uid=sale.uid
+                AND o.created>=sale.created AND o.state IN ('quoted','pending_review','approved'))""",
+                (max(g.since.get("unpaid", 0), at - DAY), at - g.unpaid_minutes * 60))):
+            title = json.loads(r["snapshot"])["plan"]["title"]
+            send("unpaid", f"{r['uid']}/{at // (7 * DAY)}", r["uid"],
+                 words.say(c, "unpaid", plan=title), g.unpaid_percent)
+    if g.after:
+        for r in list(c.execute(
+                f"""SELECT sale.uid,sale.snapshot FROM sale JOIN member m ON m.id=sale.uid WHERE m.status='approved'
+                AND sale.state='approved' AND sale.delivery='delivered' AND {PAID} AND sale.paid>=? AND sale.paid<=?""",
+                (max(g.since.get("after", 0), at - (g.after_days + 2) * DAY), at - g.after_days * DAY))):
+            send("after", f"{r['uid']}/{at // (30 * DAY)}", r["uid"],
+                 words.say(c, "after"), g.after_percent)
+    if g.ended:
+        for r in list(c.execute(
+                """SELECT m.id FROM sale JOIN member m ON m.id=sale.uid JOIN service s ON s.id=sale.service_id
+                WHERE sale.request_hash='trial' AND m.status='approved' AND NOT EXISTS(SELECT 1 FROM sale p WHERE p.uid=m.id
+                AND p.state='approved' AND p.amount>0 AND p.request_hash<>'topup')
+                AND sale.created>=? AND ((s.ends>0 AND s.ends<=?) OR (s.capacity>0 AND s.used>=s.capacity))""",
+                (g.since.get("ended", 0) - 7 * DAY, at))):
+            send("ended", r["id"], r["id"], words.say(c, "tested"), g.ended_percent)
+    if g.trial:
+        for r in list(c.execute(
+                """SELECT sale.uid FROM sale JOIN member m ON m.id=sale.uid WHERE sale.request_hash='trial'
+                AND m.status='approved' AND sale.state='approved' AND sale.delivery='delivered'
+                AND sale.created>=? AND sale.created<=?""", (at - DAY, at - 3600))):
+            notify(c, r["uid"], words.say(c, "asktest"), "camp/ask/" + r["uid"])
+
+
+def daily(c, g):
+    import club
+
+    club.daily(c, g)
+
+
+def shop_care(c, g):
+    import care
+
+    for step in (care.sweep, care.trust, care.drip):
+        step(c, g)
+
+
+STEPS = rewards, takeback, renew, campaigns, daily, shop_care
+
+
+# ---- the channel lock
+
+joined = {}
+
+
+def channels(g):
+    return [g.channel, *g.more] if g.channel else []
+
+
+def outside(c, row, peer):
+    """The channels this person must join first. When Telegram gives no answer nobody is kept out."""
+    from telegram import Unavailable
+    import bots
+
+    g = load(c)
+    missing = []
+    for channel in channels(g) if g.join else []:
+        if joined.get((channel, peer), 0) > time.time():
+            continue
+        try:
+            m = bots.client(row).call("getChatMember", chat_id=channel, user_id=int(peer))
+            inside = m.get("status") in ("member", "administrator", "creator") or bool(m.get("is_member"))
+        except (Unavailable, HTTPException):
+            inside = True
+        if not inside:
+            missing.append(channel)
+            continue
+        if len(joined) > 10_000:
+            joined.clear()
+        joined[channel, peer] = time.time() + 600
+    return missing
+
+
+def watch(c, channel):
+    """Whether our bot is an admin of this channel, without which it cannot see who joined."""
+    from telegram import Unavailable
+    import bots
+
+    row = bots.get(c, "sales")
+    try:
+        m = bots.client(row).call("getChatMember", chat_id=channel, user_id=int(row["identity"]))
+        return m.get("status") == "administrator"
+    except (Unavailable, ValueError, TypeError):
+        return False

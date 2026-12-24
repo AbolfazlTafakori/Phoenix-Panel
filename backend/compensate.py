@@ -15,67 +15,74 @@ class Adjustment(Input):
 
 @router.post("/admin/preview")
 def preview(d: Adjustment, request: Request):
-    check(d.days or d.gb)
     with conn(True) as c:
-        uid = actor(c, request, True, True)
-        rows = list(
-            c.execute(
-                """SELECT s.id,s.uid FROM service s JOIN member m ON m.id=s.uid
-            WHERE s.paused=0 AND m.status='approved' AND (s.ends=0 OR s.ends>?) AND (s.capacity=0 OR s.capacity>s.used) ORDER BY s.id""",
-                (now(),),
-            )
-        )
-        id = key()
-        payload = json.dumps(dict(rows=rows, **d.model_dump()))
+        return prepare(c, actor(c, request, True, True), d)
+
+
+def prepare(c, uid, d):
+    """Who would get it, kept until it is confirmed."""
+    check(d.days or d.gb)
+    rows = list(
         c.execute(
-            "INSERT INTO compensation(id,actor,payload,expires) VALUES(?,?,?,?)",
-            (id, uid, payload, now() + 300),
+            """SELECT s.id,s.uid FROM service s JOIN member m ON m.id=s.uid
+        WHERE s.paused=0 AND m.status='approved' AND (s.ends=0 OR s.ends>?) AND (s.capacity=0 OR s.capacity>s.used) ORDER BY s.id""",
+            (now(),),
         )
-        return {"id": id, "count": len(rows)}
+    )
+    id = key()
+    payload = json.dumps(dict(rows=rows, **d.model_dump()))
+    c.execute(
+        "INSERT INTO compensation(id,actor,payload,expires) VALUES(?,?,?,?)",
+        (id, uid, payload, now() + 300),
+    )
+    return {"id": id, "count": len(rows)}
 
 
 @router.post("/admin/compensate/{id}")
 def apply(id: str, request: Request):
     with conn(True) as c:
-        uid = actor(c, request, True, True)
-        item = c.execute(
-            "SELECT * FROM compensation WHERE id=? AND actor=?" + lock, (id, uid)
-        ).fetchone()
-        check(item)
-        if item["result"]:
-            return json.loads(item["result"])
-        check(item["expires"] > now())
-        payload = json.loads(item["payload"])
-        result = {}
-        for s in payload["rows"]:
-            # 0 is "no end" and "no quota"; a panel sold by users has no traffic to add.
-            changed = c.execute(
-                """UPDATE service SET ends=CASE WHEN ends=0 THEN 0 ELSE ends+? END,
-                capacity=CASE WHEN capacity=0 OR bytes_per_gb=1 THEN capacity ELSE capacity+?*bytes_per_gb END
-                WHERE id=? AND uid=? AND paused=0
-                AND (ends=0 OR ends>?) AND (capacity=0 OR capacity>used) AND uid IN (SELECT id FROM member WHERE status='approved')""",
-                (
-                    payload["days"] * 86400,
-                    payload["gb"],
-                    s["id"],
-                    s["uid"],
-                    now(),
-                ),
-            ).rowcount
-            result[s["id"]] = bool(changed)
-            if changed:
-                if c.execute("SELECT 1 FROM provider_service WHERE service_id=? AND provider LIKE 'wui:%'",
-                             (s["id"],)).fetchone():
-                    # W-UI is what cuts a service off, so it has to learn of this too.
-                    c.execute("INSERT INTO jobs(id,kind,body,due) VALUES(?,?,?,?)",
-                              ("compensate/" + id + "/" + s["id"], "compensate",
-                               json.dumps(dict(service=s["id"], days=payload["days"], gb=payload["gb"])), now()))
-                notify(c, s["uid"], "جبران سرویس ثبت شد. " + payload["reason"])
-        c.execute(
-            "UPDATE compensation SET result=? WHERE id=?", (json.dumps(result), id)
-        )
-        audit(c, uid, "compensate", id)
-        return result
+        return grant(c, actor(c, request, True, True), id)
+
+
+def grant(c, uid, id, say="جبران سرویس ثبت شد. "):
+    item = c.execute(
+        "SELECT * FROM compensation WHERE id=? AND actor=?" + lock, (id, uid)
+    ).fetchone()
+    check(item)
+    if item["result"]:
+        return json.loads(item["result"])
+    check(item["expires"] > now())
+    payload = json.loads(item["payload"])
+    result = {}
+    for s in payload["rows"]:
+        # 0 is "no end" and "no quota"; a panel sold by users has no traffic to add.
+        changed = c.execute(
+            """UPDATE service SET ends=CASE WHEN ends=0 THEN 0 ELSE ends+? END,
+            capacity=CASE WHEN capacity=0 OR bytes_per_gb=1 THEN capacity ELSE capacity+?*bytes_per_gb END
+            WHERE id=? AND uid=? AND paused=0
+            AND (ends=0 OR ends>?) AND (capacity=0 OR capacity>used) AND uid IN (SELECT id FROM member WHERE status='approved')""",
+            (
+                payload["days"] * 86400,
+                payload["gb"],
+                s["id"],
+                s["uid"],
+                now(),
+            ),
+        ).rowcount
+        result[s["id"]] = bool(changed)
+        if changed:
+            if c.execute("SELECT 1 FROM provider_service WHERE service_id=? AND provider LIKE 'wui:%'",
+                         (s["id"],)).fetchone():
+                # W-UI is what cuts a service off, so it has to learn of this too.
+                c.execute("INSERT INTO jobs(id,kind,body,due) VALUES(?,?,?,?)",
+                          ("compensate/" + id + "/" + s["id"], "compensate",
+                           json.dumps(dict(service=s["id"], days=payload["days"], gb=payload["gb"])), now()))
+            notify(c, s["uid"], say + payload["reason"])
+    c.execute(
+        "UPDATE compensation SET result=? WHERE id=?", (json.dumps(result), id)
+    )
+    audit(c, uid, "compensate", id)
+    return result
 
 
 class Transfer(Input):

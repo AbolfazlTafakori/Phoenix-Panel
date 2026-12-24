@@ -1,10 +1,10 @@
-import json, os, time
+import json, os, threading, time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-from database import conn, pg
+from database import Bell, conn, pg
 from shop import now, key, expire, settings
 from telegram import Unavailable
-import archive, bots, chains, integrations, salesbot, scheduler
+import archive, bots, chains, club, growth, integrations, salesbot, scheduler, words
 
 
 def slots(at, mode, hour=0, minute=0, weekday=6, zone="Asia/Tehran"):
@@ -66,16 +66,16 @@ def scan():
                 (
                     "expiry",
                     0 < s["ends"] <= at + warn * 86400,
-                    f"سرویس «{name}» منقضی شد. برای فعال‌سازی دوباره آن را تمدید کنید یا به پشتیبانی پیام دهید."
+                    words.say(c, "ended", service=name)
                     if expired
-                    else f"اعتبار سرویس «{name}» رو به پایان است ({days_left} روز مانده). برای ادامه تمدید کنید.",
+                    else words.say(c, "ending", service=name, days=days_left),
                 ),
                 (
                     "usage",
                     s["capacity"] and s["used"] >= s["capacity"] * usage / 100,
-                    f"حجم سرویس «{name}» به پایان رسید. برای ادامه، حجم یا پلن جدید تهیه کنید."
+                    words.say(c, "empty", service=name)
                     if depleted
-                    else f"مصرف سرویس «{name}» به {usage}% رسید. در صورت نیاز حجم بیشتری تهیه کنید.",
+                    else words.say(c, "low", service=name, used=usage),
                 ),
             ]:
                 if not condition:
@@ -128,7 +128,7 @@ def claim():
         )
         job = c.execute(
             """SELECT * FROM jobs WHERE state IN ('ready','running') AND due<=? AND attempts<5
-            ORDER BY due LIMIT 1"""
+            ORDER BY CASE WHEN kind='backup' OR body LIKE '%"cast": "%' THEN 1 ELSE 0 END,due LIMIT 1"""
             + (" FOR UPDATE SKIP LOCKED" if pg else ""),
             (at,),
         ).fetchone()
@@ -146,7 +146,6 @@ def allowed(c, d):
     if (
         not config
         or config["identity"] != d["bot"]
-        or d["peer"] == config["owner_id"]
         or settings(c).get("maintenance")
     ):
         return None
@@ -166,6 +165,22 @@ def allowed(c, d):
     ):
         return None
     return config
+
+
+def show(bot, config, d, screen):
+    """What shop.push() was given: words, a copy of the owner's own message, a picture first."""
+    chat = int(d["peer"])
+    if d.get("unpin"):
+        return bot.call("unpinAllChatMessages", chat_id=chat)
+    if d.get("copy"):
+        source, message, forward = d["copy"]
+        return bot.call("forwardMessage" if forward else "copyMessage", chat_id=chat, from_chat_id=int(source), message_id=int(message))
+    if d.get("photo"):
+        try:
+            bot.call("sendPhoto", chat_id=chat, photo=d["photo"])
+        except Unavailable:
+            pass  # The words are worth more than the picture.
+    return bots.deliver(config, d["peer"], screen)
 
 
 def run(job):
@@ -219,25 +234,39 @@ def run(job):
             if not config:
                 return finish(job, "cancelled", "")
             bot = bots.client(config)
-            info = bot.identify()
             with conn() as c:
                 valid = allowed(c, d)
             if (
                 not valid
-                or str(info["id"]) != d["bot"]
+                or config["identity"] != d["bot"]
                 or valid["version"] != config["version"]
             ):
                 return finish(job, "cancelled", "")
             screen = salesbot.alert(d.get("body") or "اعلان تازه‌ای در حساب شما ثبت شد.",
                                     d.get("id"), os.getenv("PV_ORIGIN", ""))
-            bots.deliver(config, d["peer"], screen)
+            if d["peer"] == config["owner_id"]:
+                screen = salesbot.for_owner(screen)
+            sent = show(bot, config, d, screen)
+            if d.get("pin"):
+                try:
+                    bot.call("pinChatMessage", chat_id=int(d["peer"]), message_id=sent["message_id"], disable_notification=True)
+                except Exception:
+                    pass  # It has arrived; the pin is an extra.
         elif job["kind"] == "owner":
             d = json.loads(job["body"])
             with conn() as c:
                 config = bots.get(c, "sales")
             if not config or config["identity"] != d["bot"]:
                 return finish(job, "cancelled", "")
-            bots.deliver(config, config["owner_id"], bots.owner_screen(d["body"], d.get("buttons")))
+            to = d.get("to") or config["owner_id"]
+            if d.get("to"):
+                with conn() as c:
+                    if not club.listens(c, to):
+                        return finish(job, "cancelled", "")
+            if to.startswith(("@", "-")):
+                bots.post(config, to, (salesbot.esc(d["body"]), []))
+            else:
+                bots.deliver(config, to, bots.owner_screen(d["body"], d.get("buttons")))
         else:
             state = "failed"
     except Exception as error:
@@ -267,31 +296,65 @@ def finish(job, state, result):
         )
 
 
-if __name__ == "__main__":
-    while True:
-        try:
-            archive.announce()
-        except OSError as error:
-            print("backup folder:", error, flush=True)
-        scan()
-        enforce()
-        bots.refresh_emoji()
-        try:
-            chains.refresh()
-        except Exception:
-            pass  # Prices grow old and the coin is not offered until they return.
+EVERY = 30  # seconds between two rounds of housekeeping
+
+
+def tidy():
+    """What is due by the clock: alerts, usage, rates, campaigns."""
+    try:
+        archive.announce()
+    except OSError as error:
+        print("backup folder:", error, flush=True)
+    scan()
+    enforce()
+    bots.refresh_emoji()
+    try:
+        chains.refresh()
+    except Exception:
+        pass  # Prices grow old and the coin is not offered until they return.
+    steps = [("resume", lambda c: integrations.resume(c)), ("updates", forget)]
+    steps += [(step.__name__, lambda c, step=step: step(c, growth.load(c))) for step in growth.STEPS]
+    for name, step in steps:
         try:
             with conn(True) as c:
-                integrations.resume(c)
+                step(c)
         except Exception as error:
-            print("resume:", type(error).__name__, flush=True)
-        # A slow network must not keep prices, alerts and usage waiting behind it.
-        until = time.monotonic() + 60
-        while busy := time.monotonic() < until:
-            job = claim()
-            if not job:
-                break
+            print(name + ":", type(error).__name__, flush=True)
+
+
+def forget(c):
+    """Telegram repeats an update for a day at most."""
+    c.execute("DELETE FROM updates WHERE at<?", (now() - 172800,))
+
+
+def clock():
+    """Housekeeping, on a line of its own: a slow panel or rate must not hold up what customers wait for."""
+    while True:
+        begun = time.monotonic()
+        try:
+            tidy()
+        except Exception as error:
+            print("round:", type(error).__name__, flush=True)
+        time.sleep(max(1, EVERY - (time.monotonic() - begun)))
+
+
+def rest():
+    """How long nothing falls due. Those put off for later ring no bell."""
+    with conn() as c:
+        due = c.execute("SELECT MIN(due) FROM jobs WHERE state IN ('ready','running') AND attempts<5").fetchone()[0]
+    return EVERY if due is None else min(EVERY, max(1, due - now()))
+
+
+def main():
+    threading.Thread(target=clock, daemon=True).start()
+    bell = Bell()
+    while True:
+        job = claim()
+        if job:
             run(job)
-        if not busy:
-            continue
-        time.sleep(30)
+        else:
+            bell.wait(rest())
+
+
+if __name__ == "__main__":
+    main()

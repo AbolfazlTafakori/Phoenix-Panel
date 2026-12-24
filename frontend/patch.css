@@ -124,7 +124,7 @@
 .qrShot {display:block;width:min(240px,100%);margin-inline:auto;border-radius:12px}
 .noticeList > div {padding:12px 0;border-bottom:1px solid var(--pvLine)}
 .noticeList > div:last-child {border-bottom:0}
-.noticeList p {margin:0;overflow-wrap:anywhere}
+.noticeList p {margin:0;overflow-wrap:anywhere;white-space:pre-line}
 .noticeList small {color:var(--pvDim);font-size:12px}
 .payTabs .btn {min-width:0}
 .coinTabs .btn {min-width:0;flex-direction:column;gap:2px}

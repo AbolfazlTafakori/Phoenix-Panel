@@ -31,10 +31,15 @@ def browser():
     )
 
 
+FLOOD, gate.hurried = gate.hurried, lambda sender: False
+
+
 class TestGate(unittest.TestCase):
     def setUp(self):
         with gate.conn(True) as c:
             for t in [
+                "ticket_line",
+                "ticket",
                 "notice",
                 "jobs",
                 "bots",
@@ -161,8 +166,8 @@ class TestGate(unittest.TestCase):
             self.assertEqual(
                 self.admin.post("/api/v1/admin/bots", json=data).status_code, 200
             )
-            calls.assert_any_call("setWebhook", url="https://testserver/bot/sales", secret_token=hook, allowed_updates='["message","callback_query"]')
-            self.assertEqual([x.args[0] for x in calls.call_args_list], ["setWebhook", "setMyCommands", "setMyCommands", "setChatMenuButton", "getCustomEmojiStickers", "sendMessage"])
+            calls.assert_any_call("setWebhook", url="https://testserver/bot/sales", secret_token=hook, allowed_updates='["message","callback_query","pre_checkout_query"]')
+            self.assertEqual([x.args[0] for x in calls.call_args_list], ["setWebhook", "setMyCommands", "setMyCommands", "setChatMenuButton", "setChatMenuButton", "getCustomEmojiStickers", "sendMessage"])
             self.assertEqual(calls.call_args.kwargs["chat_id"], 901)
             result = self.admin.get("/api/v1/admin/bots")
             self.assertNotIn(raw, result.text)
@@ -213,7 +218,7 @@ class TestGate(unittest.TestCase):
             made = next(f["secret_token"] for m, f in sent if m == "setWebhook")
             self.assertGreaterEqual(len(made), 32)
             self.secret = {"x-telegram-bot-api-secret-token": made}
-            self.assertIn("فروش امروز", self.send(self.update("/start", peer=901)).json()["text"])
+            self.assertIn("فروش: <b>", self.send(self.update("/admin", peer=901)).json()["text"])
             version = lambda: self.admin.get("/api/v1/admin/bots").json()["sales"]["version"]
 
             # The saved token is enough to try again, now with Premium on the owner's side.
@@ -228,9 +233,9 @@ class TestGate(unittest.TestCase):
             self.assertEqual((again["reached"], again["premium"]), (True, True))
             self.assertTrue(self.admin.get("/api/v1/admin/bots").json()["sales"]["premium"])
             self.secret = {"x-telegram-bot-api-secret-token": [f for m, f in sent if m == "setWebhook"][-1]["secret_token"]}
-            page = self.send(self.update("/start", peer=901)).json()
-            site = page["reply_markup"]["inline_keyboard"][-1][1]
-            self.assertEqual((site["icon_custom_emoji_id"], site["text"]), (botemoji.BUTTON["🌐"], "پنل کامل"))
+            page = self.send(self.update("/admin", peer=901)).json()
+            site = next(b for r in page["reply_markup"]["inline_keyboard"] for b in r if "web_app" in b)
+            self.assertEqual((site["icon_custom_emoji_id"], site["text"]), (botemoji.BUTTON["🌐"], "پنل وب"))
             self.assertIn(f'<tg-emoji emoji-id="{botemoji.TEXT["👑"]}">👑</tg-emoji>', page["text"])
             # One Telegram did not name is left plain.
             self.assertNotIn("icon_custom_emoji_id", page["reply_markup"]["inline_keyboard"][-1][0])
@@ -238,15 +243,19 @@ class TestGate(unittest.TestCase):
             # An update with other emoji: plain until the worker has checked them, once.
             sent.clear()
             with patch("botemoji.VERSION", 99), patch("bots.checked", 0), patch("bots.Bot.call", premium):
-                self.assertNotIn("tg-emoji", self.send(self.update("/start", peer=901)).json()["text"])
+                self.assertNotIn("tg-emoji", self.send(self.update("/admin", peer=901)).json()["text"])
+                old = self.secret
                 bots.refresh_emoji()
-                self.assertIn("tg-emoji", self.send(self.update("/start", peer=901)).json()["text"])
+                # Telegram was asked for the new kinds of update too, with a secret of its own.
+                self.assertEqual(self.client_with(old).status_code, 403)
+                self.secret = {"x-telegram-bot-api-secret-token": [f for m, f in sent if m == "setWebhook"][-1]["secret_token"]}
+                self.assertIn("tg-emoji", self.send(self.update("/admin", peer=901)).json()["text"])
                 bots.checked = 0
                 bots.refresh_emoji()
                 self.assertEqual([m for m, _ in sent].count("sendMessage"), 1)
             self.assertEqual(post(token="", version=version(), disconnect=True).status_code, 200)
             self.assertEqual(sent[-1][0], "deleteWebhook")
-            self.assertEqual(self.send(self.update("/start", peer=901)).status_code, 403)
+            self.assertEqual(self.send(self.update("/admin", peer=901)).status_code, 403)
 
     def test_bot_menu_and_messages(self):
         import io
@@ -297,6 +306,7 @@ class TestGate(unittest.TestCase):
 
             def see(answer):
                 out = answer.json()
+                out["text"] = gate.salesbot.unaired(out["text"])
                 pages.append(out)
                 return out
 
@@ -332,7 +342,8 @@ class TestGate(unittest.TestCase):
                 self.assertIn("پنل نمایندگی: ندارید", mine["text"])
                 mine = tap(mine, "کانفیگ")
                 one = tap(mine, "گوشی")
-                for part in ("🟢 فعال", "12.5 گیگابایت", "▰▰▱", "25%", "5 روز مانده"):
+                self.assertIn("🟢 فعال", flat(one))
+                for part in ("12.5 گیگابایت", "▰▰▱", "25%", "5 روز مانده"):
                     self.assertIn(part, one["text"])
                 self.assertNotIn("secret-link", str(one))
                 self.assertIn("خاموش", str(tap(one, "هشدار")))
@@ -352,10 +363,10 @@ class TestGate(unittest.TestCase):
 
                 # A new purchase by card, its receipt sent as a photo.
                 kinds = tap(menu, "خرید")
-                self.assertEqual(flat(kinds), ["🖥 پنل نمایندگی", "⚡ کانفیگ", "🏠 منوی اصلی"])
-                self.assertIn("1 ترابایت", tap(kinds, "پنل")["text"])
-                kinds = tap(kinds, "کانفیگ")
-                self.assertEqual(flat(kinds), ["💎 اکونومی", "💎 حرفه‌ای", "🔙 بازگشت", "🏠 منوی اصلی"])
+                self.assertEqual(flat(kinds), ["⚡ برای خودم می‌خواهم", "🖥 برای فروش می‌خواهم", "🏠 منوی اصلی"])
+                self.assertIn("1 ترابایت", tap(kinds, "برای فروش")["text"])
+                kinds = tap(kinds, "برای خودم")
+                self.assertEqual(flat(kinds), ["💎 اکونومی", "💎 حرفه‌ای", "🔙 بازگشت"])
                 page = tap(tap(kinds, "اکونومی"), "پنجاه")
                 self.assertNotIn("موجودی", str(flat(page)))
                 self.assertNotIn("آنلاین", str(flat(page)))
@@ -394,7 +405,7 @@ class TestGate(unittest.TestCase):
                     with gate.conn(True) as c:
                         c.execute("UPDATE resource SET body=? WHERE kind='plan' AND id='a'", (plan(title="پنجاه", price=150000, id="a"),))
                     before = count()
-                    self.assertIn("تغییر کرده", tap(page, "آنلاین")["text"])
+                    self.assertIn("همین حالا تغییر کرد", tap(page, "آنلاین")["text"])
                     self.assertEqual((count(), pay.call_count), (before, 1))
 
                 # The wallet: a sum from the buttons by gateway, one typed by card.
@@ -428,7 +439,7 @@ class TestGate(unittest.TestCase):
                 self.assertEqual(balance(), 210000)
                 self.assertIn("باید بین", say("500")["text"] + say("5000")["text"])
                 me = tap(menu, "حساب کاربری")
-                for part in ("Example Test", "member1", "210,000 تومان", "عضویت: 14"):
+                for part in ("Example Test", "member1", "210,000 تومان", "عضویت: <b>14"):
                     self.assertIn(part, me["text"])
                 self.assertIn("شارژ کیف پول", tap(me, "گردش")["text"])
                 self.assertIn("گردش", str(flat(say("/wallet"))))
@@ -436,10 +447,11 @@ class TestGate(unittest.TestCase):
                 for odd in ("c:x", "l:panel", "e:abc", "e:1", "f:1:g:-:1", "f:abc:z:-:1"):
                     self.assertIn("⚠️", see(press(odd))["text"], odd)
 
-                history = tap(menu, "سفارش")
+                history = tap(me, "سفارش")
                 self.assertIn("✅ پنجاه · 3 روز پیش", flat(history))
-                self.assertIn("🔔 اعلان: روشن", flat(tap(menu, "اعلان: خاموش")))
-                tap(menu, "اطلاعیه")
+                self.assertIn("❌ خاموش", flat(me))
+                self.assertIn("✅ روشن", flat(tap(me, "اعلان تلگرام")))
+                tap(me, "اطلاعیه")
                 self.assertIn("متوجه نشدم", say("سلام")["text"])
                 self.assertEqual(press("+h").json()["method"], "sendMessage")
                 self.assertIn("در دسترس نیست", see(press("v:00000000"))["text"])
@@ -454,8 +466,8 @@ class TestGate(unittest.TestCase):
             for out in pages:
                 self.assertEqual(out["parse_mode"], "HTML")
                 self.assertLessEqual(len(out["text"]), 4096)
-                self.assertFalse(re.sub(r"</?(b|i|s|code)>", "", out["text"]).count("<"))
-                for tag in ("b", "i", "s", "code"):
+                self.assertFalse(re.sub(r"</?(b|i|s|code|blockquote)>", "", out["text"]).count("<"), out["text"])
+                for tag in ("b", "i", "s", "code", "blockquote"):
                     self.assertEqual(out["text"].count(f"<{tag}>"), out["text"].count(f"</{tag}>"))
                 for row in out["reply_markup"]["inline_keyboard"]:
                     for b in row:
@@ -484,7 +496,7 @@ class TestGate(unittest.TestCase):
             with patch("bots.client", return_value=Fake()):
                 while job := worker.claim():
                     worker.run(job)
-            self.assertEqual(sorted(sent), [(123, "🔔 پرداخت تأیید شد."), (901, "رسید تازه")])
+            self.assertEqual(sorted(sent), [(123, "🔔\u00a0\u00a0 پرداخت تأیید شد."), (901, "🔔\u00a0\u00a0 رسید تازه")])
             self.assertNotIn("9\"", gate_count("SELECT emoji FROM bots WHERE kind='sales'"))
 
     def opened(self, peer=123, age=0, token="1:" + "t" * 30, **more):
@@ -496,6 +508,90 @@ class TestGate(unittest.TestCase):
         lines = "\n".join(f"{k}={fields[k]}" for k in sorted(fields))
         secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
         return urlencode(dict(fields, hash=hmac.new(secret, lines.encode(), hashlib.sha256).hexdigest()))
+
+    def client_with(self, secret):
+        now_is, self.secret = self.secret, secret
+        try:
+            return self.send(self.update("/admin", peer=901))
+        finally:
+            self.secret = now_is
+
+    def test_flood(self):
+        gate.presses.clear()
+        with patch("access.time.monotonic", side_effect=[i * 0.1 for i in range(40)] + [100]):
+            answers = [FLOOD("5") for _ in range(41)]
+        self.assertEqual(answers.count(True), 10)
+        self.assertFalse(answers[-1])
+        self.assertFalse(FLOOD("6"))
+
+    def test_owner_shops(self):
+        """The owner starts as any customer, crosses to the owner's menu and back, and the site
+        opened from each menu is that menu's: the panel is never opened by Telegram alone."""
+        from types import SimpleNamespace
+
+        def go(text=None, press=None):
+            body = self.update(text or "x", peer=901)
+            if press:
+                msg = body.pop("message")
+                body["callback_query"] = {"id": "1", "from": msg["from"], "data": press, "message": {"message_id": 5, "chat": msg["chat"]}}
+            return self.send(body).json()
+
+        keys = lambda out: [b.get("callback_data") or b.get("web_app", {}).get("url") for r in out["reply_markup"]["inline_keyboard"] for b in r]
+
+        def clean():
+            with gate.conn(True) as c:
+                c.execute("DELETE FROM bots")
+                c.execute("DELETE FROM session WHERE uid IN (SELECT id FROM member WHERE peer='901')")
+                c.execute("DELETE FROM member WHERE peer='901'")
+
+        self.addCleanup(clean)
+        with gate.conn(True) as c:
+            c.execute("INSERT INTO bots(kind,identity,owner_id,version,token) VALUES('sales',?,'901','1','x')", (os.environ["PV_BOT_NAME"],))
+        with patch("bots.valid_hook", return_value=True), patch("bots.client", return_value=SimpleNamespace(token="1:" + "t" * 30, call=lambda *a, **k: {})):
+            shop = go("/start")
+            self.assertIn("~b", keys(shop))
+            self.assertEqual(keys(shop)[-1], "h")
+            self.assertIn("https://testserver/app", keys(shop))
+            self.assertIn("متوجه نشدم", go("zzzz")["text"])
+            desk = go(press="h")
+            self.assertIn("مدیریت", desk["text"])
+            self.assertIn("https://testserver/app?desk=1", keys(desk))
+            self.assertEqual(keys(desk)[-1], "~h")
+            self.assertNotIn("متوجه نشدم", go("zzzz")["text"])
+            self.assertIn("~b", keys(go(press="~h")))
+            self.assertIn("مدیریت", go("/admin")["text"])
+            self.assertIn("~b", keys(go("/start")))
+            with gate.conn() as c:
+                mine = list(c.execute("SELECT id,username,password,role FROM member WHERE peer='901'"))
+            self.assertEqual(len(mine), 1)
+            self.assertEqual((mine[0]["role"], mine[0]["password"]), ("user", "!"))
+
+            phone = browser()
+            opens = lambda desk: phone.post("/account/telegram", json={"data": self.opened(peer=901), "desk": desk}).json()
+            who = lambda: phone.get("/members/me").json().get("role")
+            # Signed in as a customer, then the owner's button: out of the customer's page, to the password.
+            self.assertEqual(opens(False), {"signed": True, "owner": True})
+            self.assertEqual(who(), "user")
+            self.assertEqual(opens(True), {"signed": False, "owner": True})
+            self.assertIsNone(who())
+            # With the password given once, each button goes to its own side and back.
+            with gate.conn(True) as c:
+                admin = c.execute("SELECT id FROM member WHERE role='admin'").fetchone()["id"]
+                c.execute("INSERT INTO session VALUES(?,?,?)", (gate.digest("k" * 43), admin, gate.now() + 3600))
+            phone.cookies.set(gate.COOKIE, "k" * 43, domain="testserver.local", path="/")
+            for _ in range(2):
+                self.assertEqual(who(), "admin")
+                self.assertTrue(opens(False)["signed"])
+                self.assertEqual(who(), "user")
+                self.assertTrue(opens(True)["signed"])
+            self.assertEqual(who(), "admin")
+            # Signing out ends both.
+            opens(False)
+            phone.post("/account/logout", json={})
+            self.assertEqual(opens(True)["signed"], False)
+            self.assertIsNone(who())
+            # Anyone else asking for the panel gets their own page.
+            self.assertEqual(phone.post("/account/telegram", json={"data": self.opened(peer=555), "desk": True}).json(), {"signed": False, "owner": False})
 
     def test_mini_app(self):
         from types import SimpleNamespace
@@ -512,7 +608,7 @@ class TestGate(unittest.TestCase):
         with patch("bots.client", return_value=SimpleNamespace(token="1:" + "t" * 30)):
             phone = browser()
             # Known to Telegram, not to us: the site's own sign-in stays.
-            self.assertEqual(sign(phone, self.opened()).json(), {"signed": False})
+            self.assertEqual(sign(phone, self.opened()).json(), {"signed": False, "owner": False})
             self.assertEqual(phone.get("/members/me").status_code, 403)
             self.assertEqual(phone.post("/pair/telegram", json={"data": self.opened()}).status_code, 403)
             # Signed in with the password, the member links the Telegram that opened it.
@@ -525,7 +621,7 @@ class TestGate(unittest.TestCase):
                         good.replace("123", "124"), "", "hash=", "hash=%D8%A7", self.opened(peer="123")):
                 self.assertEqual(sign(phone, bad).status_code, 403, bad)
             answer = sign(phone, good)
-            self.assertEqual(answer.json(), {"signed": True})
+            self.assertEqual(answer.json(), {"signed": True, "owner": False})
             self.assertIn("samesite=strict", answer.headers["set-cookie"].lower())
             self.assertEqual(phone.get("/members/me").status_code, 200)
             # Telegram's web client shows the site in a frame, with a cookie of its own there.
@@ -535,10 +631,11 @@ class TestGate(unittest.TestCase):
             self.assertEqual(len(answer.headers.get_list("set-cookie")), 2)
             # Telegram alone never opens the management panel.
             boss = browser()
-            self.assertEqual(sign(boss, self.opened(peer=901)).json(), {"signed": False})
+            self.assertEqual(sign(boss, self.opened(peer=901)).json(), {"signed": True, "owner": True})
+            self.assertEqual(boss.get("/members/me").json()["role"], "user")
             self.assertEqual(boss.get("/api/v1/admin/report").status_code, 403)
             self.decide("approved", "rejected")
-            self.assertEqual(sign(phone, good).json(), {"signed": False})
+            self.assertEqual(sign(phone, good).json(), {"signed": False, "owner": False})
             self.assertEqual(phone.get("/members/me").status_code, 403)
 
     def test_owner_menu(self):
@@ -556,6 +653,7 @@ class TestGate(unittest.TestCase):
 
         def see(answer):
             pages.append(answer.json())
+            pages[-1]["text"] = gate.salesbot.unaired(pages[-1]["text"])
             return pages[-1]
 
         def raw(action, told="", peer=901):
@@ -588,7 +686,7 @@ class TestGate(unittest.TestCase):
                 c.execute("INSERT INTO bots(kind,identity,owner_id,version) VALUES('sales',?,'901','1')", (os.environ["PV_BOT_NAME"],))
                 c.execute("INSERT INTO resource VALUES('plan','a',?,1)", (json.dumps(plan),))
                 c.execute("INSERT INTO resource VALUES('lesson','l',?,1)", (json.dumps(dict(id="l", title="اتصال", steps="نصب\nورود", video="https://v.test/1")),))
-            home = say("/start")
+            home = say("/admin")
             member = tap(tap(home, "عضویت"), "Example")
             self.assertIn("در انتظار تأیید", member["text"])
             member = tap(member, "تأیید عضویت")
@@ -614,7 +712,7 @@ class TestGate(unittest.TestCase):
                     c.execute("INSERT INTO sale(id,uid,method,amount,snapshot,state,created,expires,idem,request_hash,review_required) VALUES(?,?,'card',?,?,'pending_review',?,0,?,'h',?)",
                               (id, self.key, 120000 + late, json.dumps({"plan": plan}), gate.now(), id, late))
                     c.execute("INSERT INTO proof VALUES(?,?,'1234',?,?)", (id, "telegram/" + id, b"jpeg", id))
-            queue = tap(say("/start"), "رسیدها")
+            queue = tap(say("/admin"), "رسیدها")
             self.assertEqual(sum("پنجاه" in b["text"] for r in queue["reply_markup"]["inline_keyboard"] for b in r), 2)
             ref = gate.salesbot.short
             order = see(raw("i:" + ref("s1")))
@@ -649,13 +747,13 @@ class TestGate(unittest.TestCase):
             self.assertIn("⚠️", tap(page, "خاموش")["text"])
             tap(tap(tap(home, "پلن"), "پنجاه"), "خاموش")
             self.assertEqual(one("SELECT enabled FROM resource WHERE kind='plan'"), 0)
-            tap(tap(tap(home, "تنظیمات"), "فروش"), "بله")
+            tap(tap(tap(tap(home, "تنظیمات"), "وضعیت دکمه"), "فروش"), "بله")
             self.assertFalse(json.loads(one("SELECT body FROM resource WHERE kind='settings'"))["sales"])
-            self.assertIn("فروش متوقف", say("/start")["text"])
+            self.assertIn("فروش متوقف", say("/admin")["text"])
 
             # A message to everyone is shown first, and sent once.
             text = "خبر <تازه>\nخط دوم"
-            sure = say(text, tap(tap(home, "همگانی"), "همهٔ"))
+            sure = say(text, tap(tap(home, "بخش پیام"), "همهٔ"))
             tell = {**sure, "text": sure["text"].replace("&lt;", "‹").replace("&gt;", "›")}
             tap(tell, "بفرست")
             tap(tell, "بفرست")
@@ -664,16 +762,16 @@ class TestGate(unittest.TestCase):
             # The member writes to support and reads the answer.
             menu = say("/start", peer=123)
             self.assertEqual([b["web_app"]["url"] for r in menu["reply_markup"]["inline_keyboard"] for b in r if "web_app" in b], ["https://testserver/app"])
-            self.assertIn("نصب", see(raw(menu["reply_markup"]["inline_keyboard"][4][0]["callback_data"], peer=123))["text"] + see(raw("j:" + ref("l"), peer=123))["text"])
+            self.assertIn("نصب", see(raw(next(b["callback_data"] for r in menu["reply_markup"]["inline_keyboard"] for b in r if "آموزش" in b["text"]), peer=123))["text"] + see(raw("j:" + ref("l"), peer=123))["text"])
             question = see(raw("+k", peer=123))
             self.assertIn("رسید", say("سلام " * 60, question, peer=123)["text"])
             job = json.loads(one("SELECT body FROM jobs WHERE kind='owner' ORDER BY due DESC,id LIMIT 1") if one("SELECT count(*) FROM jobs WHERE kind='owner'") == 1
-                             else one("SELECT body FROM jobs WHERE kind='owner' AND body LIKE '%f:say%'"))
+                             else one("SELECT body FROM jobs WHERE kind='owner' AND body LIKE '%f:reply%'"))
             screen = gate.bots.owner_screen(job["body"], job["buttons"])
             answer = see(raw(screen[1][0][0][1]))
             self.assertIn("فرستاده شد", say("پاسخ", answer)["text"])
-            self.assertEqual(one("SELECT count(*) FROM notice WHERE body='💬 پیام پشتیبانی: پاسخ'"), 1)
-            for _ in range(6):
+            self.assertEqual(one("SELECT count(*) FROM notice WHERE body='💬 پاسخ پشتیبانی' || char(10) || char(10) || 'پاسخ'"), 1)
+            for _ in range(10):
                 last = say("باز", question, peer=123)
             self.assertIn("⚠️", last["text"])
             self.assertEqual(self.send(self.update("ا" * 200, peer=123)).content, b"")
@@ -690,7 +788,7 @@ class TestGate(unittest.TestCase):
             self.assertEqual(raw("r", peer=567).content, b"")
         for out in pages:
             self.assertLessEqual(len(out["text"]), 4096)
-            self.assertFalse(re.sub(r"</?(b|i|s|code)>", "", out["text"]).count("<"))
+            self.assertFalse(re.sub(r"</?(b|i|s|code|blockquote)>", "", out["text"]).count("<"), out["text"])
             for row in out["reply_markup"].get("inline_keyboard", []):
                 for b in row:
                     self.assertLessEqual(len(b.get("callback_data", "").encode()), 64)
@@ -880,7 +978,7 @@ class TestGate(unittest.TestCase):
             b"",
         )
         self.silent("/admin", peer=901, kind="group")
-        self.assertEqual(self.send(self.update("/start", peer=901)).json()["chat_id"], 901)
+        self.assertEqual(self.send(self.update("/admin", peer=901)).json()["chat_id"], 901)
         self.assertEqual(
             self.send(self.update("/admin", peer=901)).json()["chat_id"], 901
         )

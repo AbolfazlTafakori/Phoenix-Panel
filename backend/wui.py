@@ -130,6 +130,11 @@ class WUI:
                 "capacity": int(row.get("quotaBytes", 0)),
                 "ends": ends, "state": row.get("status", "active")}
 
+    def rotate(self, external):
+        """New keys for every file of this client and a new link; the old ones stop at once."""
+        self.request("POST", f"clients/{int(external)}/rotate-keys", json={"subToken": True})
+        return self.subscription(external)
+
     def suspend(self, external):
         self.request("PATCH", f"clients/{int(external)}", json={"status": "disabled"})
 
@@ -516,6 +521,6 @@ def link(id: str, d: Link, request: Request):
                        row["used"], int(row["paused"]), row["unit"]))
             c.execute("INSERT INTO provider_service VALUES(?,?,?)", (sid, provider, row["external"]))
             audit(c, admin, "link", sid)
-        notify(c, d.uid, ("پنل «" if panels else "سرویس «") + ready[0]["title"] + "» به حساب شما منتقل شد."
-               if len(ready) == 1 else f"{len(ready)} سرویس به حساب شما منتقل شد.")
+        notify(c, d.uid, ("🎉 پنل به حساب شما اضافه شد\n\n🖥 پنل: " if panels else "🎉 سرویس به حساب شما اضافه شد\n\n📦 سرویس: ") + ready[0]["title"]
+               if len(ready) == 1 else f"🎉 {len(ready)} سرویس به حساب شما اضافه شد\n\nاز «سرویس‌های من» آن‌ها را ببینید.")
     return {"linked": len(ready)}

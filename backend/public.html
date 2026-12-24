@@ -733,7 +733,7 @@ const authTab = (tab, title, i) =>
     "bare " + (isReg === (tab === "register") ? "selected" : ""),
     tab,
   );
-let isReg = false;
+let isReg = new URLSearchParams(location.search).has("ref");
 const showcase = () => `<section class="showcase" aria-label="فونیکس وریفای">
 <div class="orbit"><div class="ember"></div>
 <svg viewBox="-250 -250 500 500" fill="none" stroke="#ff0000" aria-hidden="true">
@@ -748,8 +748,10 @@ const showcase = () => `<section class="showcase" aria-label="فونیکس ور�
 <h1>فونیکس <span>وریفای</span></h1>
 <p>سامانه خصوصی اعضا</p>
 </section>`;
+// Opened from the owner's menu in Telegram: only the way into the panel, and to the page asked for.
+const desk = (/^[a-z]{1,20}$/.exec(new URLSearchParams(location.search).get("desk") || "") || [""])[0];
 Views.auth = () => {
-  const locked = db.settings.lock;
+  const locked = db.settings.lock || !!desk;
   if (locked) isReg = false;
   const login = field(
     "username",
@@ -768,14 +770,14 @@ Views.auth = () => {
     isReg ? "حداقل 12 کاراکتر" : "رمز عبور خود را وارد کنید",
   );
   return `${entryHeader(true)}<main class="authWrap wrap">
- <section class="panel authCard ${isReg ? "reg" : ""}"><div class="authHeading"><h2>${isReg ? "ایجاد حساب کاربری" : "خوش آمدید"}</h2><p>${isReg ? "نام کاربری را با حروف لاتین و رمز را با حداقل 12 کاراکتر بنویسید." : "با نام کاربری و رمز عبور وارد شوید."}</p></div>
- <div class="segment">${authTab("login", "ورود به حساب", "log-in")}${authTab("register", "ثبت‌نام", "user-round-plus")}</div>
- ${locked ? msg("ثبت‌نام موقتاً بسته است.") : ""}
+ <section class="panel authCard ${isReg ? "reg" : ""}"><div class="authHeading"><h2>${isReg ? "ایجاد حساب کاربری" : desk ? "ورود به پنل مدیریت" : "خوش آمدید"}</h2><p>${isReg ? "نام کاربری را با حروف لاتین و رمز را با حداقل 12 کاراکتر بنویسید." : desk ? "نام کاربری و رمز مدیر را وارد کنید." : "با نام کاربری و رمز عبور وارد شوید."}</p></div>
+ ${desk ? "" : `<div class="segment">${authTab("login", "ورود به حساب", "log-in")}${authTab("register", "ثبت‌نام", "user-round-plus")}</div>`}
+ ${locked && !desk ? msg("ثبت‌نام موقتاً بسته است.") : ""}
  <form class="stack" id="${isReg ? "register" : "login"}">
  ${isReg ? field("fullName", "نام و نام خانوادگی", "", 'required minlength="3" autocomplete="name"', "user-round", "نام کامل") + login + contactFields({}, true) + pass : login + pass}
  <button class="btn primary submitAuth" type="submit">${isReg ? "ثبت درخواست عضویت" : "ورود به حساب"}${icon("arrow-left", 21)}</button>
  </form>
- <div class="pvPrivateNote">${icon("lock-keyhole", 15)}<span>${isReg ? "درخواست عضویت پس از بررسی مدیر فعال می‌شود." : "دسترسی فقط برای اعضای تأییدشده است."}</span></div>
+ <div class="pvPrivateNote">${icon("lock-keyhole", 15)}<span>${isReg ? "درخواست عضویت پس از بررسی مدیر فعال می‌شود." : desk ? "این بخش فقط برای مدیر است." : "دسترسی فقط برای اعضای تأییدشده است."}</span></div>
  </section>${showcase()}</main>${footer()}`;
 };
 const header = (guest = false) => siteBar(guest);
@@ -853,7 +855,7 @@ Object.assign(actions, {
 forms.login = async (d) => {
   await rpc("/account/login", d);
   const selection=new URLSearchParams(location.search).get("selection");
-  location.replace(selection?"/?selection="+encodeURIComponent(selection):"/");
+  location.replace(selection?"/?selection="+encodeURIComponent(selection):desk?"/#"+desk:"/");
 };
 forms.register = async (d) => {
   const { phone, handle } = contactValues(d);
@@ -863,6 +865,7 @@ forms.register = async (d) => {
     password: d.password,
     phone,
     handle,
+    ref: (new URLSearchParams(location.search).get("ref") || "").slice(0, 40),
   });
   location.replace("/");
 };

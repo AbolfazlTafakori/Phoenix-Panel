@@ -1,13 +1,12 @@
 import hashlib, io, json, os, secrets, time
 from decimal import Decimal, ROUND_UP
 from typing import Literal
-import qrcode
-from PIL import Image
 from cryptography.fernet import Fernet
 from fastapi import APIRouter, HTTPException, Request, Response, UploadFile, Form
 from pydantic import BaseModel, ConfigDict, Field
 from database import conn, pg
 import chains
+import words
 
 router = APIRouter(prefix="/api/v1")
 lock = " FOR UPDATE" if pg else ""
@@ -63,12 +62,29 @@ def audit(c, actor, action, subject):
             )
 
 
-def notify(c, uid, message):
-    id = key()
-    c.execute(
-        "INSERT INTO notice(id,uid,body,created) VALUES(?,?,?,?)",
+def notify(c, uid, message, id=None, **extra):
+    """With an id of its own a message is written only once; False when it was already.
+    What else the worker must know of it (see worker.show) goes in `extra`."""
+    id = id or key()
+    if not c.execute(
+        "INSERT INTO notice(id,uid,body,created) VALUES(?,?,?,?) ON CONFLICT DO NOTHING",
         (id, uid, message, now()),
-    )
+    ).rowcount:
+        return False
+    push(c, uid, id, body=message, **extra)
+    return True
+
+
+def to_place(c, place, message):
+    """Into a channel or group of the owner's, as the worker finds time."""
+    bot = c.execute("SELECT identity FROM bots WHERE kind='sales'").fetchone()
+    if bot and bot["identity"]:
+        c.execute("INSERT INTO jobs(id,kind,body,due) VALUES(?,?,?,?)",
+                  ("owner/" + key(), "owner", json.dumps({"bot": bot["identity"], "body": message, "buttons": (), "to": place}), now()))
+
+
+def push(c, uid, id, **what):
+    """To this member's Telegram only, when it is linked."""
     user = c.execute(
         """SELECT id AS uid,peer,bot,linkedAt FROM member WHERE id=? AND status='approved'
                    AND role='user' AND alerts=1 AND peer IS NOT NULL""",
@@ -77,22 +93,28 @@ def notify(c, uid, message):
     if user:
         c.execute(
             "INSERT INTO jobs(id,kind,body,due) VALUES(?,?,?,?)",
-            (id, "alert", json.dumps(dict(user, body=message)), now()),
+            (id, "alert", json.dumps(dict(user, **{k: v for k, v in what.items() if v})), now()),
         )
 
 
-WAITING = "📦 سفارش پرداخت‌شده منتظر تحویل شماست: {}"
+WAITING = "📦 سفارش منتظر تحویل شماست\n\n🧾 سفارش: {}\n💳 پرداخت آن انجام شده است."
 
 
-def tell_owner(c, message, *buttons):
+def tell_owner(c, message, *buttons, room="order"):
     """A Telegram message to the owner through the sales bot, when one is connected.
-    A button is (label, owner's menu action); kinds of ids are shortened by the bot."""
+    A button is (label, owner's menu action); kinds of ids are shortened by the bot.
+    `room` is the kind of news, which may have a group of its own (club.ROOMS)."""
     bot = c.execute("SELECT identity FROM bots WHERE kind='sales'").fetchone()
     if bot and bot["identity"]:
-        c.execute(
-            "INSERT INTO jobs(id,kind,body,due) VALUES(?,?,?,?)",
-            ("owner/" + key(), "owner", json.dumps({"bot": bot["identity"], "body": message, "buttons": buttons}), now()),
-        )
+        import club
+
+        # One job each: a helper who blocked the bot must not keep the news from the owner.
+        for to, theirs in [(None, buttons), *club.listeners(c, buttons, room)]:
+            c.execute(
+                "INSERT INTO jobs(id,kind,body,due) VALUES(?,?,?,?)",
+                ("owner/" + key(), "owner", json.dumps(
+                    {"bot": bot["identity"], "body": message, "buttons": theirs, **({"to": to} if to else {})}), now()),
+            )
 
 
 def resource(c, kind, id):
@@ -108,6 +130,10 @@ def resource(c, kind, id):
 
 
 def settings(c):
+    return c.once("resource", "settings", lambda: read_settings(c))
+
+
+def read_settings(c):
     row = c.execute(
         "SELECT body FROM resource WHERE kind='settings' AND id='main'"
     ).fetchone()
@@ -168,6 +194,10 @@ class Resource(Input):
     gb: int = Field(default=1, gt=0, le=10**6)
     percent: int = Field(default=0, ge=0, le=100)
     limit: int = Field(default=1, gt=0, le=10**7)
+    each: int = Field(default=0, ge=0, le=1000)  # of a coupon, by one person; 0 is no limit
+    agents: bool = False  # a coupon or a plan for resellers only
+    after: str = Field(default="", max_length=600)  # what buyers of this plan are told with it
+    cap: int = Field(default=0, ge=0, le=10**7)  # how many of this plan may be sold; 0 is no limit
     body: str = ""
     destination: str = Field(default="", max_length=200)
     network: str = ""
@@ -202,7 +232,7 @@ class Resource(Input):
 class Quote(Input):
     plan: str
     service: str | None = None
-    method: Literal["wallet", "card", "crypto", "gateway"]
+    method: Literal["wallet", "card", "crypto", "gateway", "stars"]
     destination: str = ""
     coupon: str = ""
     rules: str
@@ -421,6 +451,25 @@ def credit(d: Credit, request: Request):
         return {"ok": True}
 
 
+def plan_refused(c, uid, plan):
+    """Why this member may not buy this plan, or ""."""
+    if plan.get("agents") and not c.execute("SELECT agent FROM member WHERE id=?", (uid,)).fetchone()[0]:
+        return "این پلن فقط برای همکاران فروش است."
+    if plan.get("cap") and c.execute("SELECT count(*) FROM sale WHERE state='approved' AND snapshot LIKE ?",
+                                     (f'%"id": "{plan["id"]}"%',)).fetchone()[0] >= plan["cap"]:
+        return "ظرفیت این پلن پر شده است."
+    return ""
+
+
+def coupon_refused(c, uid, code):
+    """Why this member may not use this code, or ""."""
+    if code.get("agents") and not c.execute("SELECT agent FROM member WHERE id=?", (uid,)).fetchone()[0]:
+        return "این کد فقط برای همکاران فروش است."
+    mine = c.execute("SELECT count(*) FROM sale WHERE uid=? AND coupon=? AND state IN ('quoted','pending_review','approved','revoked')",
+                     (uid, code["id"])).fetchone()[0]
+    return "شما قبلاً از این کد استفاده کرده‌اید." if code.get("each") and mine >= code["each"] else ""
+
+
 def adjust(c, admin, d):
     ref = "credit/" + d.idem
     old = c.execute("SELECT * FROM ledger WHERE ref=?", (ref,)).fetchone()
@@ -438,7 +487,7 @@ def bought(c, service_id):
     """The plan a service was last bought or renewed with; None when it came without one."""
     row = c.execute(
         """SELECT snapshot FROM sale WHERE service_id=? AND state='approved' AND delivery='delivered'
-        ORDER BY created DESC,paid DESC LIMIT 1""", (service_id,)).fetchone()
+        AND request_hash<>'extra' ORDER BY created DESC,paid DESC LIMIT 1""", (service_id,)).fetchone()
     plan = json.loads(row[0])["plan"] if row else {}
     if not plan or plan["id"] == "manual":
         return None
@@ -532,6 +581,10 @@ def bill(c, uid, id, base, method, destination, snap, unique):
         snap["gateway"] = {
             "provider": "resid", "payment_link_id": link["id"], "url": link["url"],
             "total_rial": int(link["total_amount_rial"])}
+    elif method == "stars":
+        import care
+
+        snap["stars"] = care.invoice(c, id, snap["plan"]["title"], base)
     else:
         dest = resource(c, method, destination)
         snap["destination"] = dest
@@ -599,7 +652,7 @@ TOPUP = 10_000, 200_000_000
 def topup(c, uid, amount, method, destination, idem):
     """An order that fills the wallet. It is paid and approved like any other."""
     check(TOPUP[0] <= amount <= TOPUP[1], f"مبلغ شارژ باید بین {TOPUP[0]:,} و {TOPUP[1]:,} تومان باشد.")
-    check(method in ("gateway", "card", "crypto"))
+    check(method in ("gateway", "card", "crypto", "stars"))
     expire(c)
     id, unique = key(), settings(c).get("unique_price", True)
     snap = {"plan": dict(id="topup", category="wallet", title="شارژ کیف پول", price=amount, days=0, gb=0, rules=""),
@@ -613,8 +666,9 @@ def topup(c, uid, amount, method, destination, idem):
     return id
 
 
-def place(c, uid, d):
-    """One order, for the site and the sales bot alike."""
+def place(c, uid, d, plan=None, deal=None, quiet=False):
+    """One order, for the site and the sales bot alike. From our own code only: a `plan`
+    already prepared, and a `deal` (percent, tag) in place of the member's own."""
     fingerprint = hashlib.sha256(d.model_dump_json().encode()).hexdigest()
     expire(c)
     previous = c.execute(
@@ -624,8 +678,11 @@ def place(c, uid, d):
         check(previous["request_hash"] == fingerprint)
         return output(previous)
     check(settings(c).get("sales", True), "فروش متوقف است.")
-    plan = resource(c, "plan", d.plan)
-    prepare_plan(c, uid, plan, d.service)
+    if plan is None:
+        plan = resource(c, "plan", d.plan)
+        why = plan_refused(c, uid, plan)
+        check(not why, why)
+        prepare_plan(c, uid, plan, d.service)
     check(d.rules == plan["rules"])
     discount = 0
     if d.coupon:
@@ -639,10 +696,23 @@ def place(c, uid, d):
             (d.coupon,),
         ).fetchone()[0]
         check(used < code["limit"], "ظرفیت تخفیف تمام شده است.")
+        why = coupon_refused(c, uid, code)
+        check(not why, why)
         discount = (plan["price"] * code["percent"] + 50) // 100
+    import growth
+
+    # The better of the two, never both; a code that loses is not spent.
+    percent, tag = deal or growth.deal(c, uid, plan, d.service)
+    coupon = d.coupon
+    if growth.off(plan["price"], percent) > discount:
+        if not deal:
+            growth.claim(c, uid, tag)
+        discount, coupon = growth.off(plan["price"], percent), ""
+    else:
+        tag = ""
     base = plan["price"] - discount
     total = base
-    snap = {"plan": plan, "discount": discount, "base": base}
+    snap = {"plan": plan, "discount": discount, "base": base, **({"deal": tag} if tag else {})}
     state = "approved" if not base or d.method == "wallet" else "quoted"
     unique = settings(c).get("unique_price", True)
     id = key()
@@ -651,7 +721,8 @@ def place(c, uid, d):
     if state == "approved":
         if total:
             wallet(c, uid, -total, "purchase/" + id, uid, "خرید")
-        notify(c, uid, "خرید ثبت شد و در انتظار تحویل است.")
+        if not quiet:
+            notify(c, uid, words.say(c, "bought"))
     row = c.execute(
         """INSERT INTO sale(id,uid,requested,snapshot,amount,coupon,expires,method,state,created,paid,request_hash,idem,unique_price)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *""",
@@ -661,7 +732,7 @@ def place(c, uid, d):
             d.service,
             json.dumps(snap),
             total,
-            d.coupon,
+            coupon,
             deadline(snap),
             d.method,
             state,
@@ -689,46 +760,50 @@ def grant(d: Grant, request: Request):
     and deliver it through the normal pipeline (e.g. to onboard an existing
     reseller). Reuses prepare_plan and allocate so there is one delivery path."""
     with conn(True) as c:
-        admin = actor(c, request, True, True)
-        previous = c.execute(
-            "SELECT * FROM sale WHERE uid=? AND idem=?", (d.uid, d.idem)
-        ).fetchone()
-        if previous:
-            return output(previous)
-        check(
-            c.execute(
-                "SELECT 1 FROM member WHERE id=? AND status='approved' AND role='user'",
-                (d.uid,),
-            ).fetchone(),
-            "کاربر تأییدشده یافت نشد.",
-        )
-        plan = resource(c, "plan", d.plan)
-        prepare_plan(c, d.uid, plan, d.service, manual=True)
-        snap = {"plan": plan, "discount": 0, "base": 0, "granted_by": admin}
-        id = key()
-        row = c.execute(
-            """INSERT INTO sale(id,uid,requested,snapshot,amount,coupon,expires,method,state,created,paid,request_hash,idem,unique_price)
-            VALUES(?,?,?,?,0,NULL,?,'wallet','approved',?,?,?,?,0) RETURNING *""",
-            (
-                id, d.uid, d.service, json.dumps(snap), now() + 900, now(), now(),
-                hashlib.sha256(d.model_dump_json().encode()).hexdigest(), d.idem,
-            ),
-        ).fetchone()
-        from stock import allocate
+        return granted(c, actor(c, request, True, True), d)
 
-        # A renewal of a service that lives on no provider needs nobody else.
-        if not allocate(c, id) and d.service and not plan.get("wui_panel") and not c.execute(
-            "SELECT 1 FROM provider_service WHERE service_id=?", (d.service,)
-        ).fetchone():
-            deliver(c, row, "")
-        row = c.execute("SELECT * FROM sale WHERE id=?", (id,)).fetchone()
-        notify(c, d.uid, "سرویس شما توسط مدیر تمدید شد." if d.service and row["delivery"] == "delivered"
-               else "یک سرویس توسط مدیر به شما اختصاص داده شد."
-               + ("" if row["delivery"] == "delivered" else " پس از آماده‌شدن خبرتان می‌کنیم."))
-        audit(c, admin, "grant", id)
-        # queued: a provider job is on its way; otherwise the owner must deliver it.
-        return dict(output(row), queued=bool(c.execute(
-            "SELECT 1 FROM jobs WHERE id=?", ("provider/" + id,)).fetchone()))
+
+def granted(c, admin, d, quiet=False):
+    previous = c.execute(
+        "SELECT * FROM sale WHERE uid=? AND idem=?", (d.uid, d.idem)
+    ).fetchone()
+    if previous:
+        return output(previous)
+    check(
+        c.execute(
+            "SELECT 1 FROM member WHERE id=? AND status='approved' AND role='user'",
+            (d.uid,),
+        ).fetchone(),
+        "کاربر تأییدشده یافت نشد.",
+    )
+    plan = resource(c, "plan", d.plan)
+    prepare_plan(c, d.uid, plan, d.service, manual=True)
+    snap = {"plan": plan, "discount": 0, "base": 0, "granted_by": admin}
+    id = key()
+    row = c.execute(
+        """INSERT INTO sale(id,uid,requested,snapshot,amount,coupon,expires,method,state,created,paid,request_hash,idem,unique_price)
+        VALUES(?,?,?,?,0,NULL,?,'wallet','approved',?,?,?,?,0) RETURNING *""",
+        (
+            id, d.uid, d.service, json.dumps(snap), now() + 900, now(), now(),
+            hashlib.sha256(d.model_dump_json().encode()).hexdigest(), d.idem,
+        ),
+    ).fetchone()
+    from stock import allocate
+
+    # A renewal of a service that lives on no provider needs nobody else.
+    if not allocate(c, id) and d.service and not plan.get("wui_panel") and not c.execute(
+        "SELECT 1 FROM provider_service WHERE service_id=?", (d.service,)
+    ).fetchone():
+        deliver(c, row, "")
+    row = c.execute("SELECT * FROM sale WHERE id=?", (id,)).fetchone()
+    if not quiet:
+        notify(c, d.uid, "🔄 سرویس شما تمدید شد\n\nتمدید توسط مدیر انجام شد." if d.service and row["delivery"] == "delivered"
+               else "🎉 یک سرویس به شما اختصاص داده شد\n\n" + ("از «سرویس‌های من» آن را ببینید."
+                                              if row["delivery"] == "delivered" else "پس از آماده‌شدن خبرتان می‌کنیم."))
+    audit(c, admin, "grant", id)
+    # queued: a provider job is on its way; otherwise the owner must deliver it.
+    return dict(output(row), queued=bool(c.execute(
+        "SELECT 1 FROM jobs WHERE id=?", ("provider/" + id,)).fetchone()))
 
 
 @router.post("/admin/assign")
@@ -762,8 +837,8 @@ def assign(d: Assign, request: Request):
              now(), now(), now(), fingerprint, d.idem),
         ).fetchone()
         deliver(c, row, d.credential)
-        notify(c, d.uid, "پنل «" + d.title + "» به شما اختصاص داده شد." if d.kind == "panel"
-               else "سرویس «" + d.title + "» به شما اختصاص داده شد.")
+        notify(c, d.uid, ("🎉 یک پنل به شما اختصاص داده شد\n\n🖥 پنل: " if d.kind == "panel"
+                          else "🎉 یک سرویس به شما اختصاص داده شد\n\n📦 سرویس: ") + d.title)
         audit(c, admin, "grant", id)
         return output(c.execute("SELECT * FROM sale WHERE id=?", (id,)).fetchone())
 
@@ -778,7 +853,7 @@ def recredential(id: str, d: Credential, request: Request):
             (cipher().encrypt(d.credential.encode()).decode(), id),
         ).fetchone()
         check(row, "سرویس یافت نشد.", 404)
-        notify(c, row["uid"], "اطلاعات اتصال سرویس «" + row["title"] + "» به‌روز شد.")
+        notify(c, row["uid"], "🔑 اطلاعات اتصال به‌روز شد\n\n📦 سرویس: " + row["title"])
         audit(c, admin, "service", id)
         return {"ok": True}
 
@@ -812,6 +887,8 @@ def again(c, admin, id):
 
 def image_bytes(file):
     try:
+        from PIL import Image  # Heavy, and most visits show no picture.
+
         with Image.open(file.file, formats=["PNG", "JPEG", "WEBP"]) as img:
             check(max(img.size) <= 5000 and img.width * img.height <= 12000000)
             buf = io.BytesIO()
@@ -870,13 +947,18 @@ def record_proof(c, uid, id, tracking, last4, data, strict=False):
         ),
     )
     late = row["expires"] <= now()
+    import selling
 
     def unchanged(kind, item):
+        if item["id"] == selling.CUSTOM:
+            return selling.same(c, item)
         item_row = c.execute(
             "SELECT body FROM resource WHERE kind=? AND id=? AND enabled=1",
             (kind, item["id"]),
         ).fetchone()
-        return item_row and json.loads(item_row[0]) == item
+        # An order for a W-UI plan also holds where it is made (prepare_plan); only what
+        # the owner wrote counts.
+        return item_row and all(item.get(k) == v for k, v in json.loads(item_row[0]).items())
 
     changed = not (
         (snap["plan"]["category"] == "wallet"
@@ -900,8 +982,8 @@ def record_proof(c, uid, id, tracking, last4, data, strict=False):
     audit(c, uid, "proof", id)
     if alone:
         return {"late": False, "checking": True}
-    tell_owner(c, f"🧾 رسید تازه برای بررسی: {snap['plan']['title']} · {row['amount']:,} تومان",
-               ("🧾 بررسی رسید", "i", id))
+    tell_owner(c, f"🧾 رسید تازه برای بررسی\n\n💎 پلن: {snap['plan']['title']}\n💰 مبلغ: {row['amount']:,} تومان",
+               ("🧾 بررسی رسید", "i", id), room="receipt")
     return {"late": late}
 
 
@@ -987,7 +1069,9 @@ def settle(c, admin, id, d):
             from stock import allocate
 
             allocate(c, id)
-        message = "پرداخت تأیید شد." if approve else "پرداخت رد شد. " + d.reason
+        plan = json.loads(r["snapshot"])["plan"]["title"]
+        message = (f"✅ پرداخت شما تأیید شد\n\n💎 پلن: {plan}\n💰 مبلغ: {r['amount']:,} تومان" if approve
+                   else f"❌ پرداخت شما تأیید نشد\n\n💎 پلن: {plan}\n📋 علت: {d.reason}")
     elif d.action == "revoke":
         check(r["state"] == "approved" and d.reason.strip())
         if json.loads(r["snapshot"])["plan"]["category"] == "wallet":
@@ -1029,7 +1113,7 @@ def settle(c, admin, id, d):
             "UPDATE sale SET state='revoked',reason=?,refunded=? WHERE id=?",
             (d.reason, r["amount"] if d.refund else 0, id),
         )
-        message = "تأیید پرداخت لغو شد."
+        message = f"❌ سفارش شما لغو شد\n\n📋 علت: {d.reason}" + ("\n💰 مبلغ آن به کیف پول شما برگشت." if d.refund and r["amount"] else "")
     else:
         check(r["state"] == "approved" and r["delivery"] in ("pending", "needs_review"))
         # A renewal must reach W-UI, or the next sync would undo it.
@@ -1040,7 +1124,7 @@ def settle(c, admin, id, d):
             check(not c.execute("SELECT 1 FROM jobs WHERE id=? AND state='running'",
                                 ("provider/" + id,)).fetchone(), "پنل همین حالا در حال ساخت این سرویس است.")
         deliver(c, r, d.credential)
-        message = "سرویس تحویل شد."
+        message = words.ready(c, json.loads(r["snapshot"])["plan"])
     audit(c, admin, d.action, id)
     notify(c, uid, message)
 
@@ -1124,16 +1208,22 @@ def payment_qr(id: str, request: Request):
         check(row)
         value = json.loads(row[0])["destination"]["destination"]
     buf = io.BytesIO()
+    import qrcode
+
     qrcode.make(value).save(buf, format="PNG")
     return Response(buf.getvalue(), media_type="image/png")
+
+
+def credential(s):
+    """What connects to this service, while it is live."""
+    check(not s["paused"] and (s["ends"] == 0 or s["ends"] > now()) and (s["capacity"] == 0 or s["used"] < s["capacity"]))
+    return cipher().decrypt(s["credential"].encode()).decode()
 
 
 @router.get("/services/{id}/secret")
 def secret(id: str, request: Request, qr: bool = False, part: int | None = None):
     with conn() as c:
-        s = service(c, actor(c, request), id)
-        check(not s["paused"] and (s["ends"] == 0 or s["ends"] > now()) and (s["capacity"] == 0 or s["used"] < s["capacity"]))
-        value = cipher().decrypt(s["credential"].encode()).decode()
+        value = credential(service(c, actor(c, request), id))
     if part is not None:
         # One link of a delivery that holds several, one per line.
         links = [x.strip() for x in value.split("\n") if x.strip()]
@@ -1141,6 +1231,8 @@ def secret(id: str, request: Request, qr: bool = False, part: int | None = None)
         value = links[part]
     if qr:
         buf = io.BytesIO()
+        import qrcode
+
         qrcode.make(value).save(buf, format="PNG")
         return Response(buf.getvalue(), media_type="image/png")
     return {"value": value}
@@ -1250,8 +1342,7 @@ def data(request: Request):
                 p
                 for p in products
                 if p["kind"] != "plan"
-                or not p.get("type_id")
-                or p["type_id"] in available
+                or (not p.get("type_id") or p["type_id"] in available) and (not p.get("agents") or u["agent"])
             ]
         for p in products:
             if p.get("kind") == "crypto":

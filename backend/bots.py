@@ -20,7 +20,7 @@ def vault():
 
 
 def get(c, kind):
-    return c.execute("SELECT * FROM bots WHERE kind=?", (kind,)).fetchone()
+    return c.once("bots", kind, lambda: c.execute("SELECT * FROM bots WHERE kind=?", (kind,)).fetchone())
 
 
 def sales(c):
@@ -134,7 +134,7 @@ def configure(d: Config, request: Request):
                 check(origin.startswith("https://"), "برای وب‌هوک دامنهٔ HTTPS تنظیم کنید.")
                 try:
                     registered = bot.call("setWebhook", url=origin + "/bot/sales",
-                                          secret_token=hook, allowed_updates='["message","callback_query"]')
+                                          secret_token=hook, allowed_updates=UPDATES)
                 except Unavailable:
                     registered = False
                 check(registered is True, "ثبت وب‌هوک فروش در تلگرام موفق نبود.", 502)
@@ -232,8 +232,9 @@ def refresh_emoji():
     checked = time.time()
     try:
         bot = client(row)
+        rehook(row, bot)
         furnish(bot, row["owner_id"])
-        try_emoji(bot, row["identity"], row["owner_id"], "✨ ربات فروش به‌روز شد.")
+        try_emoji(bot, row["identity"], row["owner_id"], "✨ ربات فروش به‌روز شد\n\nمنوها و پیام‌های تازه را ببینید.")
     except Unavailable:
         pass
 
@@ -241,7 +242,8 @@ def refresh_emoji():
 def send(bot, chat, screen, icons=None):
     import salesbot
 
-    out = salesbot.message(int(chat), screen, icons)
+    # A public channel goes by its @name.
+    out = salesbot.message(chat if str(chat).startswith("@") else int(chat), screen, icons)
     # Over form data Telegram wants nested values as JSON strings.
     return bot.call("sendMessage", **{k: json.dumps(v) if isinstance(v, dict) else v for k, v in out.items()})
 
@@ -263,20 +265,56 @@ def deliver(row, chat, screen):
         return sent
 
 
+def post(row, chat, screen):
+    """Into a channel. Telegram may refuse premium emoji there; that says nothing of our chats."""
+    from salesbot import icons
+
+    bot, have = client(row), icons(row)
+    try:
+        return send(bot, chat, screen, have)
+    except Refused:
+        if not have.get("t"):
+            raise
+        return send(bot, chat, screen)
+
+
 def owner_screen(message, buttons=None):
     """`buttons` are what tell_owner() stored: (label, action, id it is about)."""
     import salesbot
 
-    rows = [[(label, f"+{action}:{salesbot.short(id)}", "success") for label, action, id in buttons]] if buttons else []
-    return salesbot.esc(message), rows + [[("👑 منوی مدیریت", "+h", "primary")]]
+    rows = [[(label, f"+{action}:{salesbot.short(id)}", "danger" if label[0] == "❌" else "success") for label, action, id in buttons[i:i + 2]] for i in range(0, len(buttons), 2)] if buttons else []
+    return salesbot.letter(message), rows + [[("👑 منوی مدیریت", "+h", "primary")]]
 
 
-def photo(row, chat, data, caption):
+def photo(row, chat, data, caption, name="receipt.jpg", sorry="⚠️ عکس فرستاده نشد؛ رسید را در پنل سایت ببینید."):
+    from salesbot import airy
+
     try:
-        client(row).call("sendPhoto", chat_id=int(chat), caption=caption, files={"photo": ("receipt.jpg", data, "image/jpeg")})
+        client(row).call("sendPhoto", chat_id=int(chat), caption=airy(caption),
+                         files={"photo": (name, data, "image/png" if name.endswith("png") else "image/jpeg")})
     except Unavailable:
         try:
-            deliver(row, chat, ("⚠️ عکس فرستاده نشد؛ رسید را در پنل سایت ببینید.", []))
+            deliver(row, chat, (sorry, []))
+        except Unavailable:
+            pass
+
+
+def document(row, chat, name, data, caption):
+    from salesbot import airy
+
+    try:
+        client(row).call("sendDocument", chat_id=int(chat), caption=airy(caption), files={"document": (name, data, "text/plain")})
+    except Unavailable:
+        deliver(row, chat, ("⚠️ فایل فرستاده نشد؛ دوباره بزنید.", []))
+
+
+def again(row, chat, photo, caption=""):
+    """A picture Telegram already has, by its id."""
+    try:
+        client(row).call("sendPhoto", chat_id=int(chat), photo=photo, caption=caption)
+    except Unavailable:
+        try:
+            deliver(row, chat, ("⚠️ عکس در دسترس نیست.", []))
         except Unavailable:
             pass
 
@@ -287,8 +325,20 @@ def listed(*pairs):
 
 COMMANDS = listed(("start", "منوی اصلی"), ("plans", "خرید سرویس"), ("services", "سرویس‌های من"), ("orders", "سفارش‌ها"),
                   ("wallet", "شارژ کیف پول"), ("account", "حساب کاربری"), ("help", "آموزش و پشتیبانی"))
-OWNER_COMMANDS = listed(("start", "منوی مدیریت"), ("receipts", "رسیدهای منتظر بررسی"), ("orders", "سفارش‌ها"),
-                        ("members", "کاربران"), ("report", "گزارش فروش"), ("plans", "پلن‌ها"), ("settings", "تنظیمات"))
+OWNER_COMMANDS = listed(("start", "منوی اصلی"), ("admin", "منوی مدیریت"), ("receipts", "رسیدهای منتظر بررسی"), ("orders", "سفارش‌ها"),
+                        ("tickets", "تیکت‌ها"), ("members", "کاربران"), ("report", "گزارش فروش"), ("plans", "پلن‌ها"), ("settings", "تنظیمات"))
+
+
+UPDATES = '["message","callback_query","pre_checkout_query"]'
+
+
+def rehook(row, bot):
+    """Ask Telegram for the kinds of update this version understands. Only a digest of the
+    old secret is kept, so it is given a new one."""
+    origin, secret = os.getenv("PV_ORIGIN", ""), secrets.token_urlsafe(32)
+    if origin.startswith("https://") and bot.call("setWebhook", url=origin + "/bot/sales", secret_token=secret, allowed_updates=UPDATES) is True:
+        with conn(True) as c:
+            c.execute("UPDATE bots SET hook_hash=? WHERE kind='sales' AND version=?", (hashlib.sha256(secret.encode()).hexdigest(), row["version"]))
 
 
 def furnish(bot, owner_id):
@@ -299,6 +349,8 @@ def furnish(bot, owner_id):
     if origin.startswith("https://"):
         steps.append(("setChatMenuButton", {"menu_button": json.dumps(
             {"type": "web_app", "text": "ورود به سایت", "web_app": {"url": origin + "/app"}})}))
+        steps.append(("setChatMenuButton", {"chat_id": int(owner_id), "menu_button": json.dumps(
+            {"type": "web_app", "text": "پنل مدیریت", "web_app": {"url": origin + "/app?desk=1"}})}))
     for method, fields in steps:
         try:
             bot.call(method, **fields)

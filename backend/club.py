@@ -17,7 +17,7 @@ TOPICS = {"tech": ("⚡", "مشکل اتصال"), "pay": ("💳", "پرداخت 
 ROOMS = {"receipt": "🧾 رسید و پرداخت", "order": "📦 سفارش و تحویل", "ticket": "💬 تیکت‌ها", "join": "👤 عضو تازه", "trial": "🎁 اکانت تست"}
 
 HELPER = {"h", "r", "d", "j", "o", "i", "k", "K", "x", "X", "t", "D", "u", "m", "J", "s", "S", "v", "z",
-          "tl", "tv", "tq", "tf", "qu"}
+          "tl", "tv", "tq", "tf", "qu", "aR", "aS"}
 HELPER_ASKS = {"reject", "deliver", "say", "reply"}
 
 

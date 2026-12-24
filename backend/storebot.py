@@ -7,7 +7,7 @@ import re
 import secrets
 import care
 import growth
-import resid
+import gateways
 import salesbot
 import shop
 from adminbot import HOME, once, person, plan_rows, resource
@@ -85,6 +85,8 @@ def plan_more(c, admin, origin, ref):
         [("📋 کپی لینک خرید", "copy:" + link)], [(label, f"+f:{tag}:{ref}") for tag, (_, label) in list(FIELDS.items())[:2]],
         [(label, f"+f:{tag}:{ref}") for tag, (_, label) in list(FIELDS.items())[2:4]],
         [(FIELDS["pcap"][1], f"+f:pcap:{ref}"), ("👥 برای همه باز شود" if p.get("agents") else "💼 فقط برای همکاران", f"pa:{ref}:{seen}")],
+        [("📦 کانفیگ‌های آماده", "sk:" + ref)],
+        *([[onoff(p.get("on_first"), f"pf:{ref}:{seen}"), ("⏳ شروع از اولین اتصال", f"pf:{ref}:{seen}")]] if p["category"] == "config" else []),
         [("➕ پلن تازه از روی این", "+f:pcopy:" + ref, BUY)], [("🔙 بازگشت", "P:" + ref)]]
 
 
@@ -164,15 +166,14 @@ def section(c, admin, origin, ref):
 
 def ways(c, admin, origin):
     g, rows = growth.load(c), []
-    ready = resid.configured()
-    rows.append([("✅ روشن" if ready else "❌ خاموش", "gw", *[BUY] * ready), ("💳 درگاه آنلاین رسید", "gw")])
+    rows.append([onoff(gateways.offered(c) or gateways.offered(c, True), "yg"), ("💳 درگاه‌های آنلاین", "yg")])
     for r in c.execute("SELECT kind,id,body,enabled FROM resource WHERE kind IN ('card','crypto') ORDER BY kind,id"):
         d, code = json.loads(r["body"]), r["kind"][1]
         rows.append([onoff(r["enabled"], f"gt:{code}:{short(r['id'])}:{d.get('version', 0)}"),
                      (("💳 " if r["kind"] == "card" else "🪙 ") + f"{d['title'][:22]} · {d['destination'][-4:]}", f"gt:{code}:{short(r['id'])}:{d.get('version', 0)}")])
     rows.append([onoff(g.stars, "E:stars"), ("⭐ استارز تلگرام", "E:stars")])
     return page("💳 <b>روش‌های پرداخت</b>", "روی وضعیت بزنید تا برای مشتری خاموش یا روشن شود.",
-                hint("کیف پول همیشه هست. درگاه آنلاین از تنظیمات سرور و رمزارز از پنل وب ثبت می‌شود.")), rows + [
+                hint("کیف پول همیشه هست. رمزارز از پنل وب ثبت می‌شود.")), rows + [
         [("➕ افزودن کارت", "+f:card", BUY)], [("🌐 افزودن رمزارز در پنل", salesbot.desk(origin, "finance"))], [("🔙 بخش مالی", "fi")]]
 
 

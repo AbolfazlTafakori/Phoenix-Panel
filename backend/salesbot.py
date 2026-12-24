@@ -170,7 +170,7 @@ def for_owner(screen):
     """A customer's screen as the owner sees it: "~" tells its buttons from those of the owner's
     menu, which use the same letters; "desk" is the way into that menu."""
     text, rows = screen
-    if isinstance(rows, str):
+    if isinstance(rows, (str, dict)):
         return screen
 
     def turn(action):
@@ -195,12 +195,15 @@ def site(origin, page="", selection="", desk=False):
 
 
 def message(chat, screen, icons=None):
-    """Rows of buttons, or a string: the hint of a question to be answered by typing."""
+    """Rows of buttons, or a string: the hint of a question to be answered by typing, or a
+    keyboard as Telegram takes it."""
     text, rows = screen
     out = {"chat_id": chat, "text": dress(airy(text), icons), "parse_mode": "HTML",
            "link_preview_options": {"is_disabled": True}}
     if isinstance(rows, str):
         out["reply_markup"] = {"force_reply": True, "input_field_placeholder": rows}
+    elif isinstance(rows, dict):
+        out["reply_markup"] = rows
     elif rows:
         out["reply_markup"] = {"inline_keyboard": [[button(b, icons or {}) for b in row] for row in rows]}
     return out
@@ -312,11 +315,11 @@ def home(c, uid, origin):
     else:
         text = page(words.screen(c, "new", name=m["fullName"]), box(
             "<b>1.</b> پلنی را که به کارتان می‌آید انتخاب کنید", "<b>2.</b> همین‌جا پرداخت کنید", "<b>3.</b> لینک را بگیرید و وصل شوید"),
-            "🎁 هنوز مطمئن نیستید؟ اول رایگان تست کنید، بعد تصمیم بگیرید." if g.trial and m["trial"] is None else
+            "🎁 هنوز مطمئن نیستید؟ اول رایگان تست کنید، بعد تصمیم بگیرید." if growth.may_try(c, g, uid) else
             "💬 بین پلن‌ها مانده‌اید؟ از پشتیبانی بپرسید تا با هم انتخاب کنیم.", known if m["balance"] else "")
     if g.contact:
         text = page(text, f"💬 پشتیبانی آنلاین: {g.contact}")
-    shown = dict(offered(c, g), T=g.trial and m["trial"] is None, ag=g.agents or m["agent"])
+    shown = dict(offered(c, g), T=growth.may_try(c, g, uid), ag=g.agents or m["agent"])
     links = {"ot:" + short(x["id"]): x for x in g.links}
 
     def press(k):
@@ -334,7 +337,7 @@ def home(c, uid, origin):
 
 
 # The front page, row by row, until the owner arranges it; the first of a row is on the left.
-MENU = [["site"], ["ag"], ["s", "b"], ["T"], ["w"], ["u", "I"], ["z", "tk"], ["ck"], ["ru", "wh"]]
+MENU = [["site"], ["ag"], ["s", "b"], ["T"], ["dc"], ["w"], ["u", "I"], ["z", "tk"], ["ck"], ["ru", "wh"]]
 # These have a place in the account page, so the front page does without them.
 ASIDE = ["o", "n", "a"]
 
@@ -365,13 +368,14 @@ def arranged(g):
 
 def offered(c, g):
     """The buttons of features that may be off, and whether each is on."""
-    return {"T": g.trial, "I": g.referral, "wh": g.wheel, "ag": g.agents, "ru": bool(g.terms)}
+    return {"T": g.trial, "I": g.referral, "wh": g.wheel, "ag": g.agents, "ru": bool(g.terms),
+            "dc": any(x.get("public") for x in selling.codes(c))}
 
 
 MENU_ACTIONS = {"ck": "lo"}
 TITLES = {"b": "🛒 خرید سرویس", "T": "🎁 دریافت اکانت تست (رایگان)", "s": "📦 سرویس‌های من", "o": "🧾 سفارش‌ها",
           "u": "👤 حساب کاربری", "w": "💰 شارژ کیف پول", "wh": "🎯 گردونهٔ شانس", "I": "👥 زیرمجموعه‌گیری",
-          "ck": "🔎 افزودن و بررسی کانفیگ", "ag": "💼 همکاری در فروش", "n": "📣 اطلاعیه‌ها", "z": "📚 آموزش‌ها",
+          "ck": "🔎 افزودن و بررسی کانفیگ", "dc": "🎁 کدهای تخفیف", "ag": "💼 همکاری در فروش", "n": "📣 اطلاعیه‌ها", "z": "📚 آموزش‌ها",
           "ru": "📋 قوانین", "tk": "💬 پشتیبانی", "site": "🌐 ورود به سایت"}
 
 
@@ -521,7 +525,10 @@ def section(c, uid, origin, ref):
         size = "" if re.search("گیگ|ترا|نامحدود|کاربر", plain) or not volume(p) else " · " + volume(p)
         return f"{'⭐' if best and p is best[0] else KINDS[kind][0]} {plain}{size} · {amount(p.get('price', 0))}"[:60]
 
-    return page(f"{colour(d)} <b>{esc(title)}</b>", esc(d.get("body", "").strip()[:500]) if not facts else "",
+    import perks
+
+    percent, until = perks.offer(growth.load(c), plans[0])
+    return page(f"{colour(d)} <b>{esc(title)}</b>", f"🎁 <b>{percent}% تخفیف</b> روی همهٔ این پلن‌ها، تا {jalali(until)}" if percent else "", esc(d.get("body", "").strip()[:500]) if not facts else "",
                 box(*("✅ " + esc(x[:100]) for x in facts), *shared, head="با این سرویس چه می‌گیرید؟" if facts else "در همهٔ این پلن‌ها") if facts or any(shared) else "",
                 box(more) if more else "", hint("پلنتان را بزنید؛ تا خودتان تأیید نکنید، پولی پرداخت نمی‌شود.")), [
         [(label(p), f"p:{short(p['id'])}:-", BUY if not best or p is best[0] else GO)] for p in plans
@@ -531,15 +538,20 @@ def section(c, uid, origin, ref):
 COIN_MARKS = {"USDT": "💵", "TRX": "🔺", "BNB": "🔶", "GRAM": "💠"}
 
 
-def methods(c, action):
-    """A button for every way of paying that is set up; {} in the action takes the way."""
-    import resid
+def methods(c, action, uid=None, fill=False):
+    """A button for every way of paying that is set up, and open to this member; {} in the
+    action takes the way."""
+    import gateways
+    import partner
 
-    rows = [[("💳 پرداخت آنلاین", action.format("g:-"), BUY)]] if resid.configured() else []
+    gates = gateways.offered(c, fill)
+    rows = [[("💳 پرداخت آنلاین" if len(gates) == 1 and not g.title else f"💳 {g.name}", action.format("g:" + ("-" if g.id == "resid" else short(g.id))), BUY)] for g in gates]
     coins = []
     for r in c.execute("SELECT kind,id,body FROM resource WHERE kind IN ('card','crypto') AND enabled=1 ORDER BY kind,id"):
         d = json.loads(r["body"])
         if r["kind"] == "card":
+            if uid and partner.no_card(c, uid):
+                continue
             rows.append([(f"💳 کارت به کارت · {d['title']}", action.format("c:" + short(r["id"])), GO)])
         elif chains.rate(c, d, now()):
             known = list(chains.COINS)
@@ -583,6 +595,10 @@ def plan_page(c, uid, origin, ref, service="-", cref=""):
     s = pick(own(c, uid), service) if service != "-" else None
     plans = renewals(c, s)[1] if s else [p for _, _, items, _ in shelf(c, uid) for p in items]
     p = pick(plans, ref)
+    import partner
+    import perks
+
+    g = growth.load(c)
     percent, tag, code = selling.best(c, uid, p, s and s["id"], coded(c, cref))
     full = p.get("price", 0)
     price = full - growth.off(full, percent)
@@ -598,9 +614,12 @@ def plan_page(c, uid, origin, ref, service="-", cref=""):
         lines.append(f"👤 اتصال هم‌زمان: <b>{p['device_limit']} کاربر</b>")
     old = max(p.get("old_price", 0), full)
     if percent:
-        name = {"first": "خرید اول", "code": f"کد {esc(code)}", "agent": "همکاری"}.get(tag, "ویژهٔ شما")
+        name = {"sale": "این روزها", "first": "خرید اول", "code": f"کد {esc(code)}", "agent": "همکاری"}.get(tag, "ویژهٔ شما")
         lines.append(f"🎁 تخفیف {name}: <b>{percent}%</b>")
     lines.append(f"💰 مبلغ قابل پرداخت: {f'<s>{amount(old)}</s> ' if old > price else ''}<b>{amount(price)}</b>")
+    abroad = perks.dollars(c, g, price)
+    if abroad:
+        lines.append(f"▫️ به دلار: <b>{abroad}</b>")
     if old > price:
         lines.append(f"🎉 سود شما از این خرید: <b>{amount(old - price)}</b>")
     notice = described(c, p.get("type_id") or "").get("important_notice", "").strip()
@@ -615,17 +634,19 @@ def plan_page(c, uid, origin, ref, service="-", cref=""):
         rows.append([("✅ فعال‌سازی رایگان", f"y:{key}:w:-:{tail}", BUY)])
         note = "🎉 چیزی برای پرداخت نیست؛ فقط فعالش کنید."
     else:
-        rows = methods(c, f"y:{key}:{{}}:{tail}")
-        balance = c.execute("SELECT balance FROM member WHERE id=?", (uid,)).fetchone()[0]
-        if balance >= price:
-            rows = first_green([[(f"💰 کیف پول · موجودی {amount(balance)}", f"q:{key}:w:-:{tail}")], *rows])
+        rows = methods(c, f"y:{key}:{{}}:{tail}", uid)
+        balance, able = c.execute("SELECT balance FROM member WHERE id=?", (uid,)).fetchone()[0], partner.able(c, uid)
+        if able >= price:
+            rows = first_green([[(f"💰 کیف پول · موجودی {amount(balance)}" if balance >= price else f"💰 خرید اعتباری · تا {amount(able)}", f"q:{key}:w:-:{tail}")], *rows])
+        elif rows and g.mix and balance:
+            rows.append([(f"💰 {amount(balance)} از کیف پول، بقیه از راه دیگر", f"mx:{key}:{tail}", GO)])
         elif rows:
             rows.append([("➕ شارژ کیف پول", "w", GO)])
         if not rows:
             note = "فعلاً روش پرداختی فعال نیست؛ به پشتیبانی پیام دهید."
         elif not code and any(not shop.coupon_refused(c, uid, x) for x in selling.codes(c)):
             rows.append([("🎁 کد تخفیف دارم", f"+D:{ref}:{service}", GO)])
-        if not s and p["category"] == "config" and growth.load(c).bulk:
+        if not s and p["category"] == "config" and g.bulk:
             rows.append([("🛒 خرید انبوه", "B:" + ref, GO)])
     back = f"r:{service}" if s else "t:" + short(next(id for id, _, items, _ in shelf(c, uid) if p in items))
     return page(*lines, note), rows + [[("🔙 بازگشت", back)]]
@@ -639,7 +660,8 @@ def confirm(c, uid, origin, ref, service, method, dest, seen, nonce):
     price = p.get("price", 0) - growth.off(p.get("price", 0), percent)
     balance = c.execute("SELECT balance FROM member WHERE id=?", (uid,)).fetchone()[0]
     return (page("💰 <b>پرداخت از کیف پول</b>", box(f"💎 پلن: <b>{esc(p['title'])}</b>", f"💳 مبلغ: <b>{amount(price)}</b>",
-                                                     f"💰 موجودی بعد از خرید: <b>{max(0, balance - price):,} تومان</b>"), "با تأیید شما، مبلغ از کیف پول کم و سفارش همان لحظه ثبت می‌شود."),
+                                                     f"💰 موجودی بعد از خرید: <b>{max(0, balance - price):,} تومان</b>",
+                                                     f"🧾 به بدهی شما اضافه می‌شود: <b>{price - balance:,} تومان</b>" if price > balance else ""), "با تأیید شما، مبلغ از کیف پول کم و سفارش همان لحظه ثبت می‌شود."),
             [[("✅ بله، پرداخت کن", f"y:{ref}:{service}:{method}:{dest}:{seen}:{nonce}", BUY)],
              [("❌ انصراف", f"p:{ref}:{service}", STOP)]])
 
@@ -730,6 +752,8 @@ def service(c, uid, origin, ref):
         lines.append(f"📊 مصرف تا امروز: <b>{size(used, unit)}</b>")
     if s["ends"] > now():
         lines.append(f"⏳ اعتبار: <b>{days_left(s)} روز مانده</b>")
+    elif s["waits"] and not s["ends"]:
+        lines.append(f"⏳ اعتبار: <b>{s['waits']} روز</b> از اولین اتصال")
     ending = mark != "🟢" or share >= .8 or 0 < s["ends"] <= now() + 5 * 86400
     last, plans = renewals(c, s)
     bought = c.execute("SELECT min(paid) FROM sale WHERE service_id=? AND uid=?", (s["id"], uid)).fetchone()[0]
@@ -737,7 +761,7 @@ def service(c, uid, origin, ref):
     # The facts as a table: the value on the left, its name on the right.
     rows = [[(value, "v:" + ref), (label, "v:" + ref)] for value, label in (
         (s["title"][:40], "💎 نام پلن"), (jalali(bought) if bought else "", "📅 تاریخ خرید"),
-        (jalali(s["ends"]) if s["ends"] else "نامحدود", "⏳ تاریخ انقضا"),
+        (jalali(s["ends"]) if s["ends"] else "از اولین اتصال" if s["waits"] else "نامحدود", "⏳ تاریخ انقضا"),
         (rest, "👥 ظرفیت" if unit == 1 else "📊 حجم باقی‌مانده"), (f"{mark} {name}", "⚙️ وضعیت")) if value]
     if s["kind"] == "config" and mark == "🟢":
         rows.append([("🔗 لینک اتصال و QR", f"L:{ref}:0", GO if ending and plans else BUY)])
@@ -751,8 +775,11 @@ def service(c, uid, origin, ref):
         rows.append([onoff(s["autorenew"], "R:" + ref), ("🔄 تمدید خودکار", "R:" + ref)])
     rows.append([onoff(not s["mute"], "m:" + ref), ("🔔 هشدار سرویس", "m:" + ref)])
     import carebot
+    import perks
 
     rows += carebot.extras(g, s, ref)
+    if perks.movable(c, g, s):
+        rows.append([("🔄 تغییر سرور و پروتکل", "lc:" + ref)])
     rows.append([("✏️ تغییر نام", "+rn:" + ref, GO)] + (
         [("📤 انتقال کانفیگ", "+A:" + ref, GO)] if g.transfer and s["kind"] == "config" and not s["paused"] else []))
     rows.append([("🔑 اطلاعات اتصال در سایت", site(origin, "hub"), GO)])
@@ -806,7 +833,8 @@ def order(c, uid, origin, ref):
         dest = snap.get("destination") or {}
         if r["method"] == "gateway":
             lines.append("💳 سفارشتان آماده است و فقط پرداختش مانده.\nدکمهٔ زیر را بزنید؛ به محض تأیید، همین‌جا خبرتان می‌کنیم.")
-            rows = [[("💳 پرداخت آنلاین", snap["gateway"]["url"], BUY)], check_again]
+            asks = snap["gateway"]["provider"] != "resid"  # These are asked, not waited for.
+            rows = [[("💳 پرداخت آنلاین", snap["gateway"]["url"], BUY)], [("🔄 بررسی وضعیت", "gk:" + ref, GO)] if asks else check_again]
         elif r["method"] == "stars":
             lines.append(box(f"⭐ مقدار: <b>{snap['stars']['count']:,} استارز</b>", head="پرداخت با استارز") + "\n\nدکمهٔ زیر را بزنید؛ پرداخت همین‌جا در تلگرام انجام می‌شود.")
             rows = [[(f"⭐ پرداخت {snap['stars']['count']:,} استارز", snap["stars"]["url"], BUY)], check_again]
@@ -881,7 +909,7 @@ SUMS = 100_000, 200_000, 500_000, 1_000_000, 2_000_000, 5_000_000
 
 def wallet(c, uid, origin):
     balance = c.execute("SELECT balance FROM member WHERE id=?", (uid,)).fetchone()[0]
-    if not methods(c, "{}"):
+    if not methods(c, "{}", uid, True):
         return page("💰 <b>کیف پول</b>", box(f"💰 موجودی: <b>{balance:,} تومان</b>"),
                     "فعلاً روش پرداختی برای شارژ فعال نیست؛ به پشتیبانی پیام دهید."), [[HOME]]
     g = growth.load(c)
@@ -898,7 +926,7 @@ def fill(c, uid, origin, value):
           f"مبلغ شارژ باید بین {format(shop.TOPUP[0], ',')} و {format(shop.TOPUP[1], ',')} تومان باشد.")
     value = int(value)
     return page("➕ <b>شارژ کیف پول</b>", box(f"💰 مبلغ شارژ: <b>{amount(value)}</b>"), "از کدام راه پرداخت می‌کنید؟"), methods(
-        c, f"f:{value}:{{}}:{secrets.token_hex(4)}") + [[("🔙 بازگشت", "w")]]
+        c, f"f:{value}:{{}}:{secrets.token_hex(4)}", uid, True) + [[("🔙 بازگشت", "w")]]
 
 
 def fund(c, uid, origin, value, method, dest, nonce):
@@ -955,10 +983,10 @@ def trial(c, uid, origin):
     g = growth.load(c)
     row = c.execute("SELECT body FROM resource WHERE kind='plan' AND id=?", (g.trial_plan,)).fetchone()
     check(g.trial and row, "اکانت تست فعلاً فعال نیست.")
-    check(c.execute("SELECT trial FROM member WHERE id=?", (uid,)).fetchone()[0] is None, "شما اکانت تست را قبلاً گرفته‌اید.")
+    check(growth.may_try(c, g, uid), "شما اکانت تست را قبلاً گرفته‌اید.")
     p = json.loads(row[0])
     return (page(words.screen(c, "trial"),
-                 box(f"📊 حجم: <b>{volume(p)}</b>", f"📅 مدت: <b>{term(p)}</b>", "💰 هزینه: <b>رایگان</b>"), "بدون پرداخت و بدون تعهد؛ هر نفر یک بار."),
+                 box(f"📊 حجم: <b>{volume(p)}</b>", f"📅 مدت: <b>{term(p)}</b>", "💰 هزینه: <b>رایگان</b>"), "بدون پرداخت و بدون تعهد" + ("؛ هر نفر یک بار." if g.trial_max == 1 else f"؛ هر نفر تا {g.trial_max} بار.")),
             [[("🎁 همین حالا رایگان بگیرید", "G", BUY)], [HOME]])
 
 
@@ -996,7 +1024,9 @@ def extra_ask(c, uid, origin, ref, what):
     balance = c.execute("SELECT balance FROM member WHERE id=?", (uid,)).fetchone()[0]
     text = page("➕ <b>افزایش سرویس</b>", box(f"📦 سرویس: <b>{esc(s['label'] or s['title'])}</b>", f"➕ افزایش: <b>{label}</b>",
                                               f"💳 هزینه: <b>{amount(price)}</b>", f"💰 موجودی شما: <b>{balance:,} تومان</b>"))
-    if balance < price:
+    import partner
+
+    if partner.able(c, uid) < price:
         return page(text, f"⚠️ {price - balance:,} تومان دیگر لازم است."), [
             [("➕ شارژ کیف پول", "w", BUY)], [("🔙 بازگشت", "E:" + ref)]]
     return page(text, "انجام شود؟"), [[("✅ بله، پرداخت کن", f"Y:{ref}:{what}:{price}:{secrets.token_hex(4)}", BUY)], [("❌ انصراف", "E:" + ref, STOP)]]
@@ -1167,7 +1197,7 @@ def bulk_plan(c, uid, ref):
     g = growth.load(c)
     p = pick([p for _, _, items, kind in shelf(c, uid) for p in items if kind == "config" and p.get("price")], ref)
     check(g.bulk and settings(c).get("sales", True), "خرید انبوه فعلاً فعال نیست.")
-    percent = growth.bulk_rate(c, uid, g)
+    percent = growth.bulk_rate(c, uid, g, p)
     return g, p, p["price"] - growth.off(p["price"], percent), percent
 
 
@@ -1196,7 +1226,9 @@ def bulk_ask(c, uid, origin, ref, count):
     text = page("🧾 <b>پیش‌فاکتور خرید انبوه</b>", box(f"💎 پلن: <b>{esc(p['title'])}</b>", f"📦 تعداد: <b>{n} عدد</b>",
                 f"💳 قیمت نهایی: <b>{amount(n * each)}</b>", f"💰 موجودی شما: <b>{balance:,} تومان</b>"), *rule_lines(p))
     back = [("🔙 بازگشت", "B:" + ref)]
-    if balance < n * each:
+    import partner
+
+    if partner.able(c, uid) < n * each:
         return page(text, f"⚠️ خرید انبوه از کیف پول است و {n * each - balance:,} تومان دیگر لازم دارید."), [
             [short_of(n * each - balance)], back]
     return page(text, "همه یک‌جا از کیف پول پرداخت شود؟"), [[("💰 پرداخت با موجودی", f"O:{ref}:{n}:{fingerprint(p, percent)}:{secrets.token_hex(4)}", BUY)], back]
@@ -1245,8 +1277,10 @@ def custom_page(c, uid, origin, gb, days):
     lines = ["🧾 <b>یک قدم تا وصل شدن</b>", box(f"💎 پلن: <b>{esc(p['title'])}</b>", f"🎁 تخفیف: <b>{percent}%</b>" if percent else "",
                                               f"💰 مبلغ قابل پرداخت: <b>{amount(price)}</b>"), *rule_lines(p)]
     action = f"W:{gb}:{days}:{{}}:{fingerprint(p, percent)}:{secrets.token_hex(4)}"
-    rows = methods(c, action)
-    balance = c.execute("SELECT balance FROM member WHERE id=?", (uid,)).fetchone()[0]
+    import partner
+
+    rows = methods(c, action, uid)
+    balance = partner.able(c, uid)
     if balance >= price:
         rows.append([(f"💰 پرداخت {amount(price)} با موجودی", action.format("w:-"), GO)])
     elif rows:
@@ -1339,6 +1373,7 @@ def transaction(c, uid, origin, event):
 def act(c, uid, event, origin, download, later):
     import carebot
     import clubbot
+    import perkbot
 
     tag = clubbot.tagged(event.get("told"))
     if "data" in event:
@@ -1347,13 +1382,14 @@ def act(c, uid, event, origin, download, later):
             return qr(c, uid, origin, *args, later)
         if name == "ry" and len(args) == 2:
             return rotate(c, uid, origin, *args, later)
-        if name in carebot.LATER and len(args) == carebot.LATER[name][1]:
-            return carebot.LATER[name][0](c, uid, origin, *args, later)
+        slow = carebot.LATER.get(name) or perkbot.LATER.get(name)
+        if slow and len(args) == slow[1]:
+            return slow[0](c, uid, origin, *args, later)
         if name == "bn":
             return clubbot.banner(c, uid, origin, later)
         if name == "tf" and len(args) == 1:
             return clubbot.picture(c, uid, *args, later)
-        view, count = ROUTES.get(name) or clubbot.ROUTES.get(name) or carebot.ROUTES.get(name) or (home, 0)
+        view, count = ROUTES.get(name) or clubbot.ROUTES.get(name) or carebot.ROUTES.get(name) or perkbot.ROUTES.get(name) or (home, 0)
         return view(c, uid, origin, *args) if len(args) == count else home(c, uid, origin)
     if event.get("photo"):
         if tag and tag[1] in ("topic", "reply") or event.get("told", "").strip().endswith("#support"):

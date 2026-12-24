@@ -156,18 +156,19 @@ def store(rows, news):
     changed = []
     for row in rows:
         state = news.get((row["provider"], row["external_id"]))
-        if state and figures(row, state) != (row["used"], row["capacity"], row["ends"]):
-            changed.append((*figures(row, state), row["id"]))
+        waits = state["waiting"] if state and "online" in state else 0
+        if state and (*figures(row, state), waits) != (row["used"], row["capacity"], row["ends"], row["waits"]):
+            changed.append((*figures(row, state), waits, row["id"]))
     if changed:
         with conn(True) as c:
             for values in changed:
                 # A renewal being applied writes its own figures.
-                c.execute("""UPDATE service SET used=?,capacity=?,ends=? WHERE id=? AND archived=0
+                c.execute("""UPDATE service SET used=?,capacity=?,ends=?,waits=? WHERE id=? AND archived=0
                           AND NOT EXISTS (SELECT 1 FROM sale WHERE requested=service.id
                           AND state='approved' AND delivery='processing')""", values)
 
 
-MAPPED = """SELECT s.id,s.uid,s.used,s.capacity,s.ends,s.bytes_per_gb,p.provider,p.external_id
+MAPPED = """SELECT s.id,s.uid,s.used,s.capacity,s.ends,s.waits,s.bytes_per_gb,p.provider,p.external_id
     FROM service s JOIN provider_service p ON p.service_id=s.id
     WHERE s.archived=0 AND p.provider LIKE 'wui:%'"""
 

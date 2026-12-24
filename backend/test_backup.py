@@ -1,6 +1,6 @@
 """Backups as the owner uses them. With PV_TEST_URL (a superuser on an empty PostgreSQL
 database) the site runs under the limited role that migrate.py sets up, as in production."""
-import io, os, secrets, tarfile, tempfile, unittest
+import io, json, os, secrets, tarfile, tempfile, unittest
 from pathlib import Path
 from unittest.mock import patch
 from cryptography.fernet import Fernet
@@ -75,6 +75,7 @@ class Backup(unittest.TestCase):
                 balance=c.execute("SELECT balance FROM member WHERE id='m'").fetchone()[0],
                 title=c.execute("SELECT title FROM service WHERE id='s'").fetchone()[0],
                 peer=c.execute("SELECT peer FROM member WHERE id='m'").fetchone()[0],
+                gate=shop.cipher().decrypt(json.loads(c.execute("SELECT body FROM resource WHERE kind='gateway'").fetchone()[0])["keys"].encode()),
                 bot=c.execute("SELECT username FROM bots WHERE kind='sales'").fetchone()[0],
                 members=c.execute("SELECT count(*) FROM member").fetchone()[0])
 
@@ -94,6 +95,8 @@ class Backup(unittest.TestCase):
                       (seal(b"secret-config"),))
             c.execute("INSERT INTO wui_panel(id,title,base_url,token) VALUES('w','panel','https://example.test',?)", (seal(b"token"),))
             c.execute("INSERT INTO stock(id,plan,credential,fingerprint,created) VALUES('k','p',?,'old',0)", (seal(b"spare"),))
+            c.execute("INSERT INTO resource(kind,id,body,enabled) VALUES('gateway','zarinpal',?,1)",
+                      (json.dumps(dict(id="zarinpal", enabled=True, keys=seal(b'{"merchant": "m-1"}'))),))
             c.execute("UPDATE member SET peer='77',bot='B',linkedAt=5,alerts=1 WHERE id='m'")
             c.execute("INSERT INTO bots(kind,identity,username,owner_id,version) VALUES('sales','B','shopbot','9','1')")
         with self.assertRaises(ValueError):

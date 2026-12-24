@@ -66,7 +66,7 @@ def derive(password, salt):
     ).hex()
 
 
-import words, shop, bots, bot_selection, salesbot, adminbot, care, club, clubbot, growth
+import words, shop, bots, bot_selection, salesbot, adminbot, care, club, clubbot, growth, perks, perkbot
 from database import conn
 from sqlalchemy.exc import IntegrityError
 from argon2 import PasswordHasher
@@ -81,7 +81,9 @@ async def boundary(request: Request, call_next):
     if request.headers.get("host") != URL.netloc:
         return Response(status_code=400)
     if request.method == "POST":
-        if request.url.path not in ("/bot/sales", "/bot/backup", "/pay/resid"):
+        # Banks send their visitors and news here; nothing they say is taken as said.
+        back = request.url.path.startswith("/pay/back/")
+        if not back and request.url.path not in ("/bot/sales", "/bot/backup", "/pay/resid"):
             if (
                 request.headers.get("origin") != ORIGIN
                 or request.headers.get("x-pv") != "1"
@@ -90,9 +92,8 @@ async def boundary(request: Request, call_next):
         media = request.url.path == "/api/v1/admin/media"
         restore = request.url.path == "/api/v1/admin/backup/restore"
         upload = request.url.path == "/api/v1/proof" or media or restore
-        if request.headers.get("content-type", "").split(";")[0] != (
-            "multipart/form-data" if upload else "application/json"
-        ):
+        kind = request.headers.get("content-type", "").split(";")[0]
+        if kind != ("multipart/form-data" if upload else "application/json") and not (back and kind == "application/x-www-form-urlencoded"):
             return Response(status_code=415)
         size = request.headers.get("content-length", "")
         cap = (256 * 1024**2 if restore else 32 * 1024 * 1024 if media
@@ -150,7 +151,8 @@ async def boundary(request: Request, call_next):
             "Cache-Control": "no-store, private",
             "Vary": "Cookie",
             "X-Content-Type-Options": "nosniff",
-            "Referrer-Policy": "no-referrer",
+            # Some gateways let in only who comes from the shop's own address.
+            "Referrer-Policy": "origin" if path.startswith("/pay/go/") else "no-referrer",
             "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
         }
     )
@@ -330,6 +332,7 @@ def register(d: Signup, request: Request, response: Response):
             if inviter:
                 c.execute("UPDATE member SET inviter=? WHERE id=?", (inviter, uid))
                 shop.notify(c, inviter, "🎉 زیرمجموعهٔ تازه\n\nیک نفر با لینک شما ثبت‌نام کرد.")
+            shop.check(inviter or not growth.load(c).invited, "ثبت‌نام فقط با لینک دعوت ممکن است؛ لینک را از یکی از مشتری‌ها بگیرید.")
             shop.tell_owner(c, f"👤 درخواست عضویت تازه\n\n👤 نام: {d.fullName.strip()}\n🔑 نام کاربری: {d.username.lower()}", ("👤 بررسی درخواست", "m", uid), room="join")
             return enter(c, request, response, uid)
     except IntegrityError:
@@ -750,6 +753,11 @@ def written(msg):
         # What a customer has no reason to send; the owner may pass it on to others.
         event["odd"] = not isinstance(text, str) or len(text) > 2000 or "forward_origin" in msg
         event["odd"] &= "successful_payment" not in msg
+        contact, file = msg.get("contact"), msg.get("document")
+        if isinstance(contact, dict) and contact.get("user_id") == (msg.get("from") or {}).get("id"):
+            event.update(contact=contact, odd=False)
+        if isinstance(file, dict) and isinstance(file.get("file_id"), str):
+            event["file"] = file["file_id"]
     if type(msg.get("message_id")) == int:
         said = msg.get("text") or msg.get("caption")
         event.update(id=msg["message_id"], forwarded="forward_origin" in msg, said=said if isinstance(said, str) else "")
@@ -789,7 +797,7 @@ def sales_update(c, update, later):
     if not recipient:
         return
     sender = str(recipient)
-    if event.get("odd") and not (sender == OWNER and adminbot.takes_anything(c, event)):
+    if event.get("odd") and not (sender == OWNER and (adminbot.takes_anything(c, event) or event.get("file") and adminbot.takes_file(event))):
         return
     if not c.execute(
         "INSERT INTO updates VALUES(?,?) ON CONFLICT DO NOTHING",
@@ -799,15 +807,19 @@ def sales_update(c, update, later):
     paid = (update.get("message") or {}).get("successful_payment") if isinstance(update.get("message"), dict) else None
     if isinstance(paid, dict):
         return care.star_paid(c, paid)
-    if sender != OWNER and hurried(sender):
-        return
     row = bots.get(c, "sales")
+    if sender != OWNER and hurried(sender):
+        # Said once in a while, and only to somebody the bot talks to.
+        if time.monotonic() - slowed.get(sender, -60) < 60 or not permitted_peer(c, sender):
+            return
+        slowed[sender] = time.monotonic()
+        return dict(salesbot.message(recipient, (salesbot.oops("خیلی تند می‌زنید؛ ده ثانیه صبر کنید و دوباره ادامه دهید."), [[salesbot.HOME]])), method="sendMessage")
 
     def show(screen):
         if not screen:
             return None
         out = salesbot.message(recipient, screen, salesbot.icons(row))
-        if edit is None or isinstance(screen[1], str):
+        if edit is None or isinstance(screen[1], (str, dict)):
             return dict(out, method="sendMessage")
         return dict(out, method="editMessageText", message_id=edit)
 
@@ -822,6 +834,11 @@ def sales_update(c, update, later):
         admin = c.execute("SELECT id FROM member WHERE role='admin' AND status='approved'").fetchone()
         if not admin or not (event.get("text") or event.get("data") or event.get("photo") or event.get("odd")):
             return
+        if event.get("file") and not helper and adminbot.takes_file(event):
+            try:
+                event.update(text=bots.client(row).download(event["file"], 1_000_000).decode("utf-8-sig"), odd=False)
+            except (bots.Unavailable, UnicodeDecodeError):
+                return show((salesbot.oops("این فایل خوانده نشد؛ فایل متنی کوچک‌تر از یک مگابایت بفرستید."), [[adminbot.HOME]]))
         screen = adminbot.owner(c, admin["id"], event, ORIGIN, later, sender if helper else None)
         return show(screen) if screen else None
     # A long message is only ever an answer to our own question.
@@ -854,6 +871,14 @@ def sales_update(c, update, later):
     if not member:
         return
     uid = member["id"]
+    if perks.unverified(c, uid) and not salesbot.open_to_all(event):
+        screen = perkbot.phoned(c, uid, event["contact"], sender) if event.get("contact") else perkbot.phone_ask(c)
+        if "remove_keyboard" in screen[1]:
+            front = salesbot.home(c, uid, ORIGIN)
+            later.append(lambda: bots.deliver(row, sender, front))
+        # A keyboard cannot be put under a message that is there already.
+        edit = None
+        return show(screen)
     if not salesbot.open_to_all(event):
         missing = growth.outside(c, row, sender)
         if missing:
@@ -861,7 +886,7 @@ def sales_update(c, update, later):
     return show(as_member(c, uid, event, row, later))
 
 
-presses = {}
+presses, slowed = {}, {}
 
 
 def hurried(sender, most=30, seconds=10):
@@ -869,6 +894,7 @@ def hurried(sender, most=30, seconds=10):
     at = time.monotonic()
     if len(presses) > 5000:
         presses.clear()
+        slowed.clear()
     mine = presses.setdefault(sender, collections.deque(maxlen=most))
     full = len(mine) == most and at - mine[0] < seconds
     if not full:
@@ -935,6 +961,41 @@ def webhook(request: Request, update: dict):
     for task in later:
         done.add_task(task)
     return JSONResponse(result, background=done) if result else Response(status_code=200, background=done)
+
+
+PAY_POLICY = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'"}
+
+
+@app.get("/pay/go/{id}")
+def pay_go(id: str):
+    import gateways
+
+    with conn() as c:
+        return HTMLResponse(gateways.leave(c, id), headers=PAY_POLICY)
+
+
+@app.api_route("/pay/back/{provider}/{id}", methods=["GET", "POST"])
+async def pay_back(provider: str, id: str, request: Request):
+    import gateways
+    from starlette.concurrency import run_in_threadpool
+
+    got = dict(parse_qsl(request.url.query, max_num_fields=60)) if len(request.url.query) < 4000 else {}
+    if request.method == "POST":
+        raw = (await request.body()).decode("utf-8", "replace")
+        try:
+            sent = json.loads(raw) if raw.lstrip().startswith("{") else dict(parse_qsl(raw, max_num_fields=60))
+        except ValueError:
+            sent = {}
+        got.update(sent)
+    got = {k: str(v)[:300] for k, v in got.items() if isinstance(v, (str, int, float))}
+
+    def work():
+        paid = gateways.settle(id, got, provider)
+        with conn() as c:
+            row = bots.get(c, "sales")
+        return gateways.arrived(paid, row["username"] if row else "")
+
+    return HTMLResponse(await run_in_threadpool(work), headers=PAY_POLICY)
 
 
 @app.post("/pay/resid")

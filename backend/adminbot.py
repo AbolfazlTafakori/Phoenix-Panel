@@ -269,7 +269,8 @@ def member(c, admin, origin, ref):
             f"📅 عضویت: <b>{jalali(m['registered'])}</b>"]
     trade = [f"💰 موجودی: <b>{m['balance']:,} تومان</b>", f"🧾 خرید: <b>{paid[0]}</b> سفارش · {paid[1]:,} تومان",
              f"📦 سرویس: <b>{sum(state(s)[0] == '🟢' for s in mine)}</b> فعال از {len(mine)}",
-             f"💼 همکار فروش: <b>{m['agent']}%</b> تخفیف" if m["agent"] else ""]
+             f"💼 همکار فروش: <b>{m['agent']}%</b> تخفیف" if m["agent"] else "",
+             f"🧾 بدهی: <b>{m['debt']:,} تومان</b>" if m["debt"] else ""]
     if m["status"] == "pending":
         rows = [[("✅ تأیید عضویت", f"J:{ref}:approved:pending", BUY), ("❌ رد", f"J:{ref}:rejected:pending", STOP)]]
     elif m["status"] == "rejected":
@@ -280,6 +281,7 @@ def member(c, admin, origin, ref):
             rows.append([("📦 سرویس‌ها", "s:" + ref, GO), ("🧾 سفارش‌ها", "S:" + ref, GO)])
         else:
             rows.append([("🧾 سفارش‌ها", "S:" + ref, GO)])
+        rows.append([("⚙️ دسترسی‌ها، اعتبار و پرداختی‌ها", "ul:" + ref)])
         rows.append([("💼 همکاری در فروش", "ga:" + ref, GO)] + ([("🔄 تست دوباره", "to:" + ref, GO)] if m["trial"] else []))
         rows.append([("❌ مسدود کردن", "B:" + ref, STOP)])
     return sheet(f"👤 <b>{esc(m['fullName'])}</b>", box(*who, head="مشخصات کاربر"), box(*trade, head="خرید و موجودی"),
@@ -505,7 +507,7 @@ def options(c, admin, origin):
                  box("✅ روی <b>وضعیت</b> بزنید تا روشن یا خاموش شود", "⚙️ روی <b>نام</b> بزنید تا تنظیماتش باز شود"),
                  hint("در حالت تعمیر، سایت و ربات برای مشتری‌ها بسته می‌شود.")), [[("وضعیت", "l"), ("قابلیت", "l")]] + [
         [onoff(getattr(d, k), f"L:{k}:{d.version}"), (label, f"L:{k}:{d.version}")] for k, (label, _) in SWITCHES.items()
-    ] + feature_rows(g, GROWTH, "l") + [[("🌐 همهٔ تنظیمات", site(origin, "automation"), GO)], [("🔙 تنظیمات ربات", "tx")]]
+    ] + feature_rows(g, [k for k in GROWTH if k not in MORE], "l") + [[("➕ امکانات بیشتر", "lp")]] + [[("🌐 همهٔ تنظیمات", site(origin, "automation"), GO)], [("🔙 تنظیمات ربات", "tx")]]
 
 
 def feature_rows(g, keys, page):
@@ -516,11 +518,16 @@ def feature_rows(g, keys, page):
 
 
 def feature_flip(c, admin, origin, key, page, seen):
-    check(key in GROWTH and page in ("l", "cm"))
+    check(key in GROWTH and page in ("l", "cm", "lp"))
     on = getattr(growth.load(c), key)
-    check(key != "nobuy" or on, "این یکی را از صفحهٔ خودش روشن کنید.")
+    check(key not in ("nobuy", "purge") or on, "این یکی را از صفحهٔ خودش روشن کنید.")
     growth.store(c, admin, seen, **{key: not on})
-    return (options if page == "l" else campaigns)(c, admin, origin)
+    return {"l": options, "cm": campaigns, "lp": more_options}[page](c, admin, origin)
+
+
+def more_options(c, admin, origin):
+    return sheet("➕ <b>امکانات بیشتر</b>", "روی وضعیت بزنید تا روشن یا خاموش شود؛ روی نام، تا تنظیماتش باز شود."), feature_rows(
+        growth.load(c), MORE, "lp") + [[("🔙 بازگشت", "l")]]
 
 
 CAMPAIGNS = "nobuy", "unpaid", "after", "ended"
@@ -552,7 +559,8 @@ def switch_sure(c, admin, origin, field, seen):
 GROWTH = {
     "referral": ("👥 زیرمجموعه‌گیری", "هر مشتری لینک دعوت خودش را می‌گیرد و از خرید کسانی که با آن ثبت‌نام کنند، در کیف پول پورسانت می‌گیرد. اگر سفارش لغو شود، پورسانتش هم برمی‌گردد.",
                  [("referral_percent", "مقدار پورسانت", "%")], [("referral_once", "فقط از اولین خرید")]),
-    "trial": ("🎁 اکانت تست", "هر کاربر یک بار این پلن را رایگان می‌گیرد. یک ساعت بعد ربات می‌پرسد وصل شده یا نه، و امتیازش به شما می‌رسد.", [], []),
+    "trial": ("🎁 اکانت تست", "هر کاربر این پلن را رایگان می‌گیرد. کمی بعد ربات می‌پرسد وصل شده یا نه، و امتیازش به شما می‌رسد.",
+              [("trial_max", "سهم هر نفر", " بار"), ("trial_ask", "پرسش بعد از", " دقیقه")], [("trial_agents", "بدون سقف برای همکاران")]),
     "first": ("🛒 تخفیف خرید اول", "روی اولین خرید پولی هر کاربر خودکار حساب می‌شود. با کد تخفیف جمع نمی‌شود؛ هرکدام بیشتر باشد.",
               [("first_percent", "مقدار تخفیف", "%")], []),
     "cashback": ("💰 کش‌بک شارژ", "با شارژ کیف پول، درصدی از مبلغ هدیه داده می‌شود.",
@@ -593,6 +601,28 @@ GROWTH = {
     "ended": ("⏳ پایان اکانت تست", "وقتی اکانت تست تمام شد و خریدی نبود، یک بار پیام و تخفیف می‌دهد.",
               [("ended_percent", "تخفیف", "%"), ("offer_hours", "مهلت تخفیف", " ساعت")], []),
 }
+MORE = {
+    "phone": ("👤 تأیید شمارهٔ تلفن", "پیش از هر کاری، مشتری باید شمارهٔ همان تلگرام را با دکمهٔ خود تلگرام بفرستد. هر شماره فقط برای یک حساب است.", [], [("phone_iran", "فقط شمارهٔ ایران")]),
+    "invited": ("👥 ثبت‌نام فقط با دعوت", "در سایت فقط کسی ثبت‌نام می‌کند که با لینک یکی از مشتری‌ها آمده باشد.", [], []),
+    "gift": ("🎁 هدیهٔ عضویت", "هر کسی که عضو شود و تلگرامش را وصل کند، یک بار این مبلغ را در کیف پول می‌گیرد. فقط برای عضوهای بعد از روشن کردن.",
+             [("gift_amount", "مبلغ هدیه", " تومان")], []),
+    "mix": ("💰 پرداخت ترکیبی", "اگر موجودی کیف پول کم باشد، مشتری فقط کسری را از راه دیگر می‌پردازد و پلن خودکار خریده می‌شود.", [], []),
+    "move": ("🔄 تغییر سرور و پروتکل", "مشتری کانفیگ خودش را روی یکی دیگر از سرورهایی می‌برد که پلن‌های شما از آن فروخته می‌شوند. حجم و زمان عوض نمی‌شود.",
+             [("move_minutes", "فاصلهٔ دو تغییر", " دقیقه")], []),
+    "dollar": ("💰 قیمت به دلار", "کنار قیمت تومان، معادل دلاری هم نوشته می‌شود. نرخ صفر یعنی نرخ زندهٔ تتر؛ برای آن باید یک رمزارز با نرخ زنده روشن باشد.",
+               [("dollar_price", "نرخ دلار", " تومان")], []),
+    "lend": ("💳 خرید اعتباری", "کسی که برایش سقف اعتبار نوشته‌اید (از صفحهٔ کاربر)، بدون موجودی هم می‌خرد و بدهکار می‌شود. شارژ کیف پول اول بدهی را صاف می‌کند. "
+             "«درصد خودکار» به همکاری که سقف جدا ندارد، به همین نسبت از خرید 30 روزش اعتبار می‌دهد.",
+             [("lend_days", "مهلت پرداخت", " روز"), ("lend_warn", "یادآوری پیش از پایان", " ساعت"), ("lend_share", "درصد خودکار", "%")],
+             [("lend_stop", "خاموش شدن سرویس‌ها بعد از مهلت")]),
+    "card_buyers": ("💳 کارت فقط برای خریداران", "شماره کارت فقط به کسی نشان داده می‌شود که قبلاً یک پرداخت تأییدشده داشته باشد؛ پس باید راه پرداخت دیگری هم باز باشد. مبلغ اضافه، چند تومانی است که سفارش‌های کارت را از هم جدا می‌کند و همیشه کار می‌کند.",
+                    [("card_from", "کمترین مبلغ اضافه", " تومان"), ("card_to", "بیشترین مبلغ اضافه", " تومان")], []),
+    "income": ("📊 گزارش درآمد", "هر چند ساعت، فروش و شارژ و عضو تازهٔ همان مدت برایتان نوشته می‌شود.", [("income_hours", "هر چند ساعت", " ساعت")], []),
+    "watch": ("🖥 خبر قطع شدن سرور", "هر پنج دقیقه سرورهای پنل بررسی می‌شوند؛ اگر یکی از کار بیفتد یا برگردد، خبرتان می‌کنیم.", [], []),
+    "purge": ("⏳ پاک شدن خودکار از پنل", "کانفیگی که این چند روز از پایانش گذشته، برای همیشه از روی پنل پاک می‌شود. ⚠️ برگشت‌پذیر نیست و دیگر تمدید نمی‌شود.",
+              [("purge_days", "چند روز بعد از پایان", " روز")], []),
+}
+GROWTH.update(MORE)
 PANELS = {"referral", "first"}
 BASE = {"trial": ("trial_plan", "پلن تست"), "custom": ("custom_plan", "پلن پایه")}
 
@@ -611,16 +641,23 @@ def feature(c, admin, origin, key):
         p = next((p for p in plan_rows(c) if p["id"] == getattr(g, field)), None)
         lines.append(f"▫️ {label}: <b>{esc(p['title']) if p else 'انتخاب نشده'}</b>")
         rows.append([(f"💎 انتخاب {label}", "M:" + key, GO)])
+    if key == "extra":
+        for tag, field, label, unit in (("packs", "gb_packs", "📊 بسته‌های حجم", "گیگابایت"), ("dayp", "day_packs", "📅 بسته‌های زمان", "روز")):
+            packs = getattr(g, field)
+            lines += [f"{label}: <b>" + ("، ".join(f"{n} {unit} {p:,}" for n, p in packs) if packs else "ندارد") + "</b>"]
+            rows.append([(label, "+f:" + tag)])
     if key == "join":
         places = growth.channels(g)
         lines += [f"📣 <b>{esc(x)}</b>" for x in places] or ["▫️ کانال: <b>ثبت نشده</b>"]
         rows += [[(f"🗑 حذف {x}", "jx:" + short(x), STOP)] for x in places]
         if len(places) < 5:
             rows.append([("➕ افزودن کانال", "+f:channel", GO)])
+    if key == "purge" and not on:
+        note = "⚠️ با روشن کردن، از همین حالا کانفیگ‌های قدیمی‌تر از این مدت پاک می‌شوند."
     if key == "nobuy" and not on:
         note = f"⚠️ با روشن کردن، همین حالا برای <b>{len(growth.quiet(c, g))}</b> کاربر فرستاده می‌شود."
     rows.insert(0, [("⏸ خاموش کردن", f"F:{key}:{key}:{g.version}", STOP) if on else ("🟢 روشن کردن", f"F:{key}:{key}:{g.version}", BUY)])
-    return sheet(f"<b>{title}</b>", about, box(*lines, head="تنظیم فعلی"), note), rows + [[("🔙 بازگشت", "l")]]
+    return sheet(f"<b>{title}</b>", about, box(*lines, head="تنظیم فعلی"), note), rows + [[("🔙 بازگشت", "lp" if key in MORE else "l")]]
 
 
 def feature_switch(c, admin, origin, key, field, seen):
@@ -766,11 +803,13 @@ ASK = {
 
 
 def ask(c, admin, origin, kind, ref=""):
+    import bossbot
     import deskbot
+    import gatebot
     import officebot
     import storebot
 
-    found = ASK.get(kind) or deskbot.ASK.get(kind) or officebot.ASK.get(kind) or storebot.ASK.get(kind)
+    found = ASK.get(kind) or deskbot.ASK.get(kind) or officebot.ASK.get(kind) or storebot.ASK.get(kind) or bossbot.ASK.get(kind) or gatebot.ASK.get(kind)
     check(found)
     text, placeholder = found
     title, text = text.split("\n\n", 1)
@@ -778,7 +817,7 @@ def ask(c, admin, origin, kind, ref=""):
         # A forwarded message cannot be a reply, so what was asked last is remembered.
         c.execute("DELETE FROM updates WHERE id LIKE 'owner/asks/%'")
         c.execute("INSERT INTO updates VALUES(?,?)", ("owner/asks/" + kind, now()))
-    who = deskbot.about(c, kind, ref) or officebot.about(c, kind, ref) or (storebot.about(c, kind, ref) if kind in storebot.ASK else "")
+    who = deskbot.about(c, kind, ref) or officebot.about(c, kind, ref) or (storebot.about(c, kind, ref) if kind in storebot.ASK else bossbot.about(c, kind, ref) if kind in bossbot.ASK else gatebot.about(c, kind, ref) if kind in gatebot.ASK else "")
     if kind in ("credit", "say"):
         who = f"👤 <b>{esc(person(c, ref)['fullName'])}</b>"
     if kind == "price":
@@ -800,7 +839,9 @@ def number(text):
 
 
 def answered(c, admin, origin, kind, ref, text):
+    import bossbot
     import deskbot
+    import gatebot
     import officebot
     import storebot
 
@@ -811,6 +852,10 @@ def answered(c, admin, origin, kind, ref, text):
         return officebot.answered(c, admin, origin, kind, ref, text)
     if kind in storebot.ASK:
         return storebot.answered(c, admin, origin, kind, ref, text)
+    if kind in bossbot.ASK:
+        return bossbot.answered(c, admin, origin, kind, ref, text)
+    if kind in gatebot.ASK:
+        return gatebot.answered(c, admin, origin, kind, ref, text)
     if kind == "find":
         return find(c, admin, origin, text)
     if kind in CROWDS:
@@ -864,7 +909,7 @@ ROUTES = {"h": (home, 0), "r": (receipts, 0), "d": (deliveries, 0), "j": (joins,
           "s": (member_services, 1), "v": (service, 1), "V": (change_ask, 2), "e": (expiring, 0), "g": (report, 1),
           "p": (plans, 0), "w": (plans_off, 0), "P": (plan, 1), "T": (plan_toggle, 2), "y": (price, 3), "l": (options, 0), "L": (switch, 2),
           "Q": (switch_sure, 2), "a": (broadcast, 0), "cc": (cast_copy, 4), "cx": (cast_stop, 1), "up": (unpin_ask, 0), "uy": (unpin_all, 1), "b": (backup, 0), "N": (backup_now, 0),
-          "FT": (feature_flip, 3), "cm": (campaigns, 0), "E": (feature, 1), "F": (feature_switch, 3), "M": (base_plans, 1), "O": (base_choose, 3)}
+          "FT": (feature_flip, 3), "lp": (more_options, 0), "cm": (campaigns, 0), "E": (feature, 1), "F": (feature_switch, 3), "M": (base_plans, 1), "O": (base_choose, 3)}
 COMMANDS = {"/admin": "h", "/receipts": "r", "/members": "u:0", "/orders": "o:0", "/report": "g:7",
             "/plans": "p", "/settings": "tx", "/tickets": "tl"}
 
@@ -883,8 +928,18 @@ def takes_anything(c, event):
     return bool(tag and tag[1] in (*CROWDS, "post"))
 
 
+def takes_file(event):
+    """Whether the owner was asked for a text file."""
+    import bossbot
+
+    tag = tagged(event)
+    return bool(tag and tag[1] in bossbot.FILES)
+
+
 def act(c, admin, event, origin, later, to=None):
+    import bossbot
     import deskbot
+    import gatebot
     import officebot
     import storebot
 
@@ -905,14 +960,14 @@ def act(c, admin, event, origin, later, to=None):
             return broadcast_send(c, admin, origin, *args[:2], event.get("told", ""), len(args) == 3)
         if kind == "tf" and len(args) == 1:
             return officebot.picture(c, *args, later, to)
-        slow = officebot.LATER.get(kind) or storebot.LATER.get(kind)
+        slow = officebot.LATER.get(kind) or storebot.LATER.get(kind) or bossbot.LATER.get(kind)
         if slow and len(args) == slow[1]:
             return slow[0](c, admin, *args, later)
         if kind == "pg" and len(args) == 1:
             import bots
 
             return deskbot.prices_send(c, admin, origin, *args, later, bots.sales(c)[2])
-        view, count = ROUTES.get(kind) or deskbot.ROUTES.get(kind) or officebot.ROUTES.get(kind) or storebot.ROUTES.get(kind) or (home, 0)
+        view, count = ROUTES.get(kind) or deskbot.ROUTES.get(kind) or officebot.ROUTES.get(kind) or storebot.ROUTES.get(kind) or bossbot.ROUTES.get(kind) or gatebot.ROUTES.get(kind) or (home, 0)
         if len(args) != count:
             view, args = deskbot.helper_home if to else home, []
         return view(c, admin, origin, *args)
@@ -927,7 +982,7 @@ def act(c, admin, event, origin, later, to=None):
         return officebot.post_ask(c, event) if tag[1] == "post" else cast_ask(c, tag[1], event)
     if tag and tag[1] == "post" and not to:
         return officebot.post_ask(c, event)
-    if tag and (tag[1] in ASK or tag[1] in deskbot.ASK or tag[1] in officebot.ASK or tag[1] in storebot.ASK):
+    if tag and (tag[1] in ASK or tag[1] in deskbot.ASK or tag[1] in officebot.ASK or tag[1] in storebot.ASK or tag[1] in bossbot.ASK or tag[1] in gatebot.ASK):
         check(not to or tag[1] in club.HELPER_ASKS, "این بخش فقط برای مدیر است.")
         return answered(c, admin, origin, tag[1], tag[2] or "", text)
     if text.startswith("/"):

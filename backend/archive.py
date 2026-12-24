@@ -295,6 +295,19 @@ def prepare(raw):
                 row[column] = here.encrypt(value).decode()
                 if table == "stock":
                     row["fingerprint"] = hmac.digest(os.environ["PV_KEY"].encode(), value, "sha256").hex()
+    for row in rows["resource"]:
+        body = json.loads(row["body"]) if row["kind"] == "gateway" else {}
+        if not body.get("keys"):
+            continue
+        try:
+            value = there.decrypt(body["keys"].encode())
+        except InvalidToken:
+            # Better a gateway to set up again than one that is on and cannot work.
+            body.update(keys="", enabled=False)
+            row["enabled"] = 0
+        else:
+            body["keys"] = here.encrypt(value).decode() if foreign else body["keys"]
+        row["body"] = json.dumps(body)
     if failed and not opened:
         raise ValueError("اطلاعات سرویس‌ها در این فایل با کلید سرور دیگری رمز شده است. «بستهٔ انتقال» همان سرور را بیاورید.")
     return rows, at

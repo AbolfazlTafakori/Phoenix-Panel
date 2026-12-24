@@ -185,6 +185,8 @@ class Resource(Input):
     # devices one config may connect at once.
     unlimited_traffic: bool = False
     device_limit: int = Field(default=1, ge=1, le=50)
+    on_first: bool = False  # the days begin with the first connection
+    public: bool = False  # a coupon every customer finds in the bot
     # Service-type feature chips and a highlighted notice on the catalogue.
     features: list[str] = Field(default_factory=list, max_length=20)
     important_notice: str = Field(default="", max_length=600)
@@ -479,8 +481,8 @@ def adjust(c, admin, d):
         wallet(c, d.uid, d.delta, ref, admin, d.reason)
 
 
-def extra():
-    return secrets.randbelow(999) + 1
+def extra(low=1, high=999):
+    return low + secrets.randbelow(high - low + 1)
 
 
 def bought(c, service_id):
@@ -542,6 +544,8 @@ def prepare_plan(c, uid, plan, service=None, manual=False):
             check(client_for(c, binding["panel"]).admin,
                   "دسترسی ساخت نماینده برای این پنل تنظیم نشده است.")
             plan.update(wui_reseller=True)
+        elif prefix := c.execute("SELECT prefix FROM member WHERE id=?", (uid,)).fetchone()[0]:
+            plan.update(prefix=prefix)
         tunnels = json.loads(binding["tunnels"]) if binding["tunnels"] else [binding["tunnel"]]
         plan.update(wui_panel=binding["panel"], wui_tunnel=binding["tunnel"], wui_tunnels=tunnels)
         check(manual or settings(c).get("auto"), "تحویل خودکار این پلن فعال نیست.")
@@ -570,7 +574,14 @@ def bill(c, uid, id, base, method, destination, snap, unique):
     """How an order of `base` tomans is paid, written into its snapshot; returns the exact amount."""
     total = base
     if method == "gateway":
-        import resid, httpx
+        import gateways, resid, httpx
+
+        gate = gateways.one(c, destination or "resid")
+        filling = snap["plan"]["category"] == "wallet" and not snap.get("then")
+        check(gate.enabled and gateways.ready(gate) and (gate.fill if filling else gate.buy), "این درگاه الان فعال نیست؛ روش دیگری انتخاب کنید.", 503)
+    if method == "gateway" and gate.id != "resid":
+        snap["gateway"] = gateways.begin(c, uid, id, base, gate, snap["plan"]["title"])
+    elif method == "gateway":
         check(resid.configured(), "درگاه پرداخت تنظیم نشده است.", 503)
         try:
             link = resid.create_payment(
@@ -588,25 +599,27 @@ def bill(c, uid, id, base, method, destination, snap, unique):
     else:
         dest = resource(c, method, destination)
         snap["destination"] = dest
+        if method == "card":
+            import partner
+
+            why = partner.no_card(c, uid)
+            check(not why, why)
         if method == "card" and unique:
+            import growth
+
+            g = growth.load(c)
+            low, span = g.card_from, g.card_to - g.card_from + 1
             if pg:
                 c.execute("SELECT pg_advisory_xact_lock(70214)")
             taken = {
                 r[0]
                 for r in c.execute(
                     "SELECT amount FROM sale WHERE method='card' AND state IN ('quoted','pending_review') AND amount BETWEEN ? AND ?",
-                    (base + 1, base + 999),
+                    (base + low, base + g.card_to),
                 )
             }
-            start = extra()
-            total = next(
-                (
-                    base + 1 + (start + i - 1) % 999
-                    for i in range(999)
-                    if base + 1 + (start + i - 1) % 999 not in taken
-                ),
-                None,
-            )
+            start = extra(low, g.card_to) - low
+            total = next((x for i in range(span) if (x := base + low + (start + i) % span) not in taken), None)
             check(total, "مبلغ آزاد وجود ندارد.")
         elif method == "crypto":
             price = snap["rate"] = chains.rate(c, dest, now())
@@ -642,6 +655,11 @@ def own_units(c, dest, units, step):
 
 
 def deadline(snap):
+    import gateways
+
+    kind = gateways.KINDS.get((snap.get("gateway") or {}).get("provider"))
+    if kind and kind.slow:
+        return now() + 3600
     # Leaving an exchange takes longer than a card transfer.
     return now() + (1800 if (snap.get("destination") or {}).get("coin") else 900)
 
@@ -649,14 +667,17 @@ def deadline(snap):
 TOPUP = 10_000, 200_000_000
 
 
-def topup(c, uid, amount, method, destination, idem):
-    """An order that fills the wallet. It is paid and approved like any other."""
+def topup(c, uid, amount, method, destination, idem, then=None):
+    """An order that fills the wallet. It is paid and approved like any other. `then` is what
+    to buy with it at once (see perks.rest)."""
     check(TOPUP[0] <= amount <= TOPUP[1], f"مبلغ شارژ باید بین {TOPUP[0]:,} و {TOPUP[1]:,} تومان باشد.")
     check(method in ("gateway", "card", "crypto", "stars"))
     expire(c)
     id, unique = key(), settings(c).get("unique_price", True)
     snap = {"plan": dict(id="topup", category="wallet", title="شارژ کیف پول", price=amount, days=0, gb=0, rules=""),
-            "discount": 0, "base": amount}
+            "discount": 0, "base": amount, **({"then": then} if then else {})}
+    if then:
+        snap["plan"]["title"] = "باقی‌ماندهٔ خرید " + then["title"]
     total = bill(c, uid, id, amount, method, destination, snap, unique)
     c.execute(
         """INSERT INTO sale(id,uid,snapshot,amount,coupon,expires,method,state,created,request_hash,idem,unique_price)
@@ -678,6 +699,10 @@ def place(c, uid, d, plan=None, deal=None, quiet=False):
         check(previous["request_hash"] == fingerprint)
         return output(previous)
     check(settings(c).get("sales", True), "فروش متوقف است.")
+    import partner
+
+    if not d.service:
+        partner.within(c, uid)
     if plan is None:
         plan = resource(c, "plan", d.plan)
         why = plan_refused(c, uid, plan)
@@ -720,7 +745,7 @@ def place(c, uid, d, plan=None, deal=None, quiet=False):
         total = bill(c, uid, id, base, d.method, d.destination, snap, unique)
     if state == "approved":
         if total:
-            wallet(c, uid, -total, "purchase/" + id, uid, "خرید")
+            partner.spend(c, uid, total, "purchase/" + id, "خرید")
         if not quiet:
             notify(c, uid, words.say(c, "bought"))
     row = c.execute(
@@ -1146,6 +1171,8 @@ def deliver(c, r, credential):
     # capacity 0 means unlimited volume (like ends 0 means unlimited time).
     unlimited = bool(plan.get("unlimited_traffic"))
     capacity = 0 if unlimited else plan["gb"] * unit
+    # Only W-UI can tell when somebody first connected.
+    waits = plan["days"] if plan.get("on_first") and plan.get("wui_panel") and plan["category"] == "config" else 0
     sid = r["requested"]
     if sid:
         s = compatible(c, uid, sid, plan)
@@ -1162,15 +1189,15 @@ def deliver(c, r, credential):
         )
         sid = key()
         c.execute(
-            "INSERT INTO service(id,uid,kind,title,credential,ends,capacity,bytes_per_gb) VALUES(?,?,?,?,?,?,?,?)",
+            "INSERT INTO service(id,uid,kind,title,credential,ends,capacity,bytes_per_gb,waits) VALUES(?,?,?,?,?,?,?,?,?)",
             (
                 sid,
                 uid,
                 plan["category"],
                 plan["title"],
                 cipher().encrypt(credential.encode()).decode(),
-                now() + days if days else 0,
-                capacity, unit,
+                now() + days if days and not waits else 0,
+                capacity, unit, waits,
             ),
         )
     c.execute(
@@ -1330,7 +1357,7 @@ def data(request: Request):
             for r in c.execute(
                 "SELECT body FROM resource"
                 + (
-                    ""
+                    " WHERE kind<>'gateway'"  # Its keys, though sealed, stay here.
                     if admin
                     else " WHERE enabled=1 AND kind IN ('type','plan','lesson','card','crypto')"
                 )
@@ -1352,6 +1379,9 @@ def data(request: Request):
             products = [p for p in products if p["kind"] != "crypto" or p["rate"]]
         products.sort(key=lambda p: (p.get("position", 0), p.get("id", "")))
         policy = settings(c)
+        import gateways
+
+        gates = [{"id": "" if g.id == "resid" else g.id, "title": g.name} for g in gateways.offered(c)]
         orders = []
         for r in c.execute(
             "SELECT sale.*,tracking,last4,checksum,(proof.image IS NOT NULL) AS has_image FROM sale LEFT JOIN proof ON sale.id=sale_id"
@@ -1372,7 +1402,7 @@ def data(request: Request):
             )
         services = list(
             c.execute(
-                "SELECT id,uid,title,kind,ends,capacity,used,bytes_per_gb,label,paused,mute FROM service WHERE archived=0"
+                "SELECT id,uid,title,kind,ends,capacity,used,bytes_per_gb,label,paused,mute,waits FROM service WHERE archived=0"
                 + (" AND uid=?" if not admin else ""),
                 args,
             )
@@ -1414,7 +1444,8 @@ def data(request: Request):
                     for k in ("announcement", "priority", "sales", "warn", "auto")
                     if k in policy
                 },
-                "gateway": __import__("resid").configured(),
+                "gateway": bool(gates),
+                "gateways": gates,
             },
             stock=list(
                 c.execute(

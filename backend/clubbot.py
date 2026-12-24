@@ -231,11 +231,14 @@ def spun(c, uid, origin):
 def agent(c, uid, origin):
     g, m = growth.load(c), c.execute("SELECT agent FROM member WHERE id=?", (uid,)).fetchone()
     if m["agent"]:
+        import perkbot
+
+        parts, rows = perkbot.desk(c, uid)
         sold = c.execute(f"SELECT count(*),coalesce(sum(amount),0) FROM sale WHERE uid=? AND state='approved' AND {growth.PAID}", (uid,)).fetchone()
         return page("💼 <b>همکاری در فروش</b>", "شما همکار فونیکس وریفای هستید؛ از همراهی‌تان ممنونیم.",
                     box(f"🎁 تخفیف همیشگی: <b>{m['agent']}%</b>", f"🧾 خرید موفق: <b>{sold[0]} سفارش</b>", f"💰 جمع خرید: <b>{sold[1]:,} تومان</b>"),
-                    hint("تخفیف روی هر خرید و تمدید کانفیگ خودکار حساب می‌شود.")), [
-            [("🛒 خرید سرویس", "b", BUY)], [HOME]]
+                    *parts, hint("تخفیف روی هر خرید و تمدید کانفیگ خودکار حساب می‌شود.")), [
+            [("🛒 خرید سرویس", "b", BUY)], *rows, [HOME]]
     check(g.agents, "همکاری در فروش فعلاً فعال نیست.")
     return page(words.screen(c, "agent"),
                 box(f"🎁 تا <b>{g.agent_percent}%</b> تخفیف همیشگی روی هر خرید و تمدید", "✅ بعد از تأیید مدیر، خودکار حساب می‌شود", head="مزیت همکاری"),
@@ -272,7 +275,7 @@ def own_text(c, uid, origin, ref):
 ROUTES = {"tk": (tickets, 0), "tn": (ticket_ask, 1), "to": (ticket, 1), "tr": (reply_ask, 1), "tc": (ticket_close, 1), "ts": (ticket_stars, 2),
           "rn": (rename_ask, 1), "ck": (look_ask, 0), "lo": (lookup, 0), "sh": (shift_ask, 0), "sy": (shifted, 3), "wh": (wheel, 0), "ws": (spun, 0),
           "ag": (agent, 0), "aq": (agent_ask, 0), "ru": (terms, 0), "ot": (own_text, 1)}
-TAG = re.compile(r"#(topic|reply|rename|look|shift|agent)(?:_([0-9a-z]{1,8}))?$")
+TAG = re.compile(r"#(topic|reply|rename|look|shift|agent|seek|prefix)(?:_([0-9a-z]{1,8}))?$")
 SUPPORT = {"tk", "tn", "to", "tr", "tc", "ts"}
 
 
@@ -290,4 +293,6 @@ def answered(c, uid, origin, tag, text):
         return wrote(c, uid, text, ticket=t["id"])
     if kind == "rename":
         return renamed(c, uid, origin, ref, text)
-    return {"look": looked, "shift": shift_to, "agent": agent_asked}[kind](c, uid, origin, text)
+    import perkbot
+
+    return {"look": looked, "shift": shift_to, "agent": agent_asked, "seek": perkbot.sought, "prefix": perkbot.prefixed}[kind](c, uid, origin, text)

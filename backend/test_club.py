@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 import test_growth as base
 from test_growth import DAY, ORIGIN, adminbot, growth, salesbot, shop, short, unittest
+import bossbot
 import botemoji
 import bots
 import chains
@@ -18,7 +19,12 @@ import clubbot
 import care
 import carebot
 import deskbot
+import gatebot
+import gateways
 import officebot
+import partner
+import perkbot
+import perks
 import storebot
 import selling
 import words
@@ -336,6 +342,8 @@ class Walk(Shop):
         for _ in range(3):
             self.buy(self.ann)
         self.buy(self.ann, deliver=False)
+        # Paid some other way before, so the card is open to her.
+        c.execute("UPDATE sale SET method='gateway' WHERE id=?", (self.buy(self.ann),))
         for method in ("card", "card", "card"):
             last = self.buy(self.ann, method, deliver=False)
         c.execute("UPDATE sale SET state='expired' WHERE id=?", (last,))
@@ -368,6 +376,16 @@ class Walk(Shop):
         shop.notify(c, self.ann, "خبر همگانی", cast="0badcafe")
         shop.granted(c, self.admin, shop.Grant(uid=carl, plan="p", idem="telegram/0badcafe/mint/0"), quiet=True)
         shop.deliver(c, c.execute("SELECT * FROM sale WHERE idem LIKE '%/mint/0'").fetchone(), "vless://minted")
+
+        # What only some have: a debt, a code for all, a discount until a date, a config made before.
+        c.execute("INSERT INTO wui_panel(id,title,base_url,token) VALUES('p1','P','https://p.test','t')")
+        c.execute("INSERT INTO wui_plan(plan,panel,tunnel) VALUES('small','p1',1)")
+        c.execute("UPDATE service SET halted=3 WHERE paused=1")
+        c.execute("UPDATE member SET agent=10,line=1000000,debt=50000,owes=?,percents=? WHERE id=?", (shop.now(), json.dumps({"t": 12}), self.ann))
+        self.res("coupon", "ALL", title="ALL", percent=15, limit=50, public=True)
+        self.on(offers=[dict(type="t", percent=11, until=shop.now() + 3 * DAY)], answers={"سلام": "درود بر شما"}, gb_packs=[[7, 9000]])
+        base.a.stock.put(c, self.admin, "small", "vless://ready-1")
+        gateways.store(c, self.admin, gateways.one(c, "zarinpal"), keys=gateways.seal({"merchant": "m-12345"}))
 
     def member(self, name):
         a = base.a
@@ -480,18 +498,19 @@ class Walk(Shop):
     def test_customer(self):
         self.fill()
         typed = {"support": ["سلام"], "topic": ["سلام"], "reply": ["سلام"], "rename": ["گوشی"], "look": ["vless://test-link", "vless://nothing-here"],
-                 "shift": ["carol 20000", "x"], "claim": ["https://p.test/sub/abcdefghijkl", "x"], "agent": ["ماهی صد"], "off": ["GIFT", "NOPE"], "give": ["carol", "nobody"]}
+                 "shift": ["carol 20000", "x"], "claim": ["https://p.test/sub/abcdefghijkl", "x"], "agent": ["ماهی صد"], "seek": ["test", "vless://nope"], "prefix": ["alishop", "-", "x"], "off": ["GIFT", "NOPE"], "give": ["carol", "nobody"]}
 
         def step(data=None, text=None, told=""):
             return salesbot.member(self.c, self.ann, {"data": data, "told": told} if data else {"text": text, "told": told}, ORIGIN, None, [])
 
         with patch("wui.client_for"), patch("care.invoice", return_value={"count": 5, "url": "https://t.me/$inv"}), patch("resid.configured", return_value=True), patch("resid.create_payment", return_value={"id": "L", "url": "https://pay.test/L", "total_amount_rial": 1}), \
                 patch("bots.photo"):
-            names, asked = self.walk(step, typed, ("پیدا نشد", "لینک کامل سابسکریپشن", "اول نام کاربری", "معتبر نیست", "پلن پنل را به ادمین W-UI", "هنوز نهایی نشده", "سفارش نیمه‌کاره دارد"))
-        found = {*salesbot.ROUTES, *clubbot.ROUTES, *carebot.ROUTES, *carebot.LATER} - names
+            names, asked = self.walk(step, typed, ("پیدا نشد", "لینک کامل سابسکریپشن", "اول نام کاربری", "معتبر نیست", "پلن پنل را به ادمین W-UI", "هنوز نهایی نشده", "سفارش نیمه‌کاره دارد", "حرف انگلیسی یا عدد"))
+        found = {*salesbot.ROUTES, *clubbot.ROUTES, *carebot.ROUTES, *carebot.LATER, *perkbot.ROUTES, *perkbot.LATER} - names
         # Under notices, for buyers of the trial, behind the channel lock, and where the owner has put it on the front page.
-        self.assertEqual(found, {"k", "K", "J", "a"})
-        self.assertEqual(asked, set(typed) - {"support"})
+        # Nor for a reseller, for a full wallet, and after the panel's answer.
+        self.assertEqual(found, {"k", "K", "J", "a", "aq", "mx", "my", "lg", "gk"})
+        self.assertEqual(asked, set(typed) - {"support", "agent"})
         for data in ("k", "K:0", "J", "a"):
             self.look(data, step(data=data), {"text": set(), "button": set()})
 
@@ -503,7 +522,8 @@ class Walk(Shop):
                  "link": ["ما\nhttps://t.me/y"], "find": ["annie"], "agent": ["خبر"], "post": [], "subject": ["🔥 تازه"], "room": ["-1001234567", "-"],
                  "word": ["🔥 متن من\n\nسلام", "-"], "ungift": ["1000"], "each": ["2"], "pname": ["نام"], "psize": ["30 50", "30 -", "x"], "pbody": ["خوب"], "pafter": ["ممنون"], "pcap": ["5"],
                  "pcopy": ["تازه\n200000\n30 50"], "kname": ["نام"], "kbody": ["توضیح"], "kfeat": ["یک\nدو"], "knew": ["دستهٔ نو"], "card": ["6037991234567893\nملت", "123"],
-                 "lesson": ["نصب\nقدم یک\nhttps://v.test/x"], "raffle": ["5000"], "contact": ["@helpdesk", "-"], "banner": ["-", "x"], "logo": ["-"]}
+                 "lesson": ["نصب\nقدم یک\nhttps://v.test/x"], "raffle": ["5000"], "daymax": ["3"], "gkey": ["abc-123", "a\nb"], "gcash": ["5 100000", "-", "x"], "gname": ["درگاه من", "-"], "line": ["500000"], "percents": ["1 20", "-", "9 9"], "offer": ["20 3", "x"],
+                 "answer": ["سلام\nدرود"], "stock": ["vless://a\nvless://b"], "wordsin": ["{}"], "packs": ["10 45000", "-"], "dayp": ["30 60000"], "contact": ["@helpdesk", "-"], "banner": ["-", "x"], "logo": ["-"]}
 
         def step(data=None, text=None, told=""):
             return self.desk(data, text, told)
@@ -511,9 +531,8 @@ class Walk(Shop):
         gone = lambda rows, fresh=3: ({(r["provider"], r["external_id"]): (0, None) for r in rows}, {})
         with patch("bots.client") as client, patch("live.pull", gone), patch("wui.client_for"):
             client.return_value.call.return_value = {"status": "administrator"}
-            self.c.execute("INSERT INTO wui_panel(id,title,base_url,token) VALUES('p1','P','https://p.test','t')")
-            names, asked = self.walk(step, typed, ("پذیرفته نیست", "کلید پشتیبان", "دستی تحویل دهید", "موجودی این کاربر کمتر", "هیچ همکاری در 30 روز", "شمارهٔ 16 رقمی", "یک عکس بفرستید", "اول روز و بعد گیگابایت"))
-        self.assertEqual({*adminbot.ROUTES, *deskbot.ROUTES, *officebot.ROUTES, *officebot.LATER, *storebot.ROUTES, *storebot.LATER} - names, {"cc", "pc", "or", "oy"})  # Under a picture, a post, or the panel's own answer.
+            names, asked = self.walk(step, typed, ("پذیرفته نیست", "کلید پشتیبان", "دستی تحویل دهید", "موجودی این کاربر کمتر", "هیچ همکاری در 30 روز", "شمارهٔ 16 رقمی", "یک عکس بفرستید", "اول روز و بعد گیگابایت", "شمارهٔ دسته یا درصد", "درصد و تعداد روز", "فایل متن‌های همین ربات", "کلید لازم است", "درصد 1 تا 50"))
+        self.assertEqual({*adminbot.ROUTES, *deskbot.ROUTES, *officebot.ROUTES, *officebot.LATER, *storebot.ROUTES, *storebot.LATER, *bossbot.ROUTES, *bossbot.LATER, *gatebot.ROUTES} - names, {"cc", "pc", "or", "oy"})  # Under a picture, a post, or the panel's own answer.
         self.assertEqual(asked, set(typed))
 
     def test_layout(self):
@@ -521,6 +540,7 @@ class Walk(Shop):
         self.fill()
         g = lambda: growth.load(self.c)
         front = lambda: [[b[1].lstrip("+").removeprefix("app:").split("?")[0] for b in row] for row in self.tap(self.ann, "h")[1]]
+        self.desk(f"lm:{short('dc')}:h:{growth.load(self.c).version}")
         ours = [["s", "b"], ["T"], ["w"], ["u", "I"]]
         at = front().index(["s", "b"])
         self.assertEqual(front()[at:at + 4], ours)
@@ -554,7 +574,7 @@ class Walk(Shop):
         every = sum(rows, []) + hidden
         self.assertEqual(sorted(every), sorted([*salesbot.TITLES, "a", "ot:" + short("zz")]))
         self.desk("lr")
-        self.assertEqual(front()[at:at + 4], ours)
+        self.assertEqual(front()[at:at + 5], [*ours[:2], ["dc"], *ours[2:]])
 
     def test_section_page(self):
         """Above the plans stands what the buttons do not say."""

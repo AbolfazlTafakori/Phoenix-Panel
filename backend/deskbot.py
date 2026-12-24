@@ -8,7 +8,7 @@ import growth
 import salesbot
 import shop
 from adminbot import HOME, crowd, member, name, name_of, once, order_button, person, resource
-from salesbot import BUY, GO, STOP, ago, amount, box, catalog, esc, hint, jalali, page, pick, short, term, volume
+from salesbot import BUY, GO, STOP, ago, amount, box, catalog, esc, hint, jalali, onoff, page, pick, short, term, volume
 from shop import check, now, notify
 
 STATES = {"open": ("⏳", "منتظر پاسخ شما"), "answered": ("✅", "پاسخ داده شد"), "closed": ("⏸", "بسته")}
@@ -43,7 +43,7 @@ def tickets(c, admin, origin):
     waits = c.execute("SELECT count(*) FROM ticket WHERE state='open'").fetchone()[0]
     return page("💬 <b>تیکت‌ها</b>", box(f"⏳ منتظر پاسخ: <b>{waits}</b>", f"⭐ امتیاز پشتیبانی: <b>{float(stars[1]):.1f}</b> از 5 ({stars[0]} نظر)" if stars[0] else ""),
                 hint("منتظر پاسخ‌ها اول آمده‌اند.") if rows else "هنوز پیامی نرسیده است."), [[(f"{STATES[t['state']][0]} {name_of(c, t['uid'])} · {club.about(c, t['topic'])} · {ago(t['updated'])}", "tv:" + short(t["id"]))]
-                  for t in rows] + [[HOME]]
+                  for t in rows] + [[("💬 پاسخ‌های آماده", "an")], [HOME]]
 
 
 def ticket(c, admin, origin, ref):
@@ -52,7 +52,7 @@ def ticket(c, admin, origin, ref):
     lines = [f"💬 <b>{esc(club.about(c, t['topic']))}</b> · {name(c, t['uid'])}\n{mark} {label} · {jalali(t['created'])}" + (f" · ⭐ {t['stars']}" if t["stars"] else "")]
     lines += [box(esc(body), head="👤 مشتری" if theirs else "👑 پشتیبانی") for theirs, body in club.thread(c, t["id"])]
     shots = [(f"📸 عکس {i}", "tf:" + short(r["id"]), GO) for i, r in enumerate(club.pictures(c, t["id"]), 1)]
-    rows = [shots[i:i + 2] for i in range(0, len(shots), 2)] + [[("✏️ پاسخ", "+f:reply:" + ref, BUY)]]
+    rows = [shots[i:i + 2] for i in range(0, len(shots), 2)] + [[("✏️ پاسخ", "+f:reply:" + ref, BUY)] + [("💬 پاسخ آماده", "aR:" + ref)] * bool(growth.load(c).answers)]
     if t["state"] != "closed":
         rows.append([("❌ بستن گفتگو", "tq:" + ref, STOP)])
     return page(*lines), rows + [[("👤 کاربر", "m:" + short(t["uid"]), GO)], [("🔙 تیکت‌ها", "tl")]]
@@ -130,7 +130,7 @@ def coupon_list(c, admin, origin):
     return page("🎁 <b>مدیریت تخفیف‌ها</b>", box(f"🟢 فعال: <b>{sum(bool(x['on']) for x in rows)}</b> از {len(rows)}") if rows else box("هنوز کدی نساخته‌اید."),
                 "برای دیدن آمار و خاموش یا روشن کردن، کد را انتخاب کنید." if rows else ""), [
         [(f"{'🟢' if x['on'] else '⏸'} {x['id'][:24]} · {x['percent']}%", "cv:" + short(x["id"]))] for x in rows[:40]] + [
-        [("➕ افزودن کد تخفیف", "+f:coupon", BUY)],
+        [("➕ افزودن کد تخفیف", "+f:coupon", BUY)], [("🎁 تخفیف هر دسته", "of")],
         [("🛒 تخفیف اولین خرید", "E:first", GO), ("🎁 کمپین‌های تخفیف خودکار", "cm", GO)], [HOME]]
 
 
@@ -143,6 +143,7 @@ def coupon(c, admin, origin, ref):
         f"👤 سقف هر نفر: <b>{x.get('each') or 'ندارد'}</b>", f"👥 برای: <b>{'همکاران فروش' if x.get('agents') else 'همه'}</b>", f"💰 فروش با این کد: <b>{used[1]:,} تومان</b>"), hint("کد با لمس کپی می‌شود.")), [
         [("📋 کپی کد", "copy:" + x["id"], GO)],
         [("✏️ سقف هر نفر", "+f:each:" + ref), ("👥 برای همه باز شود" if x.get("agents") else "💼 فقط برای همکاران", f"ct:{ref}:{x['version']}")],
+        [onoff(x.get("public"), f"cu:{ref}:{x['version']}"), ("👥 نمایش به مشتری‌ها", f"cu:{ref}:{x['version']}")],
         [("⏸ خاموش کردن", f"cs:{ref}:{x['version']}", STOP) if x["on"] else ("🟢 روشن کردن", f"cs:{ref}:{x['version']}", BUY)],
         [("🔙 کدها", "cp")]]
 
@@ -289,6 +290,7 @@ def texts(c, admin, origin):
         [("✏️ متن پیام‌های ربات", "wd"), ("💬 دسته‌های تیکت", "tg")],
         [("📋 متن قوانین", "+f:terms"), ("📚 آموزش اتصال", "le")],
         [("💬 اکانت پشتیبانی", "+f:contact"), ("👥 بنر دعوت", "+f:banner")],
+        [("📤 خروجی متن‌ها", "xw"), ("📥 ورود متن‌ها", "+f:wordsin")],
         [("🔳 لوگوی وسط QR", "+f:logo"), ("💾 پشتیبان‌گیری", "b")], [HOME]]
 
 

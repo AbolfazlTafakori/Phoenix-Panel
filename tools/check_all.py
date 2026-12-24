@@ -15,6 +15,8 @@ for script in (
     "backend/test_shop.py",
     "backend/test_growth.py",
     "backend/test_club.py",
+    "backend/test_perks.py",
+    "backend/test_gateways.py",
     "backend/test_panel_catalog.py",
 ):
     subprocess.run([sys.executable, script], cwd=root, check=True)

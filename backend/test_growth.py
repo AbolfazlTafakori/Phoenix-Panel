@@ -326,7 +326,7 @@ class Case(unittest.TestCase):
         self.assertEqual(len({short(f) for v in adminbot.GROWTH.values() for f, *_ in v[2]}),
                          len({f for v in adminbot.GROWTH.values() for f, *_ in v[2]}))
         for k in adminbot.GROWTH:
-            self.assertIn("E:" + k, self.actions(see(data="l")))
+            self.assertIn("E:" + k, self.actions(see(data="lp" if k in adminbot.MORE else "l")))
             self.actions(see(data="E:" + k))
         text, hint = see(data="f:grow:" + short("first_percent"))
         self.assertEqual(hint, "عدد")

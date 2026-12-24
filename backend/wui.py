@@ -53,7 +53,7 @@ class WUI:
                 response = client.request(method, self.base + path, headers={
                     "Authorization": "Bearer " + self.token}, **kwargs)
                 response.raise_for_status()
-                return response.json()
+                return response.json() if response.content else {}
         except httpx.TimeoutException:
             raise TimeoutError("مهلت پاسخ پنل تمام شد.") from None
         except (httpx.HTTPError, ValueError) as error:
@@ -89,13 +89,14 @@ class WUI:
         from naming import account_name
         expiry = datetime.now(timezone.utc) + timedelta(days=plan["days"])
         name = account_name(plan.get("username_template"), order,
-                            plan.get("buyer_name", ""), "pv-" + order)
+                            plan.get("buyer_name", ""), "pv-" + order, plan.get("prefix", ""))
         # quotaBytes 0 means unlimited volume on W-UI.
         quota = 0 if plan.get("unlimited_traffic") else plan["gb"] * 10**9
         customer = self.request("POST", "clients", json={
             "name": name, "note": "phoenix:" + order,
             "interfaceIds": plan.get("wui_tunnels") or [plan["wui_tunnel"]], "quotaBytes": quota,
-            "expiresAt": expiry.isoformat(), "deviceLimit": plan.get("device_limit", 1)})
+            **({"startOnFirstUse": True, "durationDays": plan["days"]} if plan.get("on_first") else {"expiresAt": expiry.isoformat()}),
+            "deviceLimit": plan.get("device_limit", 1)})
         return self.result(order, customer)
 
     def renew(self, order, external, plan):

@@ -29,17 +29,24 @@ def add(d: Stock, request: Request):
     with conn(True) as c:
         uid = actor(c, request, True, True)
         resource(c, "plan", d.plan)
-        check(d.credential.strip() and len(d.credential.encode()) <= 1800)
-        id = key()
-        value = d.credential.encode()
-        token = cipher().encrypt(value).decode()
-        fingerprint = hmac.digest(os.environ["PV_KEY"].encode(), value, "sha256").hex()
-        c.execute(
-            "INSERT INTO stock(id,plan,credential,fingerprint,created) VALUES(?,?,?,?,?)",
-            (id, d.plan, token, fingerprint, now()),
-        )
-        audit(c, uid, "stock", id)
+        id = put(c, uid, d.plan, d.credential)
+        check(id, "این مشخصات قبلاً ثبت شده است.")
         return {"id": id}
+
+
+def put(c, admin, plan, credential):
+    """One ready-made config for this plan; None when it is there already."""
+    check(credential.strip() and len(credential.encode()) <= 1800)
+    value, id = credential.encode(), key()
+    fingerprint = hmac.digest(os.environ["PV_KEY"].encode(), value, "sha256").hex()
+    if c.execute("SELECT 1 FROM stock WHERE fingerprint=?", (fingerprint,)).fetchone():
+        return None
+    c.execute(
+        "INSERT INTO stock(id,plan,credential,fingerprint,created) VALUES(?,?,?,?,?)",
+        (id, plan, cipher().encrypt(value).decode(), fingerprint, now()),
+    )
+    audit(c, admin, "stock", id)
+    return id
 
 
 def allocate(c, id):
@@ -55,6 +62,13 @@ def allocate(c, id):
         c.execute("UPDATE sale SET delivery='delivered' WHERE id=?", (id,))
         audit(c, None, "topup", id)
         notify(c, r["uid"], words.say(c, "filled", amount=f"{r['amount']:,}"))
+        import partner
+        import perks
+
+        then = shop.json.loads(r["snapshot"]).get("then")
+        if then:
+            perks.finish(c, r, then)
+        partner.repay(c, r["uid"])
         return True
     if not r or not automatic(c, r):
         return False

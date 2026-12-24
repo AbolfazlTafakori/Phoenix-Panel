@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 from database import Bell, conn, pg
 from shop import now, key, expire, settings
 from telegram import Unavailable
-import archive, bots, chains, club, growth, integrations, salesbot, scheduler, words
+import archive, bots, chains, club, gateways, growth, integrations, perks, salesbot, scheduler, words
 
 
 def slots(at, mode, hour=0, minute=0, weekday=6, zone="Asia/Tehran"):
@@ -218,6 +218,10 @@ def run(job):
             import compensate
 
             state = compensate.carry(job)
+        elif job["kind"] == "power":
+            import partner
+
+            state = partner.carry(job)
         elif job["kind"] == "webhook":
             import webhooks
 
@@ -308,6 +312,14 @@ def tidy():
     scan()
     enforce()
     bots.refresh_emoji()
+    try:
+        gateways.sweep()
+    except Exception as error:
+        print("gateways:", type(error).__name__, flush=True)
+    try:
+        perks.watch()
+    except Exception as error:
+        print("watch:", type(error).__name__, flush=True)
     try:
         chains.refresh()
     except Exception:

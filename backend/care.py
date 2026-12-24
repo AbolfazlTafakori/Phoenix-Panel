@@ -94,7 +94,7 @@ def hide(c, uid, s):
 
 
 def may_halt(g, s):
-    return g.halt and s["kind"] == "config" and not over(s) and (not s["paused"] or bool(s["halted"]))
+    return g.halt and s["kind"] == "config" and not over(s) and (not s["paused"] or s["halted"] == 1)
 
 
 def halting(c, uid, s):

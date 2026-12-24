@@ -56,7 +56,7 @@ def many(c, uid, plan, count, idem):
           "خرید انبوه این پلن فعال نیست.")
     for i in range(count):
         shop.place(c, uid, shop.Quote(plan=plan["id"], method="wallet", rules=plan["rules"], idem=f"{idem}/{i}"),
-                   deal=(growth.bulk_rate(c, uid, g), "bulk"), quiet=True)
+                   deal=(growth.bulk_rate(c, uid, g, plan), "bulk"), quiet=True)
     notify(c, uid, f"🛒 خرید انبوه ثبت شد\n\n💎 پلن: {plan['title']}\n📦 تعداد: {count} عدد\n\nکانفیگ‌ها یکی‌یکی تحویل می‌شوند.")
 
 

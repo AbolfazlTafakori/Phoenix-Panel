@@ -686,6 +686,7 @@ Views.renew = (kind) => {
     const p = plans.find((x) => x.id === plan);
     const idem = crypto.randomUUID();
     const destinations = data.products.filter(x=>x.kind==="card" || x.kind==="crypto");
+    const gates = data.policy.gateways || [];
     // Only offer what the owner has actually set up; the wallet needs a balance.
     const avail = {
       gateway: !!db.settings.gateway,
@@ -719,7 +720,8 @@ Views.renew = (kind) => {
         el.classList.toggle("selected",on);el.setAttribute("aria-pressed",on);
       });
       host.querySelector(".method").innerHTML=
-        id==="gateway"?'<p class="dim">به صفحهٔ پرداختِ امنِ «رسید» منتقل می‌شوید و پس از پرداخت خودکار بازمی‌گردید.</p>':
+        id==="gateway"?(gates.length>1?'<label class="field">درگاه<select name="destination">'+gates.map(x=>`<option value="${esc(x.id)}">${esc(x.title)}</option>`).join("")+"</select></label>"
+          :`<input type="hidden" name="destination" value="${esc(gates.length?gates[0].id:"")}">`)+'<p class="dim">به صفحهٔ پرداخت امن منتقل می‌شوید و پس از پرداخت، سفارش خودکار تأیید می‌شود.</p>':
         id==="crypto"?coins():
         id==="wallet"?'<p class="dim">موجودی کیف پول: '+money(subject.wallet)+(subject.wallet<p.price?" · برای این پلن کافی نیست.":"")+'</p>':
         '<label class="field">کارت مقصد<select name="destination">'+destinations.filter(x=>x.kind===id)

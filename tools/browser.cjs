@@ -257,6 +257,41 @@ const server = spawn(
           .getByText("test-service", { exact: true })
           .first()
           .waitFor();
+        // A reseller's panel made elsewhere: what the owner types is what the member sees.
+        await p.keyboard.press("Escape");
+        await click("ownerPage", "services");
+        const uid = (await (await global.member.request.get(origin + "/api/v1/data")).json()).orders[0].uid;
+        await p.evaluate((id) => {
+          const b = document.createElement("button");
+          Object.assign(b.dataset, { a: "grant", id });
+          document.querySelector("#ownerContent").append(b);
+          b.click();
+        }, uid);
+        await click("grantMode", "panel");
+        const given = { title: "پنل نماینده", address: "https://panel.example.test/login", login: "reseller1", secret: "pass-word-1", note: "سقف 50 کاربر\nhttps://help.example.test" };
+        for (const [name, value] of Object.entries(given)) await p.locator(`#pvOnline [name=${name}]`).fill(value);
+        for (const width of [390, 1366]) {
+          await p.setViewportSize({ width, height: 768 });
+          if (await p.locator("dialog[open]").evaluate((d) => d.scrollWidth > d.clientWidth + 1)) throw Error("ابعاد فرم پنل " + width);
+          if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/grant-" + width + ".png" });
+        }
+        await p.click("#pvOnline button[type=submit]");
+        await p.locator("[data-a=grantDone]").waitFor();
+        await global.member.goto(origin);
+        await global.member.locator("[data-a=desk]").first().click();
+        const own = (await (await global.member.request.get(origin + "/api/v1/data")).json()).services.find((s) => s.kind === "panel");
+        if (own.ends) throw Error("پنل نباید پایان داشته باشد");
+        await global.member.evaluate((id) => {
+          const b = document.createElement("button");
+          Object.assign(b.dataset, { a: "reveal", id });
+          document.querySelector("[data-a=desk]").after(b);
+          b.click();
+        }, own.id);
+        await global.member.getByText("ورود به پنل", { exact: true }).waitFor();
+        const seen = await global.member.locator("dialog[open]").innerText();
+        for (const value of [given.address, given.login, given.secret, ...given.note.split("\n")])
+          if (!seen.includes(value)) throw Error("در صفحهٔ کاربر نیست: " + value);
+        if (process.env.SHOTS) await global.member.screenshot({ path: process.env.SHOTS + "/member-panel.png" });
       }
     }
     if (errors.length) throw Error(errors.join(", "));

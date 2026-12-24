@@ -664,7 +664,7 @@ Views.renew = (kind) => {
     const web = (x) => /^https?:\/\//i.test(x.value), scheme = (x) => /^[a-z][a-z0-9+.-]*:\/\//i.test(x.value);
     const head = `<div class="linkHead">${pvPict(s.kind === "config" ? "network" : "server", s.kind === "config" ? "sky" : "lilac")}<div><b>${esc(s.name)}</b><small>${
       s.end ? "اعتبار تا " + date(s.ends).split(" · ")[0] : "بدون تاریخ پایان"}</small></div></div>`;
-    if (s.kind === "panel" && items.length && web(items[0]) && !items.slice(1).some(scheme)) {
+    if (s.kind === "panel" && items.length && web(items[0]) && !items.slice(1, 3).some(scheme)) {
       const [address, user, pass, ...rest] = items.map((x) => x.value);
       show("اطلاعات ورود به پنل", `<div class="linkView">${head}${facts([
         ["آدرس پنل", copyable(address, "آدرس پنل")],

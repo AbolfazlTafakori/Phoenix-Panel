@@ -358,17 +358,20 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
           ["address", "آدرس ورود پنل", "url", "", 'dir="ltr" placeholder="https://" pattern="https?://.+" required'],
           ["login", "نام کاربری", "text", "", 'dir="ltr" autocomplete="off"'],
           ["secret", "رمز عبور", "text", "", 'dir="ltr" autocomplete="off"'],
-        ], esc));
+        ], esc) + '<label class="field"><span>اطلاعات تکمیلی (اختیاری)</span><textarea name="note" rows="3" placeholder="مثلاً سقف کاربر، سرورها یا راه پشتیبانی"></textarea></label>' +
+        '<p class="dim">کاربر همهٔ این‌ها را با دکمهٔ کپی در «سرویس‌های من» می‌بیند.</p>');
   };
   const switchDelivery = (kind = "config") =>
     document.querySelectorAll("#pvOnline .delivery[data-kind]").forEach((el) => {
       el.hidden = el.disabled = el.dataset.kind !== kind;
     });
   const readDelivery = (f, path) => {
-    const value = ["subscription", "direct", "address", "login", "secret"]
+    const value = ["subscription", "direct", "address", "login", "secret", "note"]
       .flatMap((k) => (f.get(k) || "").split("\n")).map((x) => x.trim()).filter(Boolean).join("\n");
     if (!value) throw Error("لینک سابسکریپشن یا کانفیگ مستقیم را وارد کنید.");
-    if (f.get("secret") && !f.get("login")) throw Error("نام کاربری پنل را هم وارد کنید.");
+    // They are kept line by line, so what comes later needs what is before it.
+    if ((f.get("secret") || f.get("note")?.trim()) && !f.get("login")?.trim()) throw Error("نام کاربری پنل را هم وارد کنید.");
+    if (f.get("note")?.trim() && !f.get("secret").trim()) throw Error("رمز عبور پنل را هم وارد کنید.");
     const max = path.startsWith("transfer/") ? 1200 : path === "stock" ? 1600 : 1800;
     if (new TextEncoder().encode(value).length > max) throw Error("اطلاعات اتصال طولانی است؛ تعداد کانفیگ‌ها را کمتر کنید یا لینک سابسکریپشن بدهید.");
     return value;
@@ -671,7 +674,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       "اختصاص سرویس یا پنل",
       form(
         picker +
-          `<div class="types grantModes">${[["auto", "ساخت خودکار", "server-cog"], ["move", "انتقال از W-UI", "arrow-left"], ["manual", "ورود دستی", "pencil"]]
+          `<div class="types grantModes">${[["auto", "ساخت خودکار", "server-cog"], ["move", "انتقال از W-UI", "arrow-left"], ["panel", "پنل ریسلر", "server"], ["manual", "ورود دستی", "pencil"]]
             .filter(([id]) => id !== "move" || panels.length).map(([id, label, glyph]) => btn("grantMode", label, glyph, "", id)).join("")}</div>` +
           `<fieldset class="delivery" data-mode="auto">${
             plans.length
@@ -705,7 +708,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
     const sync = () => {
       root.querySelectorAll("[data-mode]").forEach((el) => { el.hidden = el.disabled = el.dataset.mode !== mode; });
       root.querySelectorAll(".grantModes button").forEach((el) => {
-        const on = el.dataset.id === mode;
+        const on = el.dataset.id === (mode === "manual" && get("kind").value === "panel" ? "panel" : mode);
         el.classList.toggle("selected", on);
         el.setAttribute("aria-pressed", on);
       });
@@ -757,7 +760,16 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       const now = get("panel").value + get("moveKind").value;
       if (listed !== now) { listed = now; loadAccounts(); }
     };
-    actions.grantMode = (id) => { mode = id; sync(); openMode(); };
+    actions.grantMode = (id) => {
+      mode = id === "panel" ? "manual" : id;
+      if (mode === "manual") {
+        get("kind").value = id === "panel" ? "panel" : "config";
+        // The panel's own term is kept on W-UI; an end here would hide its sign-in from the reseller.
+        get("days").value = id === "panel" ? 0 : 30;
+      }
+      sync();
+      openMode();
+    };
     let findTimer;
     root.querySelector("#moveFind").oninput = () => { clearTimeout(findTimer); findTimer = setTimeout(loadAccounts, 350); };
     if (from) get("panel").value = from;

@@ -10,7 +10,7 @@ from fastapi import Query, Request
 from pydantic import Field, SecretStr
 
 from database import conn
-from shop import Input, actor, audit, check, cipher, key, lock, notify, resource, router
+from shop import Input, actor, audit, check, cipher, key, lock, notify, resource, router, section
 
 
 class Connection(Input):
@@ -462,6 +462,7 @@ def accounts(id: str, request: Request, kind: Literal["config", "panel"] = "conf
 class Link(Input):
     uid: str
     accounts: list[str] = Field(min_length=1, max_length=50)
+    type: str = Field(default="", max_length=60)
     password: SecretStr = SecretStr("")
     reset: bool = False
 
@@ -490,6 +491,7 @@ def link(id: str, d: Link, request: Request):
     with conn(True) as c:
         actor(c, request, True, True)
         free(c)
+        section(c, d.type, "panel" if panels else "config")
         client = client_for(c, id)
     ready = []
     try:
@@ -515,11 +517,11 @@ def link(id: str, d: Link, request: Request):
         for row in ready:
             sid = key()
             c.execute("DELETE FROM provider_service WHERE provider=? AND external_id=?", (provider, row["external"]))
-            c.execute("""INSERT INTO service(id,uid,kind,title,credential,ends,capacity,used,paused,bytes_per_gb)
-                      VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            c.execute("""INSERT INTO service(id,uid,kind,title,credential,ends,capacity,used,paused,bytes_per_gb,type)
+                      VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
                       (sid, d.uid, "panel" if panels else "config", row["title"],
                        cipher().encrypt(row["credential"].encode()).decode(), row["ends"], row["capacity"],
-                       row["used"], int(row["paused"]), row["unit"]))
+                       row["used"], int(row["paused"]), row["unit"], d.type))
             c.execute("INSERT INTO provider_service VALUES(?,?,?)", (sid, provider, row["external"]))
             audit(c, admin, "link", sid)
         notify(c, d.uid, ("🎉 پنل به حساب شما اضافه شد\n\n🖥 پنل: " if panels else "🎉 سرویس به حساب شما اضافه شد\n\n📦 سرویس: ") + ready[0]["title"]

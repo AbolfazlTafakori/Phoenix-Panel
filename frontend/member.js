@@ -91,6 +91,7 @@ export async function start({
     };
   };
   db.services = data.services.map(reading);
+  db.services.forEach((s) => { s.section = data.products.find((p) => p.kind === "type" && p.id === s.type)?.title || ""; });
   db.tx = data.orders.map((o) => ({
     ...o,
     at: o.created * 1000,
@@ -310,7 +311,7 @@ const renewCard = (s) => {
     ended = s.ends && !left;
   return `<article class="renewCard glass" data-sid="${esc(s.id)}">
     <header>${pvPict(s.kind === "config" ? "network" : "server", s.kind === "config" ? "sky" : "lilac")}
-      <div><h3>${esc(s.name)}</h3><small>${esc(kinds[s.kind])}${s.label ? " · " + esc(s.title) : ""}</small></div>
+      <div><h3>${esc(s.name)}</h3><small>${esc(s.section || kinds[s.kind])}${s.label ? " · " + esc(s.title) : ""}</small></div>
       ${live && closeToEnd(s) ? pill("نزدیک انقضا", "amber") : serviceStatus(s)}</header>
     <div class="renewMeters">
       ${meter(share ? (share <= 20 ? "gold" : "sky") : "spent", "gauge", what + " باقی‌مانده",
@@ -581,6 +582,7 @@ Views.renew = (kind) => {
   };
   const usage = (s) => `<div class="stack" data-live="${esc(s.id)}">${facts([
     ["نوع سرویس", kinds[s.kind] + (s.label ? " · " + esc(s.title) : "")],
+    ["دسته‌بندی", esc(s.section)],
     ["شناسه", copyable(s.id, "شناسه")],
     ["وضعیت", serviceStatus(s)],
     [s.counted ? "سقف کاربر" : "حجم کل", s.unlimited ? "نامحدود" : sizeText(s, s.totalGb)],

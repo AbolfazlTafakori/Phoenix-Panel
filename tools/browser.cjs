@@ -270,6 +270,9 @@ const server = spawn(
         await click("grantMode", "panel");
         const given = { title: "پنل نماینده", address: "https://panel.example.test/login", login: "reseller1", secret: "pass-word-1", note: "سقف 50 کاربر\nhttps://help.example.test" };
         for (const [name, value] of Object.entries(given)) await p.locator(`#pvOnline [name=${name}]`).fill(value);
+        const section = await p.locator("#pvOnline [name=type] option:not([disabled])").first().textContent();
+        await p.locator("#pvOnline [name=type]").selectOption({ label: section });
+        if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/section.png" });
         for (const width of [390, 1366]) {
           await p.setViewportSize({ width, height: 768 });
           if (await p.locator("dialog[open]").evaluate((d) => d.scrollWidth > d.clientWidth + 1)) throw Error("ابعاد فرم پنل " + width);
@@ -280,6 +283,7 @@ const server = spawn(
         await global.member.goto(origin);
         await global.member.locator("[data-a=desk]").first().click();
         const own = (await (await global.member.request.get(origin + "/api/v1/data")).json()).services.find((s) => s.kind === "panel");
+        if (!own.type) throw Error("دسته‌بندی ثبت نشد");
         if (own.ends) throw Error("پنل نباید پایان داشته باشد");
         await global.member.evaluate((id) => {
           const b = document.createElement("button");
@@ -292,6 +296,15 @@ const server = spawn(
         for (const value of [given.address, given.login, given.secret, ...given.note.split("\n")])
           if (!seen.includes(value)) throw Error("در صفحهٔ کاربر نیست: " + value);
         if (process.env.SHOTS) await global.member.screenshot({ path: process.env.SHOTS + "/member-panel.png" });
+        // The owner moves it to another section later on.
+        await p.reload();
+        await click("manage", own.id);
+        const at = p.locator("#pvOnline [name=type]");
+        if ((await at.inputValue()) !== own.type) throw Error("دستهٔ فعلی در فرم مدیریت نیست");
+        if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/manage.png" });
+        const other = await at.locator("option:not(:checked)").first().getAttribute("value");
+        await at.selectOption(other);
+        await Promise.all([p.waitForResponse((r) => r.url().endsWith("/type") && r.ok()), p.click("#pvOnline button[type=submit]")]);
       }
     }
     if (errors.length) throw Error(errors.join(", "));

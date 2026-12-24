@@ -820,9 +820,11 @@ def service(c, uid, origin, ref):
     last, plans = renewals(c, s)
     bought = c.execute("SELECT min(paid) FROM sale WHERE service_id=? AND uid=?", (s["id"], uid)).fetchone()[0]
     rest = "نامحدود" if not s["capacity"] else f"{s['capacity']} کاربر" if unit == 1 else size(max(0, s["capacity"] - used), unit)
+    kind = s["type"] or (last or {}).get("type_id")
+    kind = kind and c.execute("SELECT body FROM resource WHERE kind='type' AND id=?", (kind,)).fetchone()
     # The facts as a table: the value on the left, its name on the right.
     rows = [[(value, "v:" + ref), (label, "v:" + ref)] for value, label in (
-        (s["title"][:40], "💎 نام پلن"), (jalali(bought) if bought else "", "📅 تاریخ خرید"),
+        (s["title"][:40], "💎 نام پلن"), (json.loads(kind[0])["title"][:40] if kind else "", "📋 دسته‌بندی"), (jalali(bought) if bought else "", "📅 تاریخ خرید"),
         (jalali(s["ends"]) if s["ends"] else "از اولین اتصال" if s["waits"] else "نامحدود", "⏳ تاریخ انقضا"),
         (rest, "👥 ظرفیت" if unit == 1 else "📊 حجم باقی‌مانده"), (f"{mark} {name}", "⚙️ وضعیت")) if value]
     if s["kind"] == "config" and mark == "🟢":

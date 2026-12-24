@@ -650,6 +650,15 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
         ]),
     );
   };
+  // The sections a service of this kind may be in, as one field of a form.
+  const sections = (kind) => data.products.filter((p) => p.kind === "type" && p.category === kind);
+  const sectionOf = (s) => {
+    const order = data.orders.filter((o) => o.service_id === s.id && o.state === "approved").sort((a, b) => b.created - a.created)[0];
+    return s.type || data.products.find((p) => p.kind === "plan" && p.id === order?.invoice.plan.id)?.type_id || "";
+  };
+  const sectionOptions = (kind, at) => (at === undefined ? '<option value="" selected disabled>یک دسته‌بندی انتخاب کنید</option>' : "") +
+    sections(kind).map((t) => `<option value="${esc(t.id)}" ${t.id === at ? "selected" : ""}>${esc(t.title)}${t.enabled ? "" : " (غیرفعال)"}</option>`).join("") +
+    `<option value="-" ${at === "" ? "selected" : ""}>بدون دسته‌بندی</option>`;
   // Hand a member a service or panel: built from a plan, moved from the accounts
   // W-UI already has, or typed in by hand.
   actions.grant = async (uid = "", from = "") => {
@@ -683,6 +692,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
                  <label class="field">برای<select name="service"></select></label>`
               : '<p class="dim">هنوز پلن فعالی ندارید؛ از «ورود دستی» استفاده کنید.</p>'
           }</fieldset>` +
+          `<label class="field" id="grantSection">دسته‌بندی<select name="type" required></select></label>` +
           `<fieldset class="delivery" data-mode="move">
              <p class="dim">یوزر یا پنل ریسلری را که همین حالا روی W-UI دارد به حسابش وصل کنید. لینک، حجم و زمانش عوض نمی‌شود.</p>
              <div class="grantLimits"><label class="field">پنل W-UI<select name="panel">${panels.map((p) => option(p.id, p.title)).join("")}</select></label>
@@ -713,6 +723,13 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
         el.setAttribute("aria-pressed", on);
       });
       switchDelivery(get("kind").value);
+      // A plan brings its own section; anything else is asked for.
+      const place = root.querySelector("#grantSection"), kind = get(mode === "move" ? "moveKind" : "kind").value;
+      place.hidden = get("type").disabled = mode === "auto";
+      if (place.dataset.kind !== kind) {
+        place.dataset.kind = kind;
+        get("type").innerHTML = sectionOptions(kind);
+      }
       const plan = chosen();
       let blocked = mode === "auto" && !plan;
       if (plan) {
@@ -801,7 +818,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
         done = await api("admin/provision", body);
       } else if (mode === "move") {
         const { linked } = await api("admin/panels/" + encodeURIComponent(f.get("panel")) + "/link", {
-          uid: who, accounts: f.getAll("account"),
+          uid: who, accounts: f.getAll("account"), type: f.get("type").replace(/^-$/, ""),
           ...(f.get("moveKind") === "panel" ? { password: f.get("movePassword"), reset: f.has("reset") } : {}),
         });
         show("انتقال از W-UI", `<p>${linked > 1 ? linked + " سرویس منتقل شد." : "منتقل شد."} کاربر همین حالا آن را در حساب خودش می‌بیند و می‌تواند تمدیدش کند.</p><div class="actions">${
@@ -810,7 +827,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       } else {
         done = await api("admin/assign", {
           uid: who, kind: f.get("kind"), title: f.get("title").trim(), days: Number(f.get("days")), gb: Number(f.get("gb")),
-          credential: readDelivery(f, "assign"), idem,
+          credential: readDelivery(f, "assign"), type: f.get("type").replace(/^-$/, ""), idem,
         });
       }
       const text = done.delivery === "delivered"
@@ -912,7 +929,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
   setInterval(pulse, 5000);
   document.addEventListener("visibilitychange", pulse);
   actions.manage = (id) => {
-    const s = data.services.find((x) => x.id === id);
+    const s = data.services.find((x) => x.id === id), at = sectionOf(s);
     show(
       "مدیریت سرویس · " + (s.label || s.title),
       form(
@@ -925,18 +942,22 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
             ],
             esc,
           ) +
+          `<label class="field">دسته‌بندی<select name="type">${sectionOptions(s.kind, at)}</select></label>` +
           `<label><input type="checkbox" name="paused" ${s.paused ? "checked" : ""}>تعلیق سرویس</label>` +
           btn("credential", "تغییر اطلاعات اتصال", "pencil", "sm", s.id),
         "اعمال تغییرات",
       ),
     );
     bindModal(async (f) => {
-      await api("admin/services/" + id, {
+      const type = f.get("type").replace(/^-$/, "");
+      const change = {
         paused: f.has("paused"),
         days: Number(f.get("days")),
         gb: Number(f.get("gb")),
         users: Number(f.get("users") || 0),
-      });
+      };
+      if (type !== at) await api("admin/services/" + id + "/type", { type });
+      if (type === at || change.days || change.gb || change.users || change.paused !== !!s.paused) await api("admin/services/" + id, change);
       location.reload();
     });
     pulse();
@@ -1578,7 +1599,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
         '<div class="actions">' + btn("grant", "اختصاص سرویس یا پنل", "plus", "sm primary") + btn("credit", "تغییر موجودی", "wallet", "sm") +
         btn("pendingBatch", "بررسی گروهی 25 درخواست بعدی", "users-round", "sm") + "</div>",
       services: () => '<div class="actions">' + btn("grant", "اختصاص سرویس یا پنل", "plus", "sm primary") + "</div>" + table(["سرویس","مالک","مصرف / ظرفیت","اعتبار","وضعیت","عملیات"],data.services.map(s=>[
-        `<strong>${esc(s.title)}</strong><small>${esc(s.id)}</small>`,button("person",s.uid,s.uid),
+        `<strong>${esc(s.title)}</strong><small>${esc(data.products.find(t=>t.kind==="type"&&t.id===sectionOf(s))?.title||"بدون دسته‌بندی")}</small><small>${esc(s.id)}</small>`,button("person",s.uid,s.uid),
         usageCell(s),endCell(s),stateCell(s),
         '<div class="actions tools">'+button("manage","مدیریت",s.id)+button("transfer","واگذاری",s.id)+button("archiveService","بایگانی",s.id)+"</div>"
       ])),

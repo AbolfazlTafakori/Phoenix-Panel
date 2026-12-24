@@ -310,6 +310,7 @@ def section_drop(c, admin, origin, ref, seen):
         c.execute("DELETE FROM resource WHERE kind='plan' AND id=?", (p["id"],))
         shop.audit(c, admin, "plan", p["id"])
     c.execute("DELETE FROM resource WHERE kind='type' AND id=?", (d.id,))
+    c.execute("UPDATE service SET type='' WHERE type=?", (d.id,))
     g = growth.load(c)
     if any(x.type == d.id for x in g.offers):
         growth.store(c, admin, g.version, offers=[x.model_dump() for x in g.offers if x.type != d.id])

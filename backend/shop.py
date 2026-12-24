@@ -279,7 +279,12 @@ class Assign(Input):
     days: int = Field(default=0, ge=0, le=3650)
     gb: int = Field(default=0, ge=0, le=10**6)
     credential: str = Field(min_length=1, max_length=1800)
+    type: str = Field(default="", max_length=60)
     idem: str = Field(min_length=12, max_length=100)
+
+
+class Section(Input):
+    type: str = Field(default="", max_length=60)
 
 
 class Credential(Input):
@@ -535,8 +540,8 @@ def renewal_block(s, last, mapping, panel, plan, manual=False):
     `mapping` where the service lives and `panel` the W-UI panel the plan sells from."""
     if s["kind"] != plan["category"]:
         return "سرویس سازگار نیست."
-    if last and not manual and last["type_id"] != plan.get("type_id", ""):
-        return "این سرویس فقط با پلن‌های همان نوعی که خریده‌اید تمدید می‌شود."
+    if (last or s["type"]) and not manual and (s["type"] or last["type_id"]) != plan.get("type_id", ""):
+        return "این سرویس فقط با پلن‌های همان دسته‌بندی خودش تمدید می‌شود."
     if panel or (mapping and mapping["provider"].startswith("wui:")):
         if not (panel and mapping and mapping["provider"] == "wui:" + panel):
             return "پلن تمدید باید از همان پنل سرویس باشد."
@@ -556,6 +561,13 @@ def renewal_block(s, last, mapping, panel, plan, manual=False):
             if plan.get("reseller_meter", "traffic") != meter:
                 return "نوع سهمیهٔ این پلن با پنل شما یکی نیست."
     return ""
+
+
+def section(c, id, kind):
+    """A section a service of this kind may be put in; empty is none."""
+    row = id and c.execute("SELECT body FROM resource WHERE kind='type' AND id=?", (id,)).fetchone()
+    check(not id or row and json.loads(row[0])["category"] == kind, "این دسته‌بندی برای این نوع سرویس نیست.")
+    return id
 
 
 def prepare_plan(c, uid, plan, service=None, manual=False):
@@ -929,11 +941,24 @@ def assign(d: Assign, request: Request):
             (id, d.uid, json.dumps({"plan": plan, "discount": 0, "base": 0, "granted_by": admin}),
              now(), now(), now(), fingerprint, d.idem),
         ).fetchone()
-        deliver(c, row, d.credential)
+        sid = deliver(c, row, d.credential)
+        c.execute("UPDATE service SET type=? WHERE id=?", (section(c, d.type, d.kind), sid))
         notify(c, d.uid, ("🎉 یک پنل به شما اختصاص داده شد\n\n🖥 پنل: " if d.kind == "panel"
                           else "🎉 یک سرویس به شما اختصاص داده شد\n\n📦 سرویس: ") + d.title)
         audit(c, admin, "grant", id)
         return output(c.execute("SELECT * FROM sale WHERE id=?", (id,)).fetchone())
+
+
+@router.post("/admin/services/{id}/type")
+def resection(id: str, d: Section, request: Request):
+    """Move a service to another section; it is renewed with the plans of that one."""
+    with conn(True) as c:
+        admin = actor(c, request, True, True)
+        s = c.execute("SELECT kind FROM service WHERE id=? AND archived=0" + lock, (id,)).fetchone()
+        check(s, "سرویس یافت نشد.", 404)
+        c.execute("UPDATE service SET type=? WHERE id=?", (section(c, d.type, s["kind"]), id))
+        audit(c, admin, "service", id)
+        return {"ok": True}
 
 
 @router.post("/admin/services/{id}/credential")
@@ -1255,10 +1280,10 @@ def deliver(c, r, credential):
     if sid:
         s = compatible(c, uid, sid, plan)
         c.execute(
-            "UPDATE service SET ends=?,capacity=capacity+?,paused=0 WHERE id=?",
+            "UPDATE service SET ends=?,capacity=capacity+?,paused=0,type=CASE WHEN type='' THEN '' ELSE ? END WHERE id=?",
             # 0 is "no end" and "no quota"; a renewal leaves both as they are.
             (s["ends"] if plan["category"] == "panel" or not s["ends"] else (now() if plan.get("fresh") else max(now(), s["ends"])) + days,
-             0 if unlimited or not s["capacity"] else plan["gb"] * s["bytes_per_gb"] + (s["used"] - s["capacity"]) * bool(plan.get("fresh")), sid),
+             0 if unlimited or not s["capacity"] else plan["gb"] * s["bytes_per_gb"] + (s["used"] - s["capacity"]) * bool(plan.get("fresh")), plan.get("type_id") or s["type"], sid),
         )
     else:
         check(
@@ -1486,7 +1511,7 @@ def data(request: Request):
             )
         services = list(
             c.execute(
-                "SELECT id,uid,title,kind,ends,capacity,used,bytes_per_gb,label,paused,mute,waits FROM service WHERE archived=0"
+                "SELECT id,uid,title,kind,ends,capacity,used,bytes_per_gb,label,paused,mute,waits,type FROM service WHERE archived=0"
                 + (" AND uid=?" if not admin else ""),
                 args,
             )
@@ -1505,6 +1530,7 @@ def data(request: Request):
                     p["id"] for p in products
                     if p["kind"] == "plan" and not renewal_block(s, last, mapping, panels.get(p["id"]), p)
                 ]
+                s["type"] = s["type"] or (last or {}).get("type_id", "")
         open_quotes = (
             []
             if admin

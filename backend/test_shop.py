@@ -810,7 +810,7 @@ class Sale(unittest.TestCase):
             other=dict(category="config",type_id="other")
             self.assertTrue(shop.renewal_block(service_row,last,mapped,panel["id"],other))
             self.assertFalse(shop.renewal_block(service_row,last,mapped,panel["id"],other,manual=True))
-            seats=dict(kind="panel",bytes_per_gb=1,ends=0); by_users=dict(category="panel",reseller_meter="users")
+            seats=dict(type="",kind="panel",bytes_per_gb=1,ends=0); by_users=dict(category="panel",reseller_meter="users")
             on=dict(provider="wui:p",external_id="reseller:1")
             self.assertFalse(shop.renewal_block(seats,None,on,"p",by_users))
             self.assertTrue(shop.renewal_block(seats,None,on,"p",dict(category="panel",reseller_meter="time")))
@@ -905,6 +905,25 @@ class Sale(unittest.TestCase):
             post(user,"/api/v1/admin/assign",403,**gift)
             given=post(admin,"/api/v1/admin/assign",**gift)
             self.assertEqual(post(admin,"/api/v1/admin/assign",**gift)["id"],given["id"])
+            # It is in the section the owner says, and is renewed with the plans of that one only.
+            for kind in ("panel","config"):
+                post(admin,"/api/v1/admin/resources",kind="type",id="in-"+kind,title="In "+kind,category=kind)
+            section="/api/v1/admin/services/"+given["service_id"]+"/type"
+            mine=lambda: next(s for s in user.get("/api/v1/data").json()["services"] if s["id"]==given["service_id"])
+            self.assertEqual(mine()["type"],"")
+            post(user,section,403,type="in-panel")
+            post(admin,section,409,type="in-config")
+            post(admin,section,409,type="nowhere")
+            post(admin,"/api/v1/admin/assign",409,**dict(gift,type="in-config",idem=secrets.token_hex(16)))
+            post(admin,section,type="in-panel")
+            self.assertEqual(mine()["type"],"in-panel")
+            local=post(admin,"/api/v1/admin/assign",**dict(gift,kind="config",type="in-config",days=30,gb=20,idem=secrets.token_hex(16)))
+            for id,where_ in (("sec-in","in-config"),("sec-out","")):
+                post(admin,"/api/v1/admin/resources",kind="plan",id=id,title=id,category="config",type_id=where_,price=1000,days=30,gb=10)
+            may=lambda: next(s for s in user.get("/api/v1/data").json()["services"] if s["id"]==local["service_id"])["renewals"]
+            self.assertTrue("sec-in" in may() and "sec-out" not in may())
+            post(admin,"/api/v1/admin/services/"+local["service_id"]+"/type",type="")
+            self.assertTrue("sec-in" in may() and "sec-out" in may())
             item=next(s for s in user.get("/api/v1/data").json()["services"] if s["id"]==given["service_id"])
             self.assertEqual((item["kind"],item["title"],item["ends"],item["capacity"]),("panel","My panel",0,0))
             where="/api/v1/services/"+item["id"]+"/secret"

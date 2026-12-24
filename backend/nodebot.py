@@ -11,7 +11,7 @@ import growth
 import nodes
 import shop
 from adminbot import HOME, member_button, person, plan_rows, resource
-from salesbot import BUY, GO, STOP, box, esc, hint, onoff, page, pick, short
+from salesbot import BUY, EMOJI, GO, STOP, box, esc, hint, onoff, page, pick, short
 from shop import check, cipher, key, now
 from storebot import digits
 
@@ -29,9 +29,9 @@ def address(c, admin, origin):
 
 def farewell(c, admin, origin):
     rows = list(c.execute("SELECT id,fullName,username,agent FROM member WHERE role='user' AND agent>0 ORDER BY agent DESC,id LIMIT 40"))
-    return page("❌ <b>رد همکار فروش</b>", "تخفیف همیشگی‌اش برداشته می‌شود و به خودش هم گفته می‌شود. سرویس‌هایش سر جایشان می‌مانند." if rows else "الان همکاری ندارید."), [
+    return page("❌ <b>پایان همکاری</b>", "تخفیف همیشگی‌اش برداشته می‌شود و به خودش هم گفته می‌شود. سرویس‌هایش سر جایشان می‌مانند." if rows else "الان همکاری ندارید."), [
         [(f"❌ {(r['fullName'] or r['username'])[:30]} · {r['agent']}%", "na:" + short(r["id"]), STOP)] for r in rows] + [
-        [("⏳ درخواست‌های همکاری", "gr", GO)], [HOME]]
+        [("🔙 همکاران فروش", "gl")]]
 
 
 def farewell_ask(c, admin, origin, ref):
@@ -45,6 +45,13 @@ def farewell_ask(c, admin, origin, ref):
 
 def panel_rows(c):
     return list(c.execute("SELECT * FROM wui_panel ORDER BY title,id"))
+
+
+def node_keys(c, action, panels=None):
+    """A button for each server the panels have now, or those of `panels`; its panel is named when there are several."""
+    titles = {p["id"]: p["title"] for p in panel_rows(c) if panels is None or p["id"] in panels}
+    return [[(f"🖥 {(n['name'] or n['title'])[:34]}" + (f" · {titles[n['panel']][:16]}" if len(titles) > 1 else ""), f"{action}:{short(n['id'])}", GO)]
+            for n in list(nodes.every(c).values())[:40] if n["live"] and n["panel"] in titles]
 
 
 def servers(c, admin, origin):
@@ -277,7 +284,7 @@ def plan_moved(c, admin, origin, ref, to, seen):
 def section_idle(c, type):
     """The plans that go with a section: those that are off and were never sold. Any other keeps it."""
     g, rows = growth.load(c), [p for p in plan_rows(c) if p.get("type_id") == type]
-    used = [p for p in rows if p["on"] or p["id"] in (g.trial_plan, g.custom_plan, *g.trial_more) or shop.sold(c, p["id"])
+    used = [p for p in rows if p["on"] or p["id"] in (g.trial_plan, g.custom_plan, g.drip_plan, *g.trial_more) or shop.sold(c, p["id"])
             or c.execute("SELECT 1 FROM stock WHERE plan=?", (p["id"],)).fetchone()
             or c.execute("SELECT 1 FROM sale WHERE state IN ('quoted','pending_review') AND snapshot LIKE ?", (f'%"id": "{p["id"]}"%',)).fetchone()]
     check(not used, f"{len(used)} پلن در این دسته در حال فروش است یا فروش داشته؛ اول آن‌ها را به دستهٔ دیگری ببرید یا حذف کنید.")
@@ -315,24 +322,41 @@ def section_drop(c, admin, origin, ref, seen):
 def devices(c, admin, origin):
     g = growth.load(c)
     return page("📥 <b>تنظیمات دستگاه‌ها</b>", "برنامه‌هایی که مشتری برای هر دستگاه، در «آموزش اتصال» می‌بیند."), [
-        [(f"{care.DEVICES[k]} · {len(care.apps(g, k))} برنامه", "nv:" + short(k))] for k in care.DEVICES] + [[("🔙 تنظیمات ربات", "tx")]]
+        [(f"{title} · {len(care.apps(g, k))} برنامه", "nv:" + short(k))] for k, title in care.devices(g).items()] + (
+        [[("➕ دستگاه تازه", "+f:device", BUY)]] if len(g.devices) < 8 else []) + [[("🔙 تنظیمات ربات", "tx")]]
 
 
-def device_of(ref):
-    k = next((k for k in care.DEVICES if short(k) == ref), None)
+def device_of(c, ref):
+    k = next((k for k in care.devices(growth.load(c)) if short(k) == ref), None)
     check(k, "این دستگاه پیدا نشد.")
     return k
 
 
 def device(c, admin, origin, ref):
-    k = device_of(ref)
-    rows = care.apps(growth.load(c), k)
-    return page(f"<b>{care.DEVICES[k]}</b>", box(*(f"▫️ {esc(title)}\n{esc(link)}" for title, link in rows)) if rows else "برنامه‌ای ندارد و به مشتری نشان داده نمی‌شود."), [
-        [(f"🗑 حذف {title.removeprefix('📥 ')}", f"nz:{ref}:{short(link)}", STOP)] for title, link in rows] + [[("➕ افزودن برنامه", "+f:napp:" + ref, BUY)], [("🔙 دستگاه‌ها", "ns")]]
+    k, g = device_of(c, ref), growth.load(c)
+    rows = care.apps(g, k)
+    return page(f"<b>{esc(care.devices(g)[k])}</b>", box(*(f"▫️ {esc(title)}\n{esc(link)}" for title, link in rows)) if rows else "برنامه‌ای ندارد و به مشتری نشان داده نمی‌شود."), [
+        [(f"🗑 حذف {title.removeprefix('📥 ')}", f"nz:{ref}:{short(link)}", STOP)] for title, link in rows] + [[("➕ افزودن برنامه", "+f:napp:" + ref, BUY)]] + (
+        [[("✏️ نام دستگاه", "+f:device:" + ref, GO), ("🗑 حذف دستگاه", "nb:" + ref, STOP)]] if k in g.devices else []) + [[("🔙 دستگاه‌ها", "ns")]]
+
+
+def device_ask(c, admin, origin, ref):
+    g, k = growth.load(c), device_of(c, ref)
+    check(k in g.devices, "دستگاه‌های خود ربات حذف نمی‌شوند؛ برنامه‌هایش را بردارید تا به مشتری نشان داده نشود.")
+    return page("🗑 <b>حذف دستگاه</b>", box(f"<b>{esc(g.devices[k])}</b>", f"📥 برنامه: <b>{len(care.apps(g, k))}</b>"), "با برنامه‌هایش حذف شود؟"), [
+        [("❌ بله، حذف کن", "ni:" + ref, STOP)], [("🔙 بازگشت", "nv:" + ref)]]
+
+
+def device_drop(c, admin, origin, ref):
+    g, k = growth.load(c), device_of(c, ref)
+    check(k in g.devices, "این دستگاه پیدا نشد.")
+    left = lambda x: {a: b for a, b in x.items() if a != k}
+    growth.store(c, admin, g.version, devices=left(g.devices), apps=left(g.apps))
+    return devices(c, admin, origin)
 
 
 def app_drop(c, admin, origin, ref, link):
-    g, k = growth.load(c), device_of(ref)
+    g, k = growth.load(c), device_of(c, ref)
     growth.store(c, admin, g.version, apps={**g.apps, k: [x for x in care.apps(g, k) if short(x[1]) != link]})
     return device(c, admin, origin, ref)
 
@@ -347,6 +371,7 @@ ASK = {
     "nname": ("✏️ <b>نام و پرچم سرور</b>\n\nنامی را که مشتری هنگام تغییر سرور می‌بیند بنویسید (تا 40 حرف)؛ پرچم کشور را هم اولش بگذارید.\n\n<i>برای برگشت به نام پنل، فقط - بنویسید.</i>", "نام سرور"),
     "ncap": ("📦 <b>ظرفیت سرور</b>\n\nحداکثر چند سرویس فعال روی این سرور باشد؟ وقتی پر شد، فروش تازه‌اش بسته می‌شود.\n\n<i>0 یعنی بدون سقف.</i>", "عدد"),
     "pnew": ("➕ <b>پلن تازه</b>\n\nدر سه خط بنویسید: نام، قیمت به تومان، و روز و گیگابایت.\n\n<i>مثلاً:\nیک‌ماهه ۵۰ گیگ\n250000\n30 50</i>", "نام، قیمت، روز و گیگ"),
+    "device": ("📥 <b>دستگاه</b>\n\nنام دستگاه را بنویسید (تا 30 حرف)؛ مثلاً <b>تلویزیون اندروید</b>", "نام دستگاه"),
     "napp": ("➕ <b>برنامهٔ تازه</b>\n\nخط اول نام برنامه و خط دوم لینک دانلودش را بنویسید.", "نام، بعد لینک"),
 }
 
@@ -359,7 +384,7 @@ def about(c, kind, ref):
         return f"⚙️ <b>{esc(pick(panel_rows(c), ref)['title'])}</b>"
     if kind == "pnew":
         return f"📋 <b>{esc(pick(types(c, 'config'), ref)['title'])}</b>"
-    return f"<b>{care.DEVICES[device_of(ref)]}</b>" if kind == "napp" else ""
+    return f"<b>{esc(care.devices(growth.load(c))[device_of(c, ref)])}</b>" if kind == "napp" or kind == "device" and ref else ""
 
 
 def answered(c, admin, origin, kind, ref, text):
@@ -419,8 +444,18 @@ def answered(c, admin, origin, kind, ref, text):
         check(re.fullmatch(r"\d{1,6}", value), "فقط عدد بنویسید؛ 0 یعنی بدون سقف.")
         node_set(c, admin, ref, "cap", int(value))
         return node(c, admin, origin, ref)
+    if kind == "device":
+        g, name = growth.load(c), " ".join(text.split())
+        check(0 < len(name) <= 30, "نام دستگاه باید بین 1 تا 30 حرف باشد.")
+        mark = EMOJI.match(name)
+        name = f"{mark[0]} {name[mark.end():].strip() or 'دستگاه'}" if mark else "🖥 " + name
+        k = device_of(c, ref) if ref else "x" + secrets.token_hex(4)
+        check(ref == "" or k in g.devices, "نام دستگاه‌های خود ربات عوض نمی‌شود.")
+        check(ref or len(g.devices) < 8, "حداکثر 8 دستگاه می‌توانید اضافه کنید.")
+        growth.store(c, admin, g.version, devices={**g.devices, k: name})
+        return device(c, admin, origin, short(k))
     if kind == "napp":
-        g, k = growth.load(c), device_of(ref)
+        g, k = growth.load(c), device_of(c, ref)
         check(len(lines) == 2 and len(lines[0]) <= 40 and re.fullmatch(r"https://[^\s/]+\.[^\s/]+\S*", lines[1]) and len(lines[1]) <= 300, "خط اول نام (تا 40 حرف) و خط دوم لینک کامل با https باشد.")
         rows = [x for x in care.apps(g, k) if x[1] != lines[1]] + [lines]
         check(len(rows) <= 10, "برای هر دستگاه حداکثر 10 برنامه می‌توانید داشته باشید.")
@@ -461,5 +496,5 @@ def site_logo(c, admin, origin, photo):
 
 ROUTES = {"ad": (address, 0), "gn": (farewell, 0), "na": (farewell_ask, 1), "sv": (servers, 0), "np": (panel, 1), "nx": (panel_ask, 1), "ny": (panel_drop, 1),
           "nd": (node, 1), "nt": (node_turn, 3), "nw": (node_who, 2), "nl": (plan_servers, 1), "nj": (plan_server, 3), "nk": (plan_section, 1), "nm": (plan_moved, 3),
-          "kd": (section_ask, 1), "ky": (section_drop, 2), "ns": (devices, 0), "nv": (device, 1), "nz": (app_drop, 2)}
+          "kd": (section_ask, 1), "ky": (section_drop, 2), "ns": (devices, 0), "nv": (device, 1), "nz": (app_drop, 2), "nb": (device_ask, 1), "ni": (device_drop, 1)}
 LATER = {"nr": (scan, 0), "xu": (figures, 0)}

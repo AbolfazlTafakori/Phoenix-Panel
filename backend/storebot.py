@@ -25,11 +25,13 @@ def figures(c, admin, origin):
     at = now()
     rows = [(one("count(*) FROM member WHERE role='user'"), "👥 همهٔ کاربران"),
             (one(f"count(DISTINCT uid) FROM sale WHERE state='approved' AND {growth.PAID}"), "👤 خریداران"),
+            (one(f"count(*) FROM member WHERE role='user' AND NOT EXISTS(SELECT 1 FROM sale WHERE uid=member.id AND state='approved' AND {growth.PAID})"), "💤 بدون خرید"),
             (one("count(*) FROM member WHERE role='user' AND status='rejected'"), "⏸ مسدود"),
             (one("count(*) FROM member WHERE role='user' AND trial IS NOT NULL"), "🎁 تست گرفته‌اند"),
             (one("count(*) FROM member WHERE role='user' AND agent>0"), "💼 همکاران"),
             (one(f"count(*) FROM sale WHERE state='approved' AND {growth.PAID}"), "🧾 فروش"),
             (one("count(*) FROM service WHERE archived=0"), "📦 سرویس‌ها"),
+            (one("count(*) FROM node WHERE live=1"), "🖥 سرورها"),
             (one("count(*) FROM resource WHERE kind='type' AND enabled=1"), "📋 دسته‌ها"),
             (one("count(*) FROM resource WHERE kind='plan' AND enabled=1"), "💎 پلن‌ها"),
             (amount(paid(at - DAY)) if paid(at - DAY) else "0", "💰 فروش 24 ساعت"), (amount(paid(at - 7 * DAY)) if paid(at - 7 * DAY) else "0", "💰 فروش 7 روز"),
@@ -181,15 +183,19 @@ def ways(c, admin, origin):
         rows.append([onoff(d.enabled, f"gt:{d.kind[1]}:{ref}:{d.version}"), (("💳 " if d.kind == "card" else "🪙 ") + f"{d.title[:22]} · {d.destination[-4:]}", "wa:" + ref)])
     rows.append([onoff(g.stars, "E:stars"), ("⭐ استارز تلگرام", "E:stars")])
     return page("💳 <b>روش‌های پرداخت</b>", "روی وضعیت بزنید تا برای مشتری خاموش یا روشن شود؛ روی نام، تا تنظیماتش باز شود.",
-                hint("کیف پول همیشه هست. رمزارز از پنل وب ثبت می‌شود.")), rows + [
-        [("🎛 ترتیب روش‌ها", "wo"), ("➕ افزودن کارت", "+f:card", BUY)], [("🌐 افزودن رمزارز در پنل", salesbot.desk(origin, "finance"))], [("🔙 بخش مالی", "fi")]]
+                hint("کیف پول همیشه هست.")), rows + [
+        [("🎛 ترتیب روش‌ها", "wo"), ("➕ افزودن کارت", "+f:card", BUY)], [("🪙 افزودن رمزارز", "wk")],
+        [("🧾 تأیید خودکار رسید", "E:trust"), ("💳 شرط‌های کارت به کارت", "E:card_buyers")], [("🔙 بخش مالی", "fi")]]
 
 
 def way_switch(c, admin, origin, code, ref, seen):
+    import waybot
+
     kind = {"a": "card", "r": "crypto"}.get(code)
     check(kind)
     d = resource(c, kind, pick(c.execute("SELECT id FROM resource WHERE kind=?", (kind,)), ref)["id"])
     check(str(d.version) == seen, "این روش در این فاصله تغییر کرده است؛ دوباره بازش کنید.")
+    waybot.priced(c, d)
     shop.store(c, admin, d.model_copy(update={"enabled": not d.enabled}))
     return ways(c, admin, origin)
 

@@ -32,13 +32,18 @@ STEPS = "\n".join(("یکی از برنامه‌های زیر را نصب کنی�
 DEVICES = {x["id"]: x["title"] for x in GUIDES} | {"linux": "🖥 لینوکس"}
 
 
+def devices(g):
+    """{id: name} of ours and of those the owner has added."""
+    return DEVICES | g.devices
+
+
 def apps(g, device):
     """[[name, link]] of a device: the owner's, else ours."""
     return g.apps[device] if device in g.apps else [list(x) for x in next((x["links"] for x in GUIDES if x["id"] == device), [])]
 
 
 def guides(g):
-    return [dict(id=k, title=title, links=apps(g, k), steps=STEPS, ours=True) for k, title in DEVICES.items() if apps(g, k)]
+    return [dict(id=k, title=title, links=apps(g, k), steps=STEPS, ours=True) for k, title in devices(g).items() if apps(g, k)]
 
 
 # ---- a service made elsewhere, by its link
@@ -226,8 +231,9 @@ def trust(c, g):
 
 
 def drip(c, g):
-    """One trial account for everybody in the channel, every so many hours."""
-    if not (g.drip and g.channel and g.trial_plan):
+    """One short account for everybody in the channel, every so many hours."""
+    place, base = g.drip_channel or g.channel, g.drip_plan or g.trial_plan
+    if not (g.drip and place and base):
         return
     admin = c.execute("SELECT id FROM member WHERE role='admin'").fetchone()
     for r in list(c.execute("SELECT id FROM updates WHERE id LIKE 'drip/%'")):
@@ -237,18 +243,20 @@ def drip(c, g):
             s = c.execute("SELECT * FROM service WHERE id=?", (order[0]["service_id"],)).fetchone()
             c.execute("DELETE FROM updates WHERE id=?", (r["id"],))
             c.execute("INSERT INTO updates VALUES(?,?)", (f"drip/{nonce}/sent", now()))
-            shop.to_place(c, g.channel, words.say(c, "drip", link=shop.credential(s).split("\n")[0]))
+            shop.to_place(c, place, words.say(c, "drip", link=shop.credential(s).split("\n")[0]))
     if not c.execute("SELECT 1 FROM updates WHERE id LIKE 'drip/%' AND at>?", (now() - g.drip_hours * 3600,)).fetchone():
         from stock import allocate
 
         # The trial plan need not be on sale, so it is recorded as the trial itself is.
         uid, nonce = club.shopper(c), secrets.token_hex(4)
-        row = c.execute("SELECT body FROM resource WHERE kind='plan' AND id=?", (g.trial_plan,)).fetchone()
+        row = c.execute("SELECT body FROM resource WHERE kind='plan' AND id=?", (base,)).fetchone()
         if not uid or not row:
             return
         plan = json.loads(row[0])
         shop.prepare_plan(c, uid, plan, manual=True)
-        allocate(c, growth.record(c, uid, {"plan": plan, "discount": 0, "base": 0, "granted_by": admin["id"]}, 0, f"telegram/{nonce}/mint/0", "grant"))
+        if plan.get("wui_panel"):  # What is taken from the ready ones is as it is.
+            plan.update({"gb": g.drip_gb, "unlimited_traffic": False} if g.drip_gb else {}, **({"days": g.drip_days} if g.drip_days else {}))
+        allocate(c, growth.record(c, uid, {"plan": plan, "discount": 0, "base": 0, "granted_by": admin["id"], "drip": True}, 0, f"telegram/{nonce}/mint/0", "grant"))
         c.execute("INSERT INTO updates VALUES(?,?)", (f"drip/{nonce}/made", now()))
 
 

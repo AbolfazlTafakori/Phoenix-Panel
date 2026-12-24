@@ -19,18 +19,29 @@ def preview(d: Adjustment, request: Request):
         return prepare(c, actor(c, request, True, True), d)
 
 
-def prepare(c, uid, d):
-    """Who would get it, kept until it is confirmed."""
+def prepare(c, uid, d, node=None, ended=False):
+    """Who would get it, kept until it is confirmed: only what is on this (panel, server), if one is
+    given; with `ended`, also what has run out of the very thing that is given and the panel can bring
+    back. A free trial is over for good."""
     check(d.days or d.gb)
     rows = list(
         c.execute(
             """SELECT s.id,s.uid FROM service s JOIN member m ON m.id=s.uid
-        WHERE s.paused=0 AND m.status='approved' AND (s.ends=0 OR s.ends>?) AND (s.capacity=0 OR s.capacity>s.used) ORDER BY s.id""",
-            (now(),),
+        WHERE s.paused=0 AND s.archived=0 AND m.status='approved' AND (s.ends=0 OR s.ends>? OR ?=1)
+        AND (s.capacity=0 OR s.capacity>s.used OR ?=1 AND s.bytes_per_gb<>1)
+        AND ((s.ends=0 OR s.ends>?) AND (s.capacity=0 OR s.capacity>s.used)
+        OR EXISTS(SELECT 1 FROM provider_service p WHERE p.service_id=s.id AND p.provider LIKE 'wui:%')
+        AND NOT EXISTS(SELECT 1 FROM sale WHERE sale.service_id=s.id AND (sale.request_hash='trial' OR sale.snapshot LIKE '%"drip": true%'))) ORDER BY s.id""",
+            (now(), int(ended and d.days > 0), int(ended and d.gb > 0), now()),
         )
     )
+    if node:
+        import nodes
+
+        at = nodes.sites(c, ended)
+        rows = [r for r in rows if node in at.get(r["id"], ())]
     id = key()
-    payload = json.dumps(dict(rows=rows, **d.model_dump()))
+    payload = json.dumps(dict(rows=rows, ended=ended, **d.model_dump()))
     c.execute(
         "INSERT INTO compensation(id,actor,payload,expires) VALUES(?,?,?,?)",
         (id, uid, payload, now() + 300),
@@ -53,20 +64,25 @@ def grant(c, uid, id, say="جبران سرویس ثبت شد. "):
         return json.loads(item["result"])
     check(item["expires"] > now())
     payload = json.loads(item["payload"])
-    result = {}
+    result, ended = {}, payload.get("ended")
     for s in payload["rows"]:
         # 0 is "no end" and "no quota"; a panel sold by users has no traffic to add.
         changed = c.execute(
-            """UPDATE service SET ends=CASE WHEN ends=0 THEN 0 ELSE ends+? END,
+            """UPDATE service SET ends=CASE WHEN ends=0 THEN 0 WHEN ends>? THEN ends+? ELSE ?+? END,
             capacity=CASE WHEN capacity=0 OR bytes_per_gb=1 THEN capacity ELSE capacity+?*bytes_per_gb END
-            WHERE id=? AND uid=? AND paused=0
-            AND (ends=0 OR ends>?) AND (capacity=0 OR capacity>used) AND uid IN (SELECT id FROM member WHERE status='approved')""",
+            WHERE id=? AND uid=? AND paused=0 AND archived=0
+            AND (ends=0 OR ends>? OR ?=1) AND (capacity=0 OR capacity>used OR ?=1 AND bytes_per_gb<>1) AND uid IN (SELECT id FROM member WHERE status='approved')""",
             (
+                now(),
+                payload["days"] * 86400,
+                now(),
                 payload["days"] * 86400,
                 payload["gb"],
                 s["id"],
                 s["uid"],
                 now(),
+                int(bool(ended and payload["days"])),
+                int(bool(ended and payload["gb"])),
             ),
         ).rowcount
         result[s["id"]] = bool(changed)
@@ -127,6 +143,8 @@ def transfer(id: str, d: Transfer, request: Request):
 
 def raised(row, days, size):
     """The W-UI fields that give this account more; what has no limit stays so."""
+    import live
+
     body = {}
     if size and row.get("quotaBytes"):
         body["quotaBytes"] = int(row["quotaBytes"]) + size
@@ -137,6 +155,8 @@ def raised(row, days, size):
         body.update(startOnFirstUse=True, durationDays=int(row.get("durationDays") or 0) + days)
     if body and row.get("status") in ("expired", "exhausted"):
         body["status"] = "active"
+    if body and row.get("enabled") is False and "status" not in row and not live.reseller_state(row)["off"]:
+        body["enabled"] = True  # W-UI closes a reseller whose term is over; one closed by hand stays so.
     return body
 
 

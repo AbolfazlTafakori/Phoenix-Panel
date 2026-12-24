@@ -4,6 +4,7 @@ import json
 import re
 import secrets
 from datetime import datetime, timedelta
+from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 import growth
 import shop
@@ -22,29 +23,29 @@ AREAS = {k: (title, frozenset(buttons.split()), frozenset(asks.split())) for k, 
     "pay": ("🧾 سفارش و رسید", "r k K x X o i z qu", "reject"),
     "send": ("📦 تحویل سفارش", "d t D o i", "deliver"),
     "join": ("👤 تأیید عضویت", "j m", ""),
-    "tick": ("💬 تیکت‌ها", "tl tv tq tf aR aS", "reply"),
+    "tick": ("💬 تیکت‌ها", "tl tw tv tq tf aR aS", "reply"),
     "user": ("👥 اطلاعات کاربران", "u m s S v ps", "say find whom"),
     "stat": ("📊 آمار و گزارش", "st g e tt tp xu", ""),
     "bal": ("💰 تغییر موجودی و اعتبار", "c ul uc uv pw", "credit daymax line"),
     "srv": ("⚡ تغییر و تعلیق سرویس‌ها", "V W uo uq uO to un", ""),
     "ban": ("🔴 مسدود کردن کاربر", "B", ""),
-    "mint": ("🔑 ساخت انبوه اکانت", "mk mp mq my ml mf", ""),
-    "cast": ("📣 پیام و هدیهٔ همگانی", "a A cx up uy pl pg gf gq gd gc gk ta ty fi", "all panel config agent gift ungift"),
+    "mint": ("🔑 ساخت انبوه اکانت", "mk mb mi mp mq my ml mf", "many"),
+    "cast": ("📣 پیام و هدیهٔ همگانی", "a A cx up uy pl pg gf gh gj gq gd gc gk ta ty fi", "all panel config agent gift ungift present revive"),
     "serv": ("🖥 سرورها", "sv or oy nr np nd nt nw nl nj", "ntitle nname ncap"),
     "sect": ("📋 دسته‌های فروش", "kt kx kv po pm kd ky", "kname kbody kfeat knew"),
-    "plan": ("💎 پلن‌ها", "p w P T y pq pa pf sk sD sY po pm pk pt pd py ps tm tn M O nk nm", "pusd pnew price pname psize pbody pafter pcap pcopy stock"),
-    "words": ("🔗 دکمه‌ها و متن‌ها", "tx lk lq lx lb lz ly la lm lr wd wg wv wz tg tz tD tR le lw lt lD lY an aD xw ns nv nz",
-              "label link subject word welcome terms lesson contact wordsin answer banner logo qrback weblogo napp"),
-    "disc": ("🎁 تخفیف‌ها", "cp cv cs cu ct of oD cm", "coupon each offer"),
-    "deal": ("💼 همکاران فروش", "gl gr gz gx gy ga gs ra gn na", "percents raffle"),
-    "ways": ("💳 درگاه‌ها و کارت‌ها", "fi gw gt yg ye yt yu yd yy yk yc ym wa wt wu wx wy wo wm", "gkey gcash gname card wcash wname"),
-    "set": ("⚙️ تنظیمات ربات", "tx l L Q lp cm jx rc rx rd ro b N", "channel report room packs dayp faces"),
+    "plan": ("💎 پلن‌ها", "p w P T y pq pa pf sk sD sY po pm pk pt pd py ps tm tn M O nk nm", "dripch pusd pnew price pname psize pbody pafter pcap pcopy stock"),
+    "words": ("🔗 دکمه‌ها و متن‌ها", "tx lk lj lq lx lb lz ly la lm lr wd wg wv wz tg tz tD tR le lw lt lD lY an aD xw ns nv nz nb ni",
+              "label link linkname linkbody subject word welcome terms lesson contact wordsin answer banner logo qrback weblogo napp device"),
+    "disc": ("🎁 تخفیف‌ها", "cp fu cv cs cu ct ca of ov oD cm", "coupon each offer"),
+    "deal": ("💼 همکاران فروش", "gl gr gz gv gu gx gy ga gs ra gn na", "percents raffle"),
+    "ways": ("💳 درگاه‌ها و کارت‌ها", "fi gw gt yg ye yt yu yd yy yk yc ym wa wt wu wx wy wo wm wk", "gkey gcash gname card wcash wname coin wdest"),
+    "set": ("⚙️ تنظیمات ربات", "tx cr l L Q lp cm jx rc rx rd ro b N", "channel report room packs dayp faces"),
 }.items()}
 # What a helper has until the owner says otherwise.
 USUAL = "pay", "send", "join", "tick", "user"
 # The page of a feature belongs to the area it is about; the rest are the settings of the bot.
-ABOUT = {"stars": "ways", "card_buyers": "ways", "first": "disc", "nobuy": "disc", "unpaid": "disc", "after": "disc", "ended": "disc",
-         "custom": "plan", "trial": "plan", "agents": "deal"}
+ABOUT = {"stars": "ways", "card_buyers": "ways", "trust": "ways", "fill": "ways", "cashback": "ways", "lend": "ways", "dollar": "ways", "mix": "ways", "first": "disc", "nobuy": "disc", "away": "disc", "unpaid": "disc", "after": "disc", "ended": "disc",
+         "custom": "plan", "drip": "plan", "trial": "plan", "agents": "deal"}
 
 
 def areas(c, peer):
@@ -195,12 +196,12 @@ def shopper(c):
     return uid
 
 
-def mint(c, admin, plan, count, nonce):
+def mint(c, admin, plan, count, nonce, node=None):
     uid = shopper(c)
     check(uid, "حساب خرید مدیر در دسترس نیست؛ اول ربات فروش را وصل کنید.")
     check(1 <= count <= 50, "هر بار بین 1 تا 50 اکانت.")
     for i in range(count):
-        shop.granted(c, admin, shop.Grant(uid=uid, plan=plan, idem=f"telegram/{nonce}/mint/{i}"), quiet=True)
+        shop.granted(c, admin, shop.Grant(uid=uid, plan=plan, idem=f"telegram/{nonce}/mint/{i}"), quiet=True, node=node)
 
 
 def minted(c, nonce):
@@ -249,6 +250,41 @@ def find_link(c, text):
         if any(x.strip().split("#")[0] == wanted for x in value.split("\n")):
             return s
     return None
+
+
+def named(c, text, most=20):
+    """The services that go by this name, or a part of it: the customer's own, the one on the
+    panel, or what stands after # in a ready-made link."""
+    from naming import account_name
+    from management import normalize
+
+    wanted = normalize(text)
+    if len(wanted) < 3:
+        return []
+    rows = {s["id"]: s for s in c.execute("SELECT * FROM service WHERE archived=0 ORDER BY id")}
+    names = {id: [s["label"]] for id, s in rows.items()}
+    made = set()
+    for r in c.execute("SELECT id,service_id,snapshot FROM sale WHERE service_id IS NOT NULL AND requested IS NULL"):
+        made.add(r["service_id"])
+        if r["service_id"] in rows and '"wui_panel"' in r["snapshot"]:
+            p = json.loads(r["snapshot"])["plan"]
+            names[r["service_id"]].append(account_name(p.get("username_template"), r["id"], p.get("buyer_name", ""), "pv-" + r["id"],
+                                                       p.get("prefix", ""), p.get("suffix", "")))
+    for id in rows.keys() - made:
+        names[id].append(rows[id]["title"])  # Brought by its link, it is called what the panel calls it.
+    found = [rows[id] for id, xs in names.items() if any(wanted in normalize(x or "") for x in xs)]
+    if not found:
+        for s in rows.values():
+            if s["kind"] == "config" and wanted in normalize(" ".join(unquote(x.partition("#")[2]) for x in sealed(s).split("\n"))):
+                found.append(s)
+    return found[:most]
+
+
+def sealed(s):
+    try:
+        return shop.cipher().decrypt(s["credential"].encode()).decode()
+    except Exception:
+        return ""
 
 
 # ---- money from one member to another
@@ -323,7 +359,7 @@ def listeners(c, buttons, room="order"):
 
 def listens(c, to):
     g = growth.load(c)
-    return to in (g.report, *g.rooms.values(), *growth.channels(g)) or to in g.helpers
+    return to in (g.report, *g.rooms.values(), *growth.channels(g), g.drip_channel or None) or to in g.helpers
 
 
 def daily(c, g):

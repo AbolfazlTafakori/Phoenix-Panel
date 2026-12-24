@@ -109,24 +109,51 @@ def payments(c, admin, origin, ref):
 
 # ---- a percent off a section, until a date
 
-def offers(c, admin, origin):
-    g, titles = growth.load(c), {"": "همهٔ دسته‌ها", "-": "پلن‌های بدون دسته", **dict(sections(c))}
-    live = [x for x in g.offers if x.until > now() and x.type in titles]
-    return page("🎁 <b>تخفیف هر دسته</b>", "تا تاریخی که می‌گویید، روی همهٔ پلن‌های آن دسته حساب می‌شود و مشتری قیمت قبلی را هم می‌بیند.",
-                box(*(f"▫️ {esc(titles[x.type])}: <b>{x.percent}%</b> تا {jalali(x.until)}" for x in live), head="الان روشن است") if live else box("الان تخفیفی روشن نیست."),
+def places(c, node=False):
+    """{(section, server): title} of what a percent may be put on."""
+    if node:
+        import nodebot
+        import nodes
+
+        known = {p["id"] for p in nodebot.panel_rows(c)}
+        return {("", n["id"]): n["name"] or n["title"] for n in nodes.every(c).values() if n["panel"] in known}
+    return {(id, ""): title for id, title in (("", "همهٔ دسته‌ها"), ("-", "پلن‌های بدون دسته"), *sections(c))}
+
+
+def offers(c, admin, origin, node=False):
+    titles = places(c, node)
+    live = [x for x in growth.load(c).offers if x.until > now() and bool(x.node) == node and (x.type, x.node) in titles]
+    return page("🖥 <b>تخفیف سرور</b>" if node else "🎁 <b>تخفیف هر دسته</b>",
+                f"تا تاریخی که می‌گویید، روی همهٔ پلن‌{'هایی که از آن سرور فروخته می‌شوند' if node else 'های آن دسته'} حساب می‌شود و مشتری قیمت قبلی را هم می‌بیند." if titles else
+                "هنوز سروری از پنل خوانده نشده است؛ از «مدیریت سرورها» آن‌ها را بخوانید.",
+                box(*(f"▫️ {esc(titles[x.type, x.node])}: <b>{x.percent}%</b> تا {jalali(x.until)}" for x in live), head="الان روشن است") if live else box("الان تخفیفی روشن نیست."),
                 hint("با تخفیف‌های دیگر جمع نمی‌شود؛ بیشترین حساب می‌شود.")), [
-        [(f"🗑 برداشتن {titles[x.type][:30]}", "oD:" + short(x.type or "*"), STOP)] for x in live] + [
-        [(f"➕ {title[:40]}", "+f:offer:" + short(id or "*"))] for id, title in titles.items() if id != "-"][:40] + [[("🔙 مدیریت تخفیف‌ها", "cp")]]
+        [(f"🗑 برداشتن {titles[x.type, x.node][:30]}", "oD:" + mark_of(x.type, x.node), STOP)] for x in live] + [
+        [(f"➕ {title[:40]}", "+f:offer:" + mark_of(*k))] for k, title in titles.items() if k[0] != "-"][:40] + [[("🔙 مدیریت تخفیف‌ها", "cp")]]
 
 
-def offer_type(c, ref):
-    return next((id for id in ("", "-", *dict(sections(c))) if short(id or "*") == ref), None)
+def node_offers(c, admin, origin):
+    return offers(c, admin, origin, True)
+
+
+def mark_of(type, node):
+    return short(node or type or "*")
+
+
+def offer_place(c, ref):
+    """((section, server), title) behind a button."""
+    found = next(((k, title) for k, title in {**places(c), **places(c, True)}.items() if mark_of(*k) == ref), None)
+    check(found, "این دسته یا سرور دیگر نیست.")
+    return found
+
+
+def offer_put(c, admin, origin, at, *new):
+    save(c, admin, offers=[x.model_dump() for x in growth.load(c).offers if (x.type, x.node) != at and x.until > now()] + list(new))
+    return offers(c, admin, origin, bool(at[1]))
 
 
 def offer_drop(c, admin, origin, ref):
-    type = offer_type(c, ref)
-    save(c, admin, offers=[x.model_dump() for x in growth.load(c).offers if x.type != type and x.until > now()])
-    return offers(c, admin, origin)
+    return offer_put(c, admin, origin, offer_place(c, ref)[0])
 
 
 # ---- ready answers
@@ -262,7 +289,7 @@ ASK = {
     "daymax": ("🛒 <b>سقف خرید روزانه</b>\n\nدر هر شبانه‌روز چند سفارش تازه؟ تمدید حساب نمی‌شود.\n\n<i>0 یعنی بدون سقف.</i>", "عدد"),
     "line": ("💳 <b>سقف خرید اعتباری</b>\n\nتا چند تومان می‌تواند بدهکار شود؟\n\n<i>0 یعنی خرید اعتباری نداشته باشد.</i>", "مبلغ به تومان"),
     "percents": ("🎁 <b>تخفیف هر دسته</b>\n\nهر خط، شمارهٔ دسته و درصد؛ مثلاً <b>1 20</b>. دسته‌ای که ننویسید، درصد کلی خودش را دارد.\n\n<i>برای حذف همه، فقط - بنویسید.</i>", "شماره و درصد"),
-    "offer": ("🎁 <b>تخفیف دسته</b>\n\nدرصد و مدت به روز را بنویسید؛ مثلاً <b>20 3</b> یعنی 20 درصد تا سه روز دیگر.", "درصد و روز"),
+    "offer": ("🎁 <b>تخفیف تا یک تاریخ</b>\n\nدرصد و مدت به روز را بنویسید؛ مثلاً <b>20 3</b> یعنی 20 درصد تا سه روز دیگر.", "درصد و روز"),
     "answer": ("💬 <b>پاسخ آماده</b>\n\nخط اول نام کوتاهش و از خط دوم، متنی که برای مشتری می‌رود.", "نام، بعد متن"),
     "stock": ("📦 <b>افزودن کانفیگ آماده</b>\n\nهر خط یک کانفیگ؛ یا فایل txt بفرستید. اگر هر کدام چند خط است، بینشان یک خط خالی بگذارید.", "هر خط یک کانفیگ"),
     "wordsin": ("📥 <b>ورود متن‌ها</b>\n\nفایل texts.json را که از «خروجی متن‌ها» گرفته‌اید و ویرایش کرده‌اید، بفرستید.\n\n<i>جای متن‌های فعلی را می‌گیرد.</i>", "فایل texts.json"),
@@ -277,9 +304,8 @@ def about(c, kind, ref):
         who = f"👤 <b>{esc(person(c, ref)['fullName'])}</b>"
         return who if kind != "percents" else who + "\n" + "\n".join(f"<b>{i}.</b> {esc(title)}" for i, (_, title) in enumerate(sections(c), 1))
     if kind == "offer":
-        type = offer_type(c, ref)
-        check(type is not None, "این دسته دیگر نیست.")
-        return f"📋 <b>{esc(dict(sections(c)).get(type, 'همهٔ دسته‌ها'))}</b>"
+        (_, node), title = offer_place(c, ref)
+        return f"{'🖥' if node else '📋'} <b>{esc(title)}</b>"
     return f"💎 <b>{esc(pick(plan_rows(c), ref)['title'])}</b>" if kind == "stock" else ""
 
 
@@ -315,11 +341,9 @@ def answered(c, admin, origin, kind, ref, text):
         shop.audit(c, admin, "member", uid)
         return allowed(c, admin, origin, ref)
     if kind == "offer":
-        type, rows = offer_type(c, ref), pairs(text, "درصد و تعداد روز را بنویسید؛ مثلاً 20 3")
-        check(type is not None and len(rows) == 1 and 1 <= rows[0][0] <= 90 and 1 <= rows[0][1] <= 365, "درصد 1 تا 90 و مدت 1 تا 365 روز باشد.")
-        save(c, admin, offers=[x.model_dump() for x in growth.load(c).offers if x.type != type and x.until > now()]
-             + [dict(type=type, percent=rows[0][0], until=now() + rows[0][1] * DAY)])
-        return offers(c, admin, origin)
+        at, rows = offer_place(c, ref)[0], pairs(text, "درصد و تعداد روز را بنویسید؛ مثلاً 20 3")
+        check(len(rows) == 1 and 1 <= rows[0][0] <= 90 and 1 <= rows[0][1] <= 365, "درصد 1 تا 90 و مدت 1 تا 365 روز باشد.")
+        return offer_put(c, admin, origin, at, dict(type=at[0], node=at[1], percent=rows[0][0], until=now() + rows[0][1] * DAY))
     if kind == "answer":
         title, _, body = text.strip().partition("\n")
         check(body.strip() and len(title) <= 40 and len(body) <= 1500, "خط اول نام (تا 40 حرف) و از خط دوم متن پاسخ (تا 1500 حرف) را بنویسید.")
@@ -334,6 +358,6 @@ def answered(c, admin, origin, kind, ref, text):
 
 
 ROUTES = {"ul": (allowed, 1), "uc": (turn("nocard=1-nocard"), 1), "uv": (verified, 1), "un": (turn("tester=1-tester"), 1), "uo": (stop_ask, 1), "uq": (powered(False), 2), "uO": (powered(True), 1),
-          "pw": (payments, 1), "of": (offers, 0), "oD": (offer_drop, 1), "an": (answers, 0), "aD": (answer_drop, 1), "aR": (answer_pick, 1), "aS": (answer_send, 2),
+          "pw": (payments, 1), "of": (offers, 0), "ov": (node_offers, 0), "oD": (offer_drop, 1), "an": (answers, 0), "aD": (answer_drop, 1), "aR": (answer_pick, 1), "aS": (answer_send, 2),
           "sk": (shelf, 1), "sD": (shelf_ask, 1), "sY": (shelf_clear, 1), "pf": (starts_on, 2), "cu": (coupon_public, 2)}
 LATER = {"xw": (words_out, 0)}

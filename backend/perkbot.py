@@ -42,7 +42,7 @@ def phoned(c, uid, contact, sender):
 
 def public(c, uid):
     out = []
-    for x in selling.codes(c):
+    for x in selling.codes(c) if growth.load(c).code_list else []:
         spent = c.execute("SELECT count(*) FROM sale WHERE coupon=? AND state IN ('quoted','pending_review','approved','revoked')", (x["id"],)).fetchone()[0]
         if x.get("public") and spent < x["limit"] and not shop.coupon_refused(c, uid, x):
             out.append(x)

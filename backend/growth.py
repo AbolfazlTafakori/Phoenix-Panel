@@ -8,7 +8,7 @@ import json
 import time
 from typing import Annotated
 from fastapi import HTTPException
-from pydantic import Field
+from pydantic import Field, model_validator
 import shop
 import words
 from shop import Input, check, key, notify, now, settings, wallet
@@ -20,6 +20,7 @@ PAID = "sale.amount>0 AND sale.request_hash<>'topup'"
 
 class Offer(Input):
     type: str = Field(default="", max_length=60)  # a section; "" is all of them, "-" those plans without one
+    node: str = Field(default="", max_length=60)  # in place of a section: a server, for what is sold from it
     percent: int = Field(ge=1, le=90)
     until: int
 
@@ -63,6 +64,9 @@ class Growth(Input):
     nobuy: bool = False
     nobuy_days: int = Field(default=7, ge=1, le=365)
     nobuy_percent: int = Field(default=10, ge=0, le=90)
+    away: bool = False  # bought once, and not for some time
+    away_days: int = Field(default=35, ge=7, le=365)
+    away_percent: int = Field(default=10, ge=0, le=90)
     unpaid: bool = False
     unpaid_minutes: int = Field(default=45, ge=30, le=1440)
     unpaid_percent: int = Field(default=0, ge=0, le=90)
@@ -71,8 +75,16 @@ class Growth(Input):
     after_percent: int = Field(default=0, ge=0, le=90)
     ended: bool = False
     ended_percent: int = Field(default=10, ge=0, le=90)
-    offer_hours: int = Field(default=48, ge=1, le=720)
+    # How long the percent of each campaign lasts, in hours.
+    nobuy_valid: int = Field(default=48, ge=1, le=720)
+    away_valid: int = Field(default=48, ge=1, le=720)
+    unpaid_valid: int = Field(default=48, ge=1, le=720)
+    after_valid: int = Field(default=48, ge=1, le=720)
+    ended_valid: int = Field(default=48, ge=1, le=720)
+    agent_codes: bool = True  # resellers may use codes too, though they have a discount of their own
+    code_list: bool = True  # customers find the public codes in a list
     transfer: bool = False
+    single: bool = True  # a config may be bought alone; else only several at once
     bulk: bool = False
     bulk_max: int = Field(default=10, ge=2, le=20)
     bulk_percent: int = Field(default=0, ge=0, le=90)
@@ -113,10 +125,13 @@ class Growth(Input):
     stack: bool = True  # a renewal is added to what is left; else it begins anew
     miniapp: bool = True  # the site opens inside Telegram, for customers
     apps: dict[str, list[list[str]]] = {}  # {device: [[name, link]]} in place of ours, see care.GUIDES
+    devices: dict[Annotated[str, Field(max_length=20)], Annotated[str, Field(max_length=40)]] = Field(default={}, max_length=8)  # besides ours
     rename: bool = True
     left: bool = False  # customers see how many of a plan are left
     discard: bool = False  # …and may give up a config that still works
     hand: bool = False  # the link comes with the news that it is ready
+    hand_link: bool = True
+    hand_all: bool = False  # every link of the config, not only the first
     hand_qr: bool = True
     sweep: bool = False
     sweep_days: int = Field(default=30, ge=3, le=365)
@@ -126,6 +141,10 @@ class Growth(Input):
     trust_hours: int = Field(default=0, ge=0, le=720)  # an order older than this waits for a person; 0 is no limit
     drip: bool = False
     drip_hours: int = Field(default=24, ge=6, le=46)  # its record is kept two days, see worker.forget
+    drip_plan: str = ""  # these four are in place of the trial plan, its size, and the shop's channel
+    drip_gb: int = Field(default=0, ge=0, le=1000)
+    drip_days: int = Field(default=0, ge=0, le=365)
+    drip_channel: str = Field(default="", pattern=r"^(@[A-Za-z][A-Za-z0-9_]{3,31})?$")
     offers: list[Offer] = Field(default=[], max_length=20)  # percents off a section, see perks.offer
     phone: bool = False  # a number Telegram vouches for, before anything else
     phone_iran: bool = True
@@ -180,6 +199,16 @@ class Growth(Input):
     # When each one was last turned on: nothing older is rewarded or written to.
     since: dict[str, int] = {}
 
+    @model_validator(mode="before")
+    @classmethod
+    def apart(cls, v):
+        """Before each campaign had a time of its own, all shared one."""
+        if isinstance(v, dict) and "offer_hours" in v:
+            v = dict(v)
+            hours = v.pop("offer_hours")
+            v = {**{k + "_valid": hours for k in ("nobuy", "away", "unpaid", "after", "ended")}, **v}
+        return v
+
 
 def load(c):
     return c.once("resource", "growth", lambda: read(c))
@@ -204,8 +233,11 @@ def store(c, admin, seen, **fields):
     check(not g.custom or g.custom_plan and g.custom_gb_price, "اول پلن پایه را انتخاب کنید و قیمت هر گیگ را بنویسید.")
     check(g.wheel_min <= g.wheel_max, "کمترین جایزه نباید از بیشترین بیشتر باشد.")
     check(g.fill_min <= g.fill_max, "کمترین شارژ نباید از بیشترین بیشتر باشد.")
-    check(not (g.join or g.drip) or g.channel, "اول کانال را ثبت کنید.")
-    check(not g.drip or g.trial_plan, "اول پلن تست را انتخاب کنید.")
+    check(not g.join or g.channel, "اول کانال را ثبت کنید.")
+    check(not g.drip or g.drip_channel or g.channel, "اول کانال را ثبت کنید.")
+    check(not g.drip or g.drip_plan or g.trial_plan, "اول پلن اکانت خودکار را انتخاب کنید.")
+    check(g.single or g.bulk, "خرید تکی و خرید انبوه با هم خاموش نمی‌شوند؛ مشتری دیگر راهی برای خرید ندارد.")
+    check(not g.hand or g.hand_link or g.hand_qr, "دست‌کم یکی از «لینک» و «عکس QR» باید روشن بماند.")
     check(not g.stars or g.star_price, "اول بنویسید هر استارز را چند تومان حساب کنیم.")
     c.execute("INSERT INTO resource VALUES('growth','main',?,1) ON CONFLICT(kind,id) DO UPDATE SET body=excluded.body",
               (g.model_dump_json(),))
@@ -230,7 +262,7 @@ def deal(c, uid, plan, service=None):
     if plan["category"] == "panel" and not g.panels:
         return 0, ""
     m = c.execute("SELECT agent,percents,offer,offer_from,offer_until,registered FROM member WHERE id=?", (uid,)).fetchone()
-    own, sale = partner.percent(m, plan), perks.offer(g, plan)[0]
+    own, sale = partner.percent(m, plan), perks.offer(c, g, plan)[0]
     best = (sale, "sale") if sale > own else (own, "agent" if own else "")
     if m["offer"] > best[0] and m["offer_until"] > now() and not used(c, uid, "offer", m["offer_from"]):
         best = m["offer"], "offer"
@@ -245,7 +277,7 @@ def bulk_rate(c, uid, g, plan):
     import perks
 
     m = c.execute("SELECT agent,percents FROM member WHERE id=?", (uid,)).fetchone()
-    return max(g.bulk_percent, partner.percent(m, plan), perks.offer(g, plan)[0])
+    return max(g.bulk_percent, partner.percent(m, plan), perks.offer(c, g, plan)[0])
 
 
 def off(price, percent):
@@ -488,19 +520,45 @@ def quiet(c, g):
         (now() - g.nobuy_days * DAY,)))
 
 
+def lapsed(c, g):
+    """[(member, when they last paid)] of those who bought once, whose last service ended a week
+    ago or more (sooner, they may be about to renew at the full price), and who have not been written to since that purchase."""
+    return [(r["id"], r["last"]) for r in c.execute(
+        f"""SELECT t.id,t.last FROM (SELECT m.id,max(sale.paid) AS last FROM sale JOIN member m ON m.id=sale.uid
+        WHERE m.role='user' AND m.status='approved' AND sale.state='approved' AND {PAID} GROUP BY m.id) t
+        WHERE t.last<=? AND NOT EXISTS(SELECT 1 FROM service s WHERE s.uid=t.id AND s.archived=0
+        AND (s.ends>? OR s.ends=0 AND (s.capacity=0 OR s.capacity>s.used))) AND NOT EXISTS(SELECT 1 FROM notice WHERE id='camp/away/'||t.id||'/'||t.last)""",
+        (now() - g.away_days * DAY, now() - 7 * DAY))]
+
+
+def firsts(c, most):
+    """(how many, the last of them) of the first purchases that took the percent for one."""
+    where = """FROM sale WHERE state='approved' AND snapshot LIKE '%"deal": "first"%'"""
+    return c.execute("SELECT count(*) " + where).fetchone()[0], list(c.execute(f"SELECT * {where} ORDER BY created DESC,id LIMIT ?", (most,)))
+
+
+def told(c, kind):
+    """How many times a campaign has written to somebody."""
+    return c.execute("SELECT count(*) FROM notice WHERE id LIKE ?", (f"camp/{kind}/%",)).fetchone()[0]
+
+
 def campaigns(c, g):
     at = now()
 
     def send(kind, id, uid, body, percent):
+        hours = getattr(g, kind + "_valid")
         if percent:
-            body += f"\n\n🎁 {percent}% تخفیف برای خرید بعدی شما فعال شد و تا {g.offer_hours} ساعت خودکار حساب می‌شود."
+            body += f"\n\n🎁 {percent}% تخفیف برای خرید بعدی شما فعال شد و تا {hours} ساعت خودکار حساب می‌شود."
         if notify(c, uid, body, f"camp/{kind}/{id}") and percent:
             c.execute("""UPDATE member SET offer=?,offer_from=?,offer_until=?
-                      WHERE id=? AND (offer_until<=? OR offer<=?)""", (percent, at, at + g.offer_hours * 3600, uid, at, percent))
+                      WHERE id=? AND (offer_until<=? OR offer<=?)""", (percent, at, at + hours * 3600, uid, at, percent))
 
     if g.nobuy:
         for m in quiet(c, g):
             send("nobuy", m["id"], m["id"], words.say(c, "nobuy"), g.nobuy_percent)
+    if g.away:
+        for uid, last in lapsed(c, g):
+            send("away", f"{uid}/{last}", uid, words.say(c, "away"), g.away_percent)
     if g.unpaid:
         for r in list(c.execute(
                 f"""SELECT sale.id,sale.uid,sale.snapshot FROM sale JOIN member m ON m.id=sale.uid

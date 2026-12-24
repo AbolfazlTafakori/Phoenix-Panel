@@ -61,6 +61,10 @@ class Ways(base.Care):
         self.assertFalse(refused("p"))
         self.assertFalse(refused("E:trial"))
         self.assertTrue(refused("E:stars"))
+        self.on(powers={**self.g().powers, "77": ["set"]}, helpers={**self.g().helpers, "77": "x"})
+        for data in ("M:drip", "E:drip", "f:dripch"):
+            self.assertIn("فقط برای مدیر", self.desk(data, to="77")[0])
+        self.on(powers={k: v for k, v in self.g().powers.items() if k != "77"}, helpers={HELPER: "علی"})
         self.assertTrue(refused("f:grow:" + short("star_price")))
         self.assertIn("p", self.actions(self.desk("h", to=HELPER)))
         turn("user")
@@ -376,10 +380,328 @@ class Ways(base.Care):
         sid, plan = shop.key(), dict(self.body("plan", "p"), id="p", wui_panel="p1", wui_tunnel=tunnels[0], wui_tunnels=list(tunnels))
         self.c.execute("INSERT INTO service(id,uid,kind,title,credential,ends,capacity,used,bytes_per_gb) VALUES(?,?,'config','x',?,?,?,?,?)",
                        (sid, self.ann, shop.cipher().encrypt(b"vless://x").decode(), shop.now() + 10 * DAY, 50 * 10**9, 20 * 10**9, 10**9))
-        self.c.execute("INSERT INTO provider_service VALUES(?,'wui:p1',?)", (sid, str(len(sid)) + str(shop.now())))
+        self.c.execute("INSERT INTO provider_service VALUES(?,'wui:p1',?)", (sid, str(int(sid[:12], 16))))
         id = growth.record(self.c, self.ann, {"plan": plan, "discount": 0, "base": 0}, 0, shop.key(), "x")
         self.c.execute("UPDATE sale SET state='approved',delivery='delivered',service_id=? WHERE id=?", (sid, id))
         return sid
+
+    # ---- what a menu of the owner leads to, step by step
+
+    def test_refused_are_freed(self):
+        for uid in (self.ann, self.bob):
+            self.c.execute("UPDATE member SET asked=? WHERE id=?", (-shop.now(), uid))
+        self.assertIn(("❌ رد همکار", "gz"), [b[:2] for row in self.desk("h")[1] for b in row])
+        page = self.desk("gz")
+        self.assertIn("gu", self.actions(page))
+        self.desk("gv:" + short(self.ann))
+        self.assertEqual(self.one("SELECT asked FROM member WHERE id=?", self.ann), 0)
+        self.assertNotIn("gu", self.actions(self.desk("gz")))
+        self.assertIn("⚠️", self.desk("gv:" + short(self.ann))[0])  # An old page.
+        self.desk("gu")
+        self.assertEqual(self.one("SELECT count(*) FROM member WHERE asked<0"), 0)
+        self.assertIn("⚠️", self.desk("gu")[0])
+
+    def test_ticket_lists(self):
+        def ticket(state, answered):
+            id = shop.key()
+            self.c.execute("INSERT INTO ticket(id,uid,topic,state,created,updated) VALUES(?,?,'tech',?,?,?)", (id, self.ann, state, shop.now(), shop.now()))
+            self.c.execute("INSERT INTO ticket_line(id,ticket,mine,body,created) VALUES(?,?,1,'x',?)", (shop.key(), id, shop.now()))
+            if answered:
+                self.c.execute("INSERT INTO ticket_line(id,ticket,mine,body,created) VALUES(?,?,0,'y',?)", (shop.key(), id, shop.now()))
+            return "tv:" + short(id)
+        new, again, done, closed = ticket("open", False), ticket("open", True), ticket("answered", True), ticket("closed", False)
+        shown = lambda which, at=0: {a for a in self.actions(self.desk(f"tw:{which}:{at}")) if a.startswith("tv:")}
+        self.assertEqual(shown("new"), {new})
+        self.assertEqual(shown("live"), {new, again, done})
+        self.assertEqual(shown("all"), {new, again, done, closed})
+        self.assertEqual({a for a in self.actions(self.desk("tl")) if a.startswith("tv:")}, {new, again})
+        for bad in ("tw:nope:0", "tw:all:x"):
+            self.assertIn("⚠️", self.desk(bad)[0])
+        for _ in range(12):
+            ticket("closed", False)
+        self.assertTrue(shown("all", 1) and not shown("all", 1) & shown("all"))
+
+    def test_find_a_config_by_its_name(self):
+        sid = self.sold_here()
+        self.c.execute("UPDATE service SET label='گوشی مامان' WHERE id=?", (sid,))
+        find = lambda text: self.desk(text=text, told="#find")
+        self.assertIn(short(sid), str(find("گوشی مامان")[1]))
+        order = self.one("SELECT id FROM sale WHERE service_id=?", sid)
+        self.assertIn(short(sid), str(find("pv-" + order)[1]))
+        self.c.execute("UPDATE service SET credential=? WHERE id=?", (shop.cipher().encrypt(b"vless://x@h:1#my-node-77").decode(), sid))
+        self.assertIn(short(sid), str(find("node-77")[1]))
+        # A customer of that name is found as before, and what is thrown away is not.
+        self.assertIn(short(self.ann), str(find("annie")[1]))
+        self.c.execute("UPDATE service SET archived=1 WHERE id=?", (sid,))
+        self.assertNotIn(short(sid), str(find("node-77")[1]))
+
+    def test_gift_of_a_server(self):
+        nodes, ref = self.wire()
+        one, two, ended, paused, gone = (self.sold_here((n,)) for n in (1, 2, 1, 1, 1))
+        past = shop.now() - DAY
+        self.c.execute("UPDATE service SET ends=? WHERE id=?", (past, ended))
+        self.c.execute("UPDATE service SET paused=1 WHERE id=?", (paused,))
+        self.c.execute("UPDATE service SET archived=1 WHERE id=?", (gone,))
+        ends = lambda: {s: self.one("SELECT ends FROM service WHERE id=?", s) for s in (one, two, ended, paused, gone)}
+        self.assertIn("gh:" + ref(1), self.actions(self.desk("gf")))
+        before = ends()
+        yes = self.actions(self.desk(f"gq:d7:{ref(1)}:on"))[0]
+        self.desk(yes)
+        self.desk(yes)
+        self.assertEqual({s for s, x in ends().items() if x != before[s]}, {one})
+        self.assertEqual(ends()[one] - before[one], 7 * DAY)
+        # For all: what has ended starts again from now, not from the day it ended.
+        self.desk(self.actions(self.desk(text="3 0", told="#revive_" + ref(1)))[0])
+        after = ends()
+        self.assertAlmostEqual(after[ended], shop.now() + 3 * DAY, delta=5)
+        self.assertEqual({s for s in (two, paused, gone) if after[s] != before[s]}, set())
+        # More traffic does not bring back one whose days are over.
+        self.c.execute("UPDATE service SET ends=? WHERE id=?", (past, ended))
+        self.c.execute("UPDATE service SET used=capacity WHERE id=?", (two,))
+        room = lambda s: self.one("SELECT capacity FROM service WHERE id=?", s)
+        had = {s: room(s) for s in (one, two, ended)}
+        self.desk(self.actions(self.desk("gq:g10:-:all"))[0])
+        self.assertEqual({s: room(s) - had[s] for s in had}, {one: 10 * 10**9, two: 10 * 10**9, ended: 0})
+        for bad in ("gq:d0:-:on", "gq:x:-:on", "gq:d7:-:some", "gq::-:on", "gj:zzzzzzzz:on"):
+            self.assertIn("⚠️", self.desk(bad)[0], bad)
+
+    def test_many_accounts_on_a_server(self):
+        nodes, ref = self.wire()
+        self.res("plan", "tiny", title="کوچک", type_id="t", category="config", price=50_000, gb=5, days=30, rules="r")
+        with patch("club.shopper", return_value=self.bob):
+            self.assertIn("mb:" + ref(3), self.actions(self.desk("mk")))
+            self.assertIn(f"mi:{ref(3)}:{short('t')}", self.actions(self.desk("mb:" + ref(3))))
+            self.assertIn(f"mp:{short('p')}:{ref(3)}", self.actions(self.desk(f"mi:{ref(3)}:{short('t')}")))
+            ask = next(a for a in self.actions(self.desk(f"mp:{short('p')}:{ref(3)}")) if "many" in a)
+            sure = self.desk(text="7", told="#many_" + ask.rsplit(":", 1)[1])
+            self.assertIn("7 عدد", sure[0])
+            for bad in ("0", "51", "x"):
+                self.assertIn("⚠️", self.desk(text=bad, told="#many_" + ask.rsplit(":", 1)[1])[0], bad)
+            yes = self.actions(sure)[0]
+            self.desk(yes)
+            self.desk(yes)
+        made = [json.loads(r[0])["plan"] for r in self.c.execute("SELECT snapshot FROM sale WHERE idem LIKE '%/mint/%'")]
+        self.assertEqual([(p["wui_tunnel"], p["wui_tunnels"]) for p in made], [(3, [3])] * 7)
+        # A plan that is not of this panel is not offered on it.
+        self.assertNotIn(f"mp:{short('tiny')}:{ref(3)}", str(self.desk(f"mi:{ref(3)}:{short('t')}")[1]))
+        self.assertIn("⚠️", self.desk(f"mq:{short('tiny')}:5:{ref(3)}")[0])
+
+    def test_percent_of_a_server(self):
+        nodes, ref = self.wire()
+        self.res("plan", "tiny", title="کوچک", type_id="t", category="config", price=50_000, gb=5, days=30, rules="r")
+        price = lambda id: growth.deal(self.c, self.ann, shop.resource(self.c, "plan", id))
+        self.assertIn("20%", self.desk(text="20 3", told="#offer_" + ref(2))[0])
+        self.assertEqual((price("p"), price("tiny")), ((20, "sale"), (0, "")))
+        self.assertIn("بعضی از این پلن‌ها", self.tap(self.ann, "t:" + short("t"))[0])
+        self.on(custom_plan="p")
+        self.assertEqual(perks.offer(self.c, self.g(), {"id": "~custom", "type_id": "t"})[0], 20)
+        # A section and a server each keep a percent of their own; the larger one counts.
+        self.desk(text="30 3", told="#offer_" + short("t"))
+        self.assertEqual((price("p"), price("tiny"), len(self.g().offers)), ((30, "sale"), (30, "sale"), 2))
+        self.desk("oD:" + short("t"))
+        self.assertEqual(price("p"), (20, "sale"))
+        self.desk("oD:" + ref(2))
+        self.assertEqual((price("p"), self.g().offers), ((0, ""), []))
+
+    def test_codes_for_whom(self):
+        self.desk(text="YALDA 20 5", told="#coupon")
+        self.c.execute("UPDATE member SET agent=10 WHERE id=?", (self.ann,))
+        code = shop.resource(self.c, "coupon", self.one("SELECT id FROM resource WHERE kind='coupon'"))
+        self.assertIsNone(shop.coupon_refused(self.c, self.ann, code) or None)
+        turn = lambda k: self.desk(f"ca:{k}:{self.g().version}")
+        turn("agent_codes")
+        self.assertIn("همکاران", shop.coupon_refused(self.c, self.ann, code))
+        self.assertFalse(shop.coupon_refused(self.c, self.bob, code))
+        turn("code_list")
+        self.assertEqual((self.g().agent_codes, self.g().code_list), (False, False))
+        self.assertNotIn("dc", self.actions(self.tap(self.bob, "h")))
+        for bad in ("ca:agent_codes:0", f"ca:nope:{self.g().version}"):
+            self.assertIn("⚠️", self.desk(bad)[0])
+
+    def test_old_customers(self):
+        self.pay(self.ann, 500_000)
+        self.buy(self.ann)
+        self.buy(self.bob) if self.balance(self.bob) else None
+        long_ago = shop.now() - 40 * DAY
+        self.c.execute("UPDATE sale SET paid=?,created=?", (long_ago, long_ago))
+        self.on(away=False)
+        self.assertEqual(growth.lapsed(self.c, self.g()), [])  # What they have still works.
+        self.c.execute("UPDATE service SET ends=?", (shop.now() - DAY,))
+        self.assertEqual(growth.lapsed(self.c, self.g()), [])  # They may be about to renew.
+        self.c.execute("UPDATE service SET ends=?", (shop.now() - 8 * DAY,))
+        self.assertEqual([uid for uid, _ in growth.lapsed(self.c, self.g())], [self.ann])
+        # Only from its own page, which says how many get it.
+        self.assertIn("E:away", self.actions(self.desk("cm")))
+        self.assertIn("<b>1</b> مشتری", self.desk("E:away")[0])
+        self.on(away=True)
+        run = lambda: growth.campaigns(self.c, self.g())
+        run()
+        run()
+        self.assertEqual((growth.told(self.c, "away"), growth.lapsed(self.c, self.g())), (1, []))
+        self.assertIn("دلمان", self.notices(self.ann))
+        self.assertIn("wv:away", self.actions(self.desk("E:away")))
+        # Once for each time they leave: another purchase, another absence.
+        self.c.execute("UPDATE sale SET paid=paid+?", (2 * DAY,))
+        run()
+        self.assertEqual(growth.told(self.c, "away"), 2)
+
+    def test_coin_from_the_bot(self):
+        good, other = "0x" + "ab" * 20, "0x" + "cd" * 20
+        ask = lambda text, ref: self.desk(text=text, told=ref)
+        mine = lambda: [d for d in waybot.every(self.c, "crypto") if d.coin == "usdt-bsc"]
+        self.assertIn("+f:coin:" + short("usdt-bsc"), self.actions(self.desk("wk")))
+        with patch("chains.prices", return_value={}) as prices:
+            self.assertIn("آدرس معتبر", ask("nonsense", "#coin_" + short("usdt-bsc"))[0])
+            prices.assert_not_called()
+            # No price now: it is kept, but off, so that nobody pays by a wrong one.
+            ask(good, "#coin_" + short("usdt-bsc"))
+            d = mine()[0]
+            self.assertEqual((d.destination, d.enabled, d.live, d.verify, d.network), (good, False, True, False, "BEP20 (BSC)"))
+            ref = short(d.id)
+            self.assertIn("⚠️", self.desk(f"wt:{ref}:enabled:{d.version}")[0])
+            self.assertIn("ثبت شده", ask(good, "#coin_" + short("usdt-bsc"))[0])
+        with patch("chains.prices", return_value={"USDT": 100_000}):
+            self.desk(f"wt:{ref}:enabled:{d.version}")
+            self.assertTrue(mine()[0].enabled)
+            self.desk(f"wt:{ref}:verify:{mine()[0].version}")
+            self.assertIn("آدرس معتبر", ask("bad", "#wdest_" + ref)[0])
+            ask(other, "#wdest_" + ref)
+        self.assertEqual((mine()[0].destination, mine()[0].verify), (other, True))
+        self.card("k2")
+        self.assertIn("⚠️", ask("1234", "#wdest_" + short("k2"))[0])
+        self.assertIn("⚠️", self.desk(f"wt:{short('k2')}:verify:0")[0])
+        ask("6104 3300 0000 0000", "#wdest_" + short("k2"))
+
+    def test_time_of_each_campaign(self):
+        g = growth.Growth.model_validate({"offer_hours": 72, "after_valid": 5})
+        self.assertEqual((g.nobuy_valid, g.away_valid, g.after_valid), (72, 72, 5))
+        self.assertEqual(growth.Growth.model_validate(g.model_dump()), g)
+        self.on(nobuy=True, nobuy_valid=10, ended_valid=99)
+        self.c.execute("UPDATE member SET registered=1")
+        growth.campaigns(self.c, self.g())
+        self.assertAlmostEqual(self.one("SELECT offer_until FROM member WHERE id=?", self.ann), shop.now() + 36000, delta=5)
+        self.assertIn("تا 10 ساعت", self.notices(self.ann))
+        self.assertIn("هنوز وصل", self.desk("E:nobuy")[0])
+        self.assertIn(f"+f:grow:{short('trust_minutes')}", self.actions(self.desk("cr")))
+
+    def test_what_a_gift_does_not_bring_back(self):
+        self.wire()
+        trial, stock, sold = (self.sold_here() for _ in range(3))
+        self.c.execute("UPDATE service SET ends=?", (shop.now() - DAY,))
+        self.c.execute("UPDATE sale SET request_hash='trial' WHERE service_id=?", (trial,))
+        self.c.execute("DELETE FROM provider_service WHERE service_id=?", (stock,))
+        self.desk(self.actions(self.desk("gq:d5:-:all"))[0])
+        self.assertEqual([r[0] for r in self.c.execute("SELECT id FROM service WHERE ends>?", (shop.now(),))], [sold])
+        # A reseller the panel closed at its end is opened; one closed by hand is not.
+        import compensate
+        from datetime import datetime, timedelta, timezone
+
+        when = lambda days: (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()
+        self.assertTrue(compensate.raised({"enabled": False, "expiresAt": when(-1)}, 5, 0)["enabled"])
+        self.assertNotIn("enabled", compensate.raised({"enabled": False, "expiresAt": when(3)}, 5, 0))
+        self.assertNotIn("enabled", compensate.raised({"enabled": True, "expiresAt": when(3)}, 5, 0))
+
+    def test_first_purchases_are_listed(self):
+        self.on(first=True, first_percent=20)
+        self.assertNotIn("fu", self.actions(self.desk("E:first")))
+        self.pay(self.ann, 500_000)
+        order = self.buy(self.ann)
+        self.buy(self.ann)
+        self.assertIn("fu", self.actions(self.desk("E:first")))
+        self.assertEqual([a for a in self.actions(self.desk("fu")) if a.startswith("i:")], ["i:" + short(order)])
+
+    def test_own_button_is_edited(self):
+        self.desk(text="ما\nسلام به همه", told="#link")
+        ref = short(self.g().links[0]["id"])
+        self.assertIn("سلام به همه", self.desk("lj:" + ref)[0])
+        self.desk(text="خداحافظ\nخط دوم", told="#linkbody_" + ref)
+        self.desk(text="تماس", told="#linkname_" + ref)
+        x = self.g().links[0]
+        self.assertEqual((short(x["id"]), x["value"], x["kind"]), (ref, "خداحافظ\nخط دوم", "text"))
+        self.assertTrue(x["title"].endswith("تماس"))
+        self.desk(text="ن" * 40, told="#linkname_" + ref)
+        self.desk(text="https://t.me/z", told="#linkbody_" + ref)
+        self.assertEqual(self.g().links[0]["kind"], "url")
+
+    def test_own_devices(self):
+        self.desk(text="تلویزیون", told="#device")
+        k = next(iter(self.g().devices))
+        self.desk(text="برنامه\nhttps://a.test/x", told="#napp_" + short(k))
+        self.assertIn("تلویزیون", str(self.tap(self.ann, "dv")[1]))
+        self.desk(text="📱 تبلت", told="#device_" + short(k))
+        self.assertIn("تبلت", self.desk("nv:" + short(k))[0])
+        ours = next(iter(care.DEVICES))
+        self.assertIn("⚠️", self.desk("nb:" + short(ours))[0])
+        self.assertIn("⚠️", self.desk(text="x", told="#device_" + short(ours))[0])
+        self.desk("ni:" + short(k))
+        self.assertEqual((self.g().devices, k in self.g().apps), ({}, False))
+
+    def test_account_of_the_channel(self):
+        self.wire()
+        self.refused(self.on, drip=True)
+        with patch("growth.watch", return_value=False):
+            self.assertIn("⚠️", self.desk(text="@freebies", told="#dripch")[0])
+        with patch("growth.watch", return_value=True):
+            self.desk(text="https://t.me/freebies", told="#dripch")
+        self.assertEqual(self.g().drip_channel, "@freebies")
+        self.on(drip=True, drip_plan="p", drip_gb=2, drip_days=1)
+        with patch("club.shopper", return_value=self.bob):
+            care.drip(self.c, self.g())
+            made = self.c.execute("SELECT * FROM sale WHERE idem LIKE '%/mint/0'").fetchone()
+            plan = json.loads(made["snapshot"])["plan"]
+            self.assertEqual((plan["id"], plan["gb"], plan["days"]), ("p", 2, 1))
+            shop.deliver(self.c, made, "https://p.test/sub/free")
+            care.drip(self.c, self.g())
+        posts = [json.loads(r[0]) for r in self.c.execute("SELECT body FROM jobs WHERE kind='owner'")]
+        self.assertEqual([p["to"] for p in posts if "sub/free" in str(p)], ["@freebies"])
+        self.assertIn("پایهٔ", self.desk(f"py:{short('p')}:{self.body('plan', 'p').get('version', 0)}")[0])
+
+    def test_only_several_at_once(self):
+        self.refused(self.on, single=False, bulk=False)
+        self.on(bulk=True, single=False)
+        self.pay(self.ann, 900_000)
+        page = self.tap(self.ann, f"p:{short('p')}:-")
+        self.assertIn("چندتایی", page[0])
+        self.assertFalse([a for a in self.actions(page) if a.startswith(("b:", "y:"))])
+        self.refused(self.buy, self.ann)
+        self.refused(self.on, bulk=False)
+        # A code for all of it does not open a way of its own.
+        self.desk(text="ALL 100 5", told="#coupon")
+        page = self.say(self.ann, "all", f"#off_{short('p')}_-")
+        self.assertNotIn("فعال‌سازی", str(page[1]))
+        self.assertIn("B:" + short("p"), self.actions(page))
+        # What was agreed on before is kept.
+        plan = shop.resource(self.c, "plan", "p")
+        id = growth.record(self.c, self.ann, {"plan": plan}, 0, "test/" + shop.key(), "topup")
+        perks.finish(self.c, self.c.execute("SELECT * FROM sale WHERE id=?", (id,)).fetchone(), dict(
+            plan="p", title="x", service=None, code="", price=100_000, rules="r", cards=[]))
+        self.assertEqual(self.one("SELECT count(*) FROM sale WHERE idem=?", "rest/" + id), 1)
+        self.c.execute("DELETE FROM sale WHERE idem=?", ("rest/" + id,))
+        # What is there already is renewed as ever.
+        self.on(single=True)
+        self.buy(self.ann)
+        sid = self.one("SELECT id FROM service WHERE uid=?", self.ann)
+        self.on(single=False)
+        self.buy(self.ann, service=sid)
+
+    def test_what_is_sent_after_buying(self):
+        self.on(hand=True)
+        self.refused(self.on, hand_link=False, hand_qr=False)
+        sid = self.sold_here()
+        self.c.execute("UPDATE service SET credential=? WHERE id=?", (shop.cipher().encrypt(b"vless://one\nvless://two").decode(), sid))
+        config = {"owner_id": "1", "purpose": "sales"}
+
+        def sent(**fields):
+            self.on(**fields)
+            with patch("bots.deliver") as text, patch("bots.client") as client, patch("database.conn") as conn:
+                conn.return_value.__enter__.return_value = self.c
+                perks.hand(config, {"hand": sid, "peer": "11", "uid": self.ann})
+            return "".join(str(x) for x in text.call_args_list), client.called
+        text, picture = sent()
+        self.assertTrue("vless://one" in text and "vless://two" not in text and picture, text)
+        self.assertIn("vless://two", sent(hand_all=True)[0])
+        self.assertEqual(sent(hand_link=False)[0], "")
+        self.assertFalse(sent(hand_link=True, hand_qr=False)[1])
 
     def test_server_is_full(self):
         nodes, ref = self.wire()

@@ -31,14 +31,28 @@ def holds(c):
     return c.once("sale", "nodes", lambda: count(c))
 
 
-def count(c):
+def under(c):
+    """{plan: [the ids of its servers]}, for a discount of a server."""
+    return c.once("wui_plan", "under", lambda: {r["plan"]: [every(c)[r["panel"], t]["id"] for t in tunnels_of(r) if (r["panel"], t) in every(c)]
+                                                for r in c.execute("SELECT plan,panel,tunnel,tunnels FROM wui_plan")})
+
+
+def sites(c, ended=False):
+    """{service: [(panel, tunnel)]} of what runs on our servers; with `ended`, of what has ended too."""
     out = {}
     for r in c.execute("""SELECT s.id,s.place,sale.snapshot FROM sale JOIN service s ON s.id=sale.service_id
-            WHERE s.archived=0 AND (s.ends=0 OR s.ends>?) AND sale.state='approved' AND sale.request_hash<>'extra'
-            AND sale.requested IS NULL AND sale.snapshot LIKE '%"wui_tunnel"%'""", (now(),)):
+            WHERE s.archived=0 AND (s.ends=0 OR s.ends>? OR ?=1) AND sale.state='approved' AND sale.request_hash<>'extra'
+            AND sale.requested IS NULL AND sale.snapshot LIKE '%"wui_tunnel"%'""", (now(), int(ended))):
         plan = json.loads(r["snapshot"])["plan"]
-        for t in [r["place"]] if r["place"] else tunnels_of(plan):
-            out[plan["wui_panel"], t] = out.get((plan["wui_panel"], t), 0) + 1
+        out[r["id"]] = [(plan["wui_panel"], t) for t in ([r["place"]] if r["place"] else tunnels_of(plan))]
+    return out
+
+
+def count(c):
+    out = {}
+    for at in sites(c).values():
+        for x in at:
+            out[x] = out.get(x, 0) + 1
     return out
 
 

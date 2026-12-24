@@ -2,11 +2,13 @@
 one plan: its cards, who bought it, and its end. Also the plans of a trial and the faces of the dice."""
 import json
 import re
+import secrets
+import chains
 import growth
 import salesbot
 import shop
 from adminbot import name, plan_rows, resource
-from salesbot import BUY, STOP, box, esc, hint, onoff, page, pick, short, state
+from salesbot import BUY, GO, STOP, box, esc, hint, onoff, page, pick, short, state
 from shop import check
 from storebot import digits
 
@@ -33,12 +35,16 @@ def way(c, admin, origin, ref):
     d = at(c, ref)
     turn = lambda what: f"wt:{ref}:{what}:{d.version}"
     plans = [p["title"] for p in plan_rows(c) if d.id in p.get("cards", [])]
+    known = d.kind == "crypto" and d.coin
     return page(f"{'💳' if d.kind == 'card' else '🪙'} <b>{esc(d.title)}</b>", box(
         f"🔑 مقصد: <code>{esc(d.destination)}</code>", f"🌐 شبکه: <b>{esc(d.network)}</b>" if d.kind == "crypto" else "",
+        f"💰 نرخ: <b>{'زنده' if d.live else f'{d.price:,} تومان'}</b>" if known else "",
         f"🎁 کش‌بک شارژ: <b>{f'{d.cashback}% از {d.cashback_min:,} تومان به بالا' if d.cashback else 'مثل بقیهٔ روش‌ها'}</b>",
         f"💎 کارت اختصاصی: <b>{esc('، '.join(plans))[:300]}</b>" if plans else "", head="تنظیم فعلی")), [
         [("⏸ خاموش کردن", turn("enabled"), STOP) if d.enabled else ("🟢 روشن کردن", turn("enabled"), BUY)],
         [onoff(d.buy, turn("buy")), ("🛒 برای خرید", turn("buy"))], [onoff(d.fill, turn("fill")), ("💰 برای شارژ کیف پول", turn("fill"))],
+        *([[onoff(d.verify, turn("verify")), ("🔄 تأیید خودکار تراکنش", turn("verify"))]] if known else []),
+        [("✏️ تغییر شمارهٔ کارت" if d.kind == "card" else "✏️ تغییر آدرس کیف پول", "+f:wdest:" + ref, GO)],
         [("🎁 کش‌بک", "+f:wcash:" + ref)] + ([("✏️ نام", "+f:wname:" + ref)] if d.kind == "card" else []),
         *([[("▲ یک ردیف بالاتر", f"wu:{ref}:{d.version}")]] if d.kind == "card" else []),
         [("🗑 حذف", "wx:" + ref, STOP)], [("🔙 روش‌های پرداخت", "gw")]]
@@ -46,9 +52,29 @@ def way(c, admin, origin, ref):
 
 def way_turn(c, admin, origin, ref, what, seen):
     d = at(c, ref, seen)
-    check(what in ("enabled", "buy", "fill"))
+    check(what in ("enabled", "buy", "fill") or what == "verify" and d.kind == "crypto" and d.coin)
+    if what == "enabled":
+        priced(c, d)
     shop.store(c, admin, d.model_copy(update={what: not getattr(d, what)}))
     return way(c, admin, origin, ref)
+
+
+def priced(c, d):
+    """A coin that is off has no fresh price, and without one it cannot be turned on."""
+    if d.kind == "crypto" and d.coin and d.live and not d.enabled and not chains.rate(c, d.model_dump(), shop.now()):
+        chains.keep(c, chains.prices(), shop.now())
+
+
+def coins(c, admin, origin):
+    return page("🪙 <b>افزودن رمزارز</b>", "کدام ارز و شبکه؟ بعد فقط آدرس کیف پول خودتان را می‌فرستید.",
+                hint("قیمت با نرخ زنده حساب می‌شود.")), [
+        [(f"🪙 {x['title']} · {x['network']}", "+f:coin:" + short(k), GO)] for k, x in chains.COINS.items()] + [[("🔙 روش‌های پرداخت", "gw")]]
+
+
+def coin_of(ref):
+    k = next((k for k in chains.COINS if short(k) == ref), None)
+    check(k, "این رمزارز شناخته نشد.")
+    return k
 
 
 def way_up(c, admin, origin, ref, seen):
@@ -157,7 +183,7 @@ def plan_drop(c, admin, origin, ref, seen):
     from adminbot import plans
 
     d, g = the_plan(c, ref, seen), growth.load(c)
-    check(d.id not in (g.trial_plan, g.custom_plan, *g.trial_more), "این پلن، پایهٔ اکانت تست یا پلن دلخواه است؛ اول آنجا پلن دیگری انتخاب کنید.")
+    check(d.id not in (g.trial_plan, g.custom_plan, g.drip_plan, *g.trial_more), "این پلن، پایهٔ اکانت تست، اکانت خودکار یا پلن دلخواه است؛ اول آنجا پلن دیگری انتخاب کنید.")
     check(not c.execute("""SELECT 1 FROM sale WHERE snapshot LIKE ? AND (state IN ('quoted','pending_review') OR state='approved' AND delivery<>'delivered')""",
                         (f'%"id": "{d.id}"%',)).fetchone(), "سفارشی از این پلن هنوز باز است؛ اول آن را تمام کنید یا فقط پلن را خاموش کنید.")
     check(not c.execute("SELECT 1 FROM stock WHERE plan=? AND allocated IS NULL", (d.id,)).fetchone(), "این پلن کانفیگ آمادهٔ فروش‌نرفته دارد؛ اول آن‌ها را بردارید.")
@@ -190,6 +216,8 @@ def tries_turn(c, admin, origin, ref, seen):
 # ---- answers
 
 ASK = {
+    "coin": ("🪙 <b>آدرس کیف پول</b>\n\nآدرس کیف پول خودتان را در همین شبکه بفرستید. ⚠️ پول مشتری مستقیم به همین آدرس می‌رود؛ کپی کنید و دستی ننویسید.", "آدرس کیف پول"),
+    "wdest": ("✏️ <b>مقصد تازه</b>\n\nشمارهٔ 16 رقمی کارت یا آدرس کیف پول تازه را بفرستید. ⚠️ سفارش‌های بازِ قبلی با همان مقصد قبلی می‌مانند.", "شماره کارت یا آدرس"),
     "wcash": ("🎁 <b>کش‌بک این روش</b>\n\nدرصد و کمترین مبلغ شارژ را بنویسید؛ مثلاً <b>5 100000</b>\n\n<i>جای کش‌بک عمومی می‌نشیند و برای سفارش‌های بعد از این است. برای حذف، فقط - بنویسید.</i>", "درصد و کمترین مبلغ"),
     "wname": ("✏️ <b>نام کارت</b>\n\nنامی را که مشتری روی دکمه می‌بیند بنویسید (تا 40 حرف).", "نام کارت"),
     "faces": ("🎯 <b>جایزهٔ هر عدد تاس</b>\n\nشش مبلغ به تومان، از عدد 1 تا 6 و هر کدام در یک خط بنویسید. 0 یعنی پوچ.\n\n<i>مثلاً:\n0\n0\n5000\n10000\n15000\n20000</i>", "شش مبلغ در شش خط"),
@@ -197,6 +225,9 @@ ASK = {
 
 
 def about(c, kind, ref):
+    if kind == "coin":
+        x = chains.COINS[coin_of(ref)]
+        return f"🪙 <b>{x['title']} · {x['network']}</b>"
     return f"💳 <b>{esc(at(c, ref).title)}</b>" if ref else ""
 
 
@@ -208,8 +239,25 @@ def answered(c, admin, origin, kind, ref, text):
         check(len(given) == 6 and all(re.fullmatch(r"\d{1,9}", x) for x in given), "شش عدد لازم است؛ هر کدام در یک خط.")
         growth.store(c, admin, growth.load(c).version, wheel_faces=[int(x) for x in given])
         return feature(c, admin, origin, "wheel")
+    if kind == "coin":
+        d = shop.Resource(kind="crypto", id="coin-" + secrets.token_hex(4), title="x", coin=coin_of(ref), destination=text.strip()[:200], live=True, enabled=False)
+        check(not any(x.coin == d.coin and x.destination == d.destination for x in every(c, "crypto")), "همین آدرس برای همین ارز ثبت شده است.")
+        shop.store(c, admin, d)  # First what was typed: a wrong address is told before any price is asked for.
+        priced(c, d)
+        if chains.rate(c, d.model_dump(), shop.now()):
+            shop.store(c, admin, d.model_copy(update={"enabled": True}))
+        return way(c, admin, origin, short(d.id))
     d, text = at(c, ref), text.strip()
-    if kind == "wname":
+    if kind == "wdest":
+        from storebot import luhn
+
+        to = re.sub(r"\D", "", digits(text)) if d.kind == "card" else text
+        check(d.kind != "card" or len(to) == 16 and luhn(to), "شمارهٔ 16 رقمی کارت درست نیست.")
+        check(0 < len(to) <= 200 and not re.search(r"\s", to), "آدرس را در یک خط و بدون فاصله بفرستید.")
+        if d.enabled and d.live and not chains.rate(c, d.model_dump(), shop.now()):
+            chains.keep(c, chains.prices(), shop.now())
+        change = {"destination": to}
+    elif kind == "wname":
         check(d.kind == "card" and 0 < len(text) <= 40 and "\n" not in text, "نام باید یک خط و حداکثر 40 حرف باشد.")
         change = {"title": text}
     else:
@@ -220,6 +268,6 @@ def answered(c, admin, origin, kind, ref, text):
     return way(c, admin, origin, ref)
 
 
-ROUTES = {"wa": (way, 1), "wt": (way_turn, 3), "wu": (way_up, 2), "wx": (way_ask, 1), "wy": (way_drop, 2), "wo": (order, 0), "wm": (move, 2),
+ROUTES = {"wa": (way, 1), "wt": (way_turn, 3), "wu": (way_up, 2), "wx": (way_ask, 1), "wy": (way_drop, 2), "wo": (order, 0), "wk": (coins, 0), "wm": (move, 2),
           "pk": (cards, 1), "pt": (card_turn, 3), "ps": (sold, 2), "pd": (plan_ask, 1), "py": (plan_drop, 2), "tm": (tries, 0), "tn": (tries_turn, 2)}
 LATER = {}

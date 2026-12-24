@@ -45,13 +45,37 @@ def one(c, ref):
     return c.execute("SELECT * FROM ticket WHERE id=?", (pick(c.execute("SELECT id FROM ticket"), ref)["id"],)).fetchone()
 
 
+# What has never been answered is new; what is not closed is open.
+LISTS = {"new": ("🔔", "تیکت‌های جدید", "WHERE state='open' AND NOT EXISTS(SELECT 1 FROM ticket_line WHERE ticket=ticket.id AND mine=0)"),
+         "live": ("⏳", "تیکت‌های باز", "WHERE state<>'closed'"), "all": ("📋", "لیست تیکت‌ها", "")}
+FIRST = " ORDER BY CASE state WHEN 'open' THEN 0 WHEN 'answered' THEN 1 ELSE 2 END,updated DESC,id"
+
+
+def ticket_row(c, t):
+    return [(f"{STATES[t['state']][0]} {name_of(c, t['uid'])} · {club.about(c, t['topic'])} · {ago(t['updated'])}", "tv:" + short(t["id"]))]
+
+
 def tickets(c, admin, origin):
-    rows = list(c.execute("SELECT * FROM ticket ORDER BY CASE state WHEN 'open' THEN 0 WHEN 'answered' THEN 1 ELSE 2 END,updated DESC LIMIT 20"))
+    """What waits for an answer, and the way to the rest."""
+    many = {k: c.execute("SELECT count(*) FROM ticket " + where).fetchone()[0] for k, (_, _, where) in LISTS.items()}
+    waits = list(c.execute("SELECT * FROM ticket WHERE state='open' ORDER BY updated DESC,id LIMIT 6"))
     stars = c.execute("SELECT count(*),avg(stars*1.0) FROM ticket WHERE stars>0").fetchone()
-    waits = c.execute("SELECT count(*) FROM ticket WHERE state='open'").fetchone()[0]
-    return page("💬 <b>تیکت‌ها</b>", box(f"⏳ منتظر پاسخ: <b>{waits}</b>", f"⭐ امتیاز پشتیبانی: <b>{float(stars[1]):.1f}</b> از 5 ({stars[0]} نظر)" if stars[0] else ""),
-                hint("منتظر پاسخ‌ها اول آمده‌اند.") if rows else "هنوز پیامی نرسیده است."), [[(f"{STATES[t['state']][0]} {name_of(c, t['uid'])} · {club.about(c, t['topic'])} · {ago(t['updated'])}", "tv:" + short(t["id"]))]
-                  for t in rows] + [[("💬 پاسخ‌های آماده", "an")], [HOME]]
+    key = lambda k: (f"{LISTS[k][0]} {LISTS[k][1]} · {many[k]}", f"tw:{k}:0", GO)
+    return page("💬 <b>تیکت‌ها</b>", box(f"🔔 جدید: <b>{many['new']}</b>", f"⏳ باز: <b>{many['live']}</b>", f"📋 همه: <b>{many['all']}</b>",
+                f"⭐ امتیاز پشتیبانی: <b>{float(stars[1]):.1f}</b> از 5 ({stars[0]} نظر)" if stars[0] else ""),
+                hint("تازه‌ترین‌های منتظر پاسخ، همین بالا هستند.") if waits else "✅ کسی منتظر پاسخ نیست."), [ticket_row(c, t) for t in waits] + [
+        [key("new"), key("live")], [key("all")], [("💬 دسته‌بندی تیکت‌ها", "tg"), ("💬 پاسخ‌های آماده", "an")], [HOME]]
+
+
+def ticket_list(c, admin, origin, which, at):
+    from adminbot import PAGE, pages
+
+    check(which in LISTS and at.isdecimal())
+    mark, title, where = LISTS[which]
+    total = c.execute("SELECT count(*) FROM ticket " + where).fetchone()[0]
+    rows = c.execute(f"SELECT * FROM ticket {where}{FIRST} LIMIT ? OFFSET ?", (PAGE, int(at) * PAGE))
+    return page(f"{mark} <b>{title}</b>", box(f"💬 تعداد: <b>{total}</b>") if total else box("✅ چیزی اینجا نیست.")), [
+        ticket_row(c, t) for t in rows] + pages("tw:" + which, int(at), total) + [[("🔙 تیکت‌ها", "tl")]]
 
 
 def ticket(c, admin, origin, ref):
@@ -146,6 +170,7 @@ def finance(c, admin, origin):
     waits = c.execute("SELECT count(*) FROM sale WHERE state='pending_review'").fetchone()[0]
     return page("💰 <b>بخش مالی</b>", box(f"💰 موجودی کیف پول کاربران: <b>{held:,} تومان</b>", f"🧾 رسید برای بررسی: <b>{waits}</b>")), [
         [("🎁 افزایش اعتبار همگانی", "+f:gift", GO), ("💰 کاهش اعتبار همگانی", "+f:ungift")], [("💳 روش‌های پرداخت", "gw"), ("🧾 رسیدها", "r", GO)],
+        [("➕ شارژ کیف پول", "E:fill"), ("💰 کش‌بک شارژ", "E:cashback")], [("💳 خرید اعتباری", "E:lend"), ("💰 قیمت به دلار", "E:dollar")],
         [("🛒 بیشترین خرید", "tp:buy", GO), ("➕ بیشترین شارژ", "tp:fill", GO)], [("⭐ برترین‌ها", "tt", GO)],
         [("⏳ پرداخت‌های ناقص", "qu", GO)], [HOME]]
 
@@ -156,12 +181,22 @@ def coupons(c):
 
 
 def coupon_list(c, admin, origin):
-    rows = coupons(c)
+    rows, g = coupons(c), growth.load(c)
     return page("🎁 <b>مدیریت تخفیف‌ها</b>", box(f"🟢 فعال: <b>{sum(bool(x['on']) for x in rows)}</b> از {len(rows)}") if rows else box("هنوز کدی نساخته‌اید."),
                 "برای دیدن آمار و خاموش یا روشن کردن، کد را انتخاب کنید." if rows else ""), [
         [(f"{'🟢' if x['on'] else '⏸'} {x['id'][:24]} · {x['percent']}%", "cv:" + short(x["id"]))] for x in rows[:40]] + [
-        [("➕ افزودن کد تخفیف", "+f:coupon", BUY)], [("🎁 تخفیف هر دسته", "of")],
-        [("🛒 تخفیف اولین خرید", "E:first", GO), ("🎁 کمپین‌های تخفیف خودکار", "cm", GO)], [HOME]]
+        [("➕ افزودن کد تخفیف", "+f:coupon", BUY)], [("🎁 تخفیف هر دسته", "of"), ("🖥 تخفیف سرور", "ov")],
+        [("🛒 تخفیف اولین خرید", "E:first", GO), ("🎁 کمپین‌های تخفیف خودکار", "cm", GO)]] + [
+        [onoff(getattr(g, k), f"ca:{k}:{g.version}"), (title, f"ca:{k}:{g.version}")] for k, title in CODES.items()] + [[HOME]]
+
+
+CODES = {"agent_codes": "💼 کد تخفیف برای همکاران", "code_list": "👥 لیست کدها برای مشتری"}
+
+
+def codes_turn(c, admin, origin, what, seen):
+    check(what in CODES)
+    growth.store(c, admin, seen, **{what: not getattr(growth.load(c), what)})
+    return coupon_list(c, admin, origin)
 
 
 def coupon(c, admin, origin, ref):
@@ -198,24 +233,59 @@ def credit_all(c, admin, origin, value, nonce):
 SIZES = {"d": ("📅", "روز", (1, 3, 7, 30)), "g": ("📊", "گیگابایت", (1, 5, 10, 20))}
 
 
+WHOM = {"on": "فقط کاربران فعال", "all": "همهٔ کاربران"}
+
+
+def gift_node(c, ref):
+    """The server behind the short name on the button; "-" is all of them."""
+    import nodebot
+
+    return None if ref == "-" else nodebot.node_of(c, ref)
+
+
+def gift_box(c, node, who=""):
+    return box(f"🖥 سرور: <b>{esc(node['name'] or node['title']) if node else 'همهٔ سرورها'}</b>", f"👥 برای: <b>{WHOM[who]}</b>" if who else "")
+
+
 def service_gift(c, admin, origin):
-    return page("🎁 <b>هدیه به همهٔ سرویس‌های فعال</b>", "چه مقدار هدیه بدهیم؟",
+    import nodebot
+
+    known = nodebot.node_keys(c, "gh")
+    return page("🎁 <b>هدیهٔ حجم و زمان</b>", "به سرویس‌های کدام سرور هدیه می‌دهید؟",
+                "" if known else hint("هنوز سروری از پنل خوانده نشده است؛ از «مدیریت سرورها» آن‌ها را بخوانید.")), [
+        [("🖥 همهٔ سرورها", "gh:-", GO)]] + known + [[HOME]]
+
+
+def gift_who(c, admin, origin, ref):
+    node = gift_node(c, ref)
+    return page("🎁 <b>هدیهٔ حجم و زمان</b>", gift_box(c, node), "به چه کسانی؟",
+                hint("«همه» یعنی سرویس تمام‌شده هم با این هدیه دوباره وصل می‌شود. سرویسی که خودتان خاموش کرده‌اید خاموش می‌ماند و اکانت تستِ تمام‌شده برنمی‌گردد.")), [
+        [(f"👥 {title}", f"gj:{ref}:{who}", GO)] for who, title in WHOM.items()] + [[("🔙 بازگشت", "gf")]]
+
+
+def gift_size(c, admin, origin, ref, who):
+    node = gift_node(c, ref)
+    check(who in WHOM)
+    return page("🎁 <b>هدیهٔ حجم و زمان</b>", gift_box(c, node, who), "چه مقدار هدیه بدهیم؟",
                 hint("روی پنل هم اعمال می‌شود. سرویسی که سقف زمان یا حجم ندارد، تغییر نمی‌کند.")), [
-        [(f"{mark} {n} {unit}", f"gq:{k}{n}", GO) for n in sizes[i:i + 2]] for k, (mark, unit, sizes) in SIZES.items() for i in (0, 2)] + [
-        [HOME]]
+        [(f"{mark} {n} {unit}", f"gq:{k}{n}:{ref}:{who}", GO) for n in sizes[i:i + 2]] for k, (mark, unit, sizes) in SIZES.items() for i in (0, 2)] + [
+        [("✏️ مقدار دلخواه", ("+f:present:" if who == "on" else "+f:revive:") + ("0" * 8 if ref == "-" else ref), GO)], [("🔙 بازگشت", "gh:" + ref)]]
 
 
-def gift_ask(c, admin, origin, what):
+def gift_ask(c, admin, origin, what, ref, who):
     import compensate
 
-    check(what[:1] in SIZES and what[1:].isdecimal() and int(what[1:]) in SIZES[what[0]][2])
-    label = f"{what[1:]} {SIZES[what[0]][1]}"
-    found = compensate.prepare(c, admin, compensate.Adjustment(
-        **{"days" if what[0] == "d" else "gb": int(what[1:])}, reason=f"{label} هدیه به سرویس شما اضافه شد."))
-    check(found["count"], "سرویس فعالی نیست.")
-    return page("🎁 <b>هدیه به سرویس‌ها</b>", box(f"➕ هدیه: <b>{label}</b>", f"📦 سرویس فعال: <b>{found['count']}</b>"), "اضافه شود؟",
+    node, found = gift_node(c, ref), re.fullmatch(r"(?:d(\d{1,3}))?(?:g(\d{1,5}))?", what)
+    check(who in WHOM and found and what)
+    days, gb = int(found[1] or 0), int(found[2] or 0)
+    check(days + gb and days <= 365 and gb <= 10_000, "تا 365 روز و 10000 گیگابایت می‌توانید هدیه بدهید.")
+    label = " و ".join(f"{n} {unit}" for n, unit in ((days, "روز"), (gb, "گیگابایت")) if n)
+    given = compensate.prepare(c, admin, compensate.Adjustment(days=days, gb=gb, reason=f"{label} هدیه به سرویس شما اضافه شد."),
+                               node and (node["panel"], node["tunnel"]), who == "all")
+    check(given["count"], "سرویسی با این شرط‌ها نیست.")
+    return page("🎁 <b>هدیه به سرویس‌ها</b>", gift_box(c, node, who), box(f"➕ هدیه: <b>{label}</b>", f"📦 سرویس: <b>{given['count']}</b>"), "اضافه شود؟",
                 hint("این تأیید 5 دقیقه اعتبار دارد.")), [
-        [("✅ بله، هدیه بده", "gd:" + found["id"], BUY)], [("❌ انصراف", "gf", STOP)]]
+        [("✅ بله، هدیه بده", "gd:" + given["id"], BUY)], [("❌ انصراف", f"gj:{ref}:{who}", STOP)]]
 
 
 def gift_done(c, admin, origin, id):
@@ -324,7 +394,7 @@ def texts(c, admin, origin):
         [("🔳 لوگوی وسط QR", "+f:logo"), ("📸 پس‌زمینهٔ QR", "+f:qrback")],
         [("📸 لوگوی سایت", "+f:weblogo"), ("📥 تنظیمات دستگاه‌ها", "ns")],
         [("🎁 اکانت خودکار کانال", "E:drip"), ("⌛ پایان اکانت", "E:rescue")],
-        [("💾 پشتیبان‌گیری", "b")], [HOME]]
+        [("🕓 زمان‌بندی کارهای خودکار", "cr")], [("💾 پشتیبان‌گیری", "b")], [HOME]]
 
 
 # ---- where every button of the customers' front page stands
@@ -461,10 +531,23 @@ def labels_reset(c, admin, origin):
 
 def links(c, admin, origin):
     g = growth.load(c)
-    return page("🔗 <b>دکمه‌های اضافه</b>", "برای مشتری در منوی اصلی می‌آیند.",
-                box(*(f"▫️ {esc(x['title'])}: {'یک لینک باز می‌کند' if x['kind'] == 'url' else 'یک متن نشان می‌دهد'}" for x in g.links)), hint("برای حذف، روی دکمه بزنید.") if g.links else ""), [
-        [("🗑 " + salesbot.EMOJI.sub("", x["title"]).strip(), "lq:" + short(x["id"]), STOP)] for x in g.links] + (
+    return page("🔗 <b>مدیریت دکمه‌ها</b>", "این دکمه‌ها برای مشتری در منوی اصلی می‌آیند.",
+                box(*(f"▫️ {esc(x['title'])}: {'یک لینک باز می‌کند' if x['kind'] == 'url' else 'یک متن نشان می‌دهد'}" for x in g.links)),
+                hint("روی نام هر دکمه بزنید تا پاسخش را ببینید و ویرایش کنید.") if g.links else ""), [
+        [("🗑 حذف", "lq:" + short(x["id"]), STOP), (x["title"], "lj:" + short(x["id"]), GO)] for x in g.links] + (
         [[("➕ دکمهٔ تازه", "+f:link", BUY)]] if len(g.links) < 10 else []) + [[HOME]]
+
+
+def link_page(c, admin, origin, ref):
+    x = pick(growth.load(c).links, ref)
+    return page(f"<b>{esc(x['title'])}</b>", box(esc(x["value"][:1500]), head="لینکی که باز می‌کند" if x["kind"] == "url" else "پاسخی که نشان می‌دهد")), [
+        [("✏️ ویرایش پاسخ", "+f:linkbody:" + ref, GO), ("✏️ نام دکمه", "+f:linkname:" + ref)],
+        [("🗑 حذف دکمه", "lq:" + ref, STOP)], [("🔙 دکمه‌ها", "lk")]]
+
+
+def link_set(c, admin, ref, **fields):
+    x, g = pick(growth.load(c).links, ref), growth.load(c)
+    save(c, admin, links=[{**y, **fields} if y["id"] == x["id"] else y for y in g.links])
 
 
 def link_ask(c, admin, origin, ref):
@@ -548,6 +631,10 @@ ASK = {
     "welcome": ("👋 <b>متن خوش‌آمد</b>\n\nمتن را بنویسید (تا 600 حرف). هرجا {name} بگذارید، نام مشتری می‌آید.\n\n<i>برای برگشت به متن اول، فقط - بنویسید.</i>", "متن خوش‌آمد"),
     "terms": ("📋 <b>متن قوانین</b>\n\nقوانین فروشگاه را بنویسید (تا 2000 حرف).\n\n<i>برای حذف، فقط - بنویسید.</i>", "متن قوانین"),
     "label": ("✏️ <b>تغییر نام دکمه</b>\n\nنام تازه را بنویسید (تا 40 حرف).\n\n<i>برای برگشت به نام اول، فقط - بنویسید.</i>", "نام دکمه"),
+    "linkname": ("✏️ <b>نام دکمه</b>\n\nنام تازه را بنویسید (تا 40 حرف).", "نام دکمه"),
+    "linkbody": ("✏️ <b>پاسخ دکمه</b>\n\nمتنی را بنویسید که با زدن دکمه نشان داده شود، یا یک لینک کامل با https.", "متن یا لینک"),
+    "present": ("🎁 <b>هدیه به سرویس‌های فعال</b>\n\nروز و گیگابایت را با فاصله بنویسید؛ مثلاً <b>5 10</b> یعنی 5 روز و 10 گیگابایت.\n\n<i>هرکدام را نمی‌خواهید، 0 بگذارید.</i>", "روز و گیگابایت"),
+    "revive": ("🎁 <b>هدیه به همهٔ سرویس‌ها</b>\n\nروز و گیگابایت را با فاصله بنویسید؛ مثلاً <b>5 10</b> یعنی 5 روز و 10 گیگابایت.\n\n<i>هرکدام را نمی‌خواهید، 0 بگذارید.</i>", "روز و گیگابایت"),
     "link": ("🔗 <b>دکمهٔ تازه</b>\n\nخط اول نام دکمه را بنویسید و از خط دوم لینک یا متنی را که باز می‌کند.", "نام دکمه، بعد لینک یا متن"),
 }
 
@@ -564,6 +651,11 @@ def about(c, kind, ref):
         k = label_of(ref)
         check(k)
         return f"<b>{esc(salesbot.titled(growth.load(c), k))}</b>"
+    if kind in ("linkname", "linkbody"):
+        return f"<b>{esc(pick(growth.load(c).links, ref)['title'])}</b>"
+    if kind in ("present", "revive"):
+        node = gift_node(c, "-" if ref == "0" * 8 else ref)
+        return f"🖥 <b>{esc(node['name'] or node['title']) if node else 'همهٔ سرورها'}</b>"
     return ""
 
 
@@ -613,6 +705,18 @@ def answered(c, admin, origin, kind, ref, text):
             [("✅ بله، هدیه بده", f"gc:{value}:{secrets.token_hex(4)}", BUY)], [("❌ انصراف", "h", STOP)]]
     if kind == "coupon":
         return coupon(c, admin, origin, short(club.coupon(c, admin, text)))
+    if kind in ("present", "revive"):
+        typed = re.fullmatch(r"\s*(\d{1,3})\s+(\d{1,5})\s*", text.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789")))
+        check(typed, "دو عدد با فاصله بنویسید: روز و گیگابایت؛ مثلاً 5 10")
+        days, gb = int(typed[1]), int(typed[2])
+        check(days + gb, "دست‌کم یکی باید بیشتر از صفر باشد.")
+        return gift_ask(c, admin, origin, (f"d{days}" if days else "") + (f"g{gb}" if gb else ""), "-" if ref == "0" * 8 else ref, "on" if kind == "present" else "all")
+    if kind in ("linkname", "linkbody"):
+        old = pick(growth.load(c).links, ref)
+        title, value = club.link_of(f"{text}\n{old['value']}") if kind == "linkname" else (old["title"], text.strip())
+        check(value == old["value"] or kind == "linkbody", "نام دکمه باید یک خط باشد.")
+        link_set(c, admin, ref, title=title if salesbot.EMOJI.match(title) else "🔗 " + title, value=value, kind="url" if club.is_url(value) else "text")
+        return link_page(c, admin, origin, ref)
     clear = text == "-"
     if kind in ("welcome", "terms"):
         check(clear or len(text) <= (600 if kind == "welcome" else 2000), "متن بلندتر از حد مجاز است.")
@@ -632,10 +736,10 @@ def answered(c, admin, origin, kind, ref, text):
     return links(c, admin, origin)
 
 
-ROUTES = {"tl": (tickets, 0), "tv": (ticket, 1), "tq": (ticket_close, 1), "hp": (helpers, 0), "ht": (helper, 1), "hc": (helper_turn, 3), "hq": (helper_ask, 1), "hx": (helper_drop, 1),
+ROUTES = {"tl": (tickets, 0), "tw": (ticket_list, 2), "ca": (codes_turn, 2), "gh": (gift_who, 1), "gj": (gift_size, 2), "lj": (link_page, 1), "tv": (ticket, 1), "tq": (ticket_close, 1), "hp": (helpers, 0), "ht": (helper, 1), "hc": (helper_turn, 3), "hq": (helper_ask, 1), "hx": (helper_drop, 1),
           "rc": (reports, 0), "rx": (reports_off, 0), "rd": (reports_daily, 0), "fi": (finance, 0), "tt": (top_lists, 0), "ly": (layout, 0), "la": (layout, 1), "lm": (layout_move, 3), "lr": (layout_reset, 0),
           "po": (order_page, 2), "pm": (order_move, 3), "cp": (coupon_list, 0), "cv": (coupon, 1),
-          "cs": (coupon_switch, 2), "gc": (credit_all, 2), "gf": (service_gift, 0), "gq": (gift_ask, 1), "gd": (gift_done, 1),
+          "cs": (coupon_switch, 2), "gc": (credit_all, 2), "gf": (service_gift, 0), "gq": (gift_ask, 3), "gd": (gift_done, 1),
           "ta": (trial_all, 0), "ty": (trial_free, 1), "to": (trial_one, 1), "ga": (agent, 1), "gs": (agent_set, 2), "tp": (tops, 1),
           "qu": (unpaid, 0), "tx": (texts, 0), "lb": (labels, 0), "lz": (labels_reset, 0), "lk": (links, 0), "lq": (link_ask, 1),
           "lx": (link_drop, 1), "pl": (prices, 0)}

@@ -15,9 +15,15 @@ DAY = 86400
 
 # ---- a discount for a whole section, until a date
 
-def offer(g, plan):
-    """The best percent the owner has put on this plan's section for now, and until when."""
-    live = [x for x in g.offers if x.until > now() and x.type in ("", plan.get("type_id") or "-")]
+def offer(c, g, plan):
+    """The best percent the owner has put on this plan's section or server for now, and until when."""
+    live = [x for x in g.offers if x.until > now()]
+    if any(x.node for x in live):
+        import nodes
+
+        here = nodes.under(c).get(g.custom_plan if plan["id"] == "~custom" else plan["id"], ())
+        live = [x for x in live if not x.node or x.node in here]
+    live = [x for x in live if x.node or x.type in ("", plan.get("type_id") or "-")]
     best = max(live, key=lambda x: x.percent, default=None)
     return (best.percent, best.until) if best else (0, 0)
 
@@ -61,6 +67,7 @@ def rest(c, uid, plan, service, code, price, method, destination, idem):
     """The id of a top-up for what is missing. The money is the member's own from the moment it is
     paid, so whatever may happen to the plan meanwhile, none of it is lost."""
     check(growth.load(c).mix, "پرداخت ترکیبی فعلاً فعال نیست.")
+    shop.alone(c, plan, service)
     missing = price - c.execute("SELECT balance FROM member WHERE id=?", (uid,)).fetchone()[0]
     check(missing > 0, "موجودی کیف پول برای این خرید کافی است.")
     return shop.topup(c, uid, max(missing, shop.LEAST), method, destination, idem, then=dict(
@@ -78,7 +85,7 @@ def finish(c, r, then):
         percent, _, code = selling.best(c, r["uid"], plan, then["service"], code)
         check(plan.get("price", 0) - growth.off(plan.get("price", 0), percent) <= then["price"], "قیمت این پلن در این فاصله تغییر کرده است.")
         shop.place(c, r["uid"], shop.Quote(plan=plan["id"], service=then["service"], method="wallet", coupon=code,
-                                            rules=then["rules"], idem="rest/" + r["id"]))
+                                            rules=then["rules"], idem="rest/" + r["id"]), promised=True)
     except HTTPException as error:
         c.execute("ROLLBACK TO SAVEPOINT rest")
         notify(c, r["uid"], f"⚠️ خرید انجام نشد\n\n💎 پلن: {then['title']}\n📋 علت: {error.detail}\n\nپول شما در کیف پول است؛ از «خرید سرویس» دوباره انتخاب کنید.")
@@ -206,13 +213,18 @@ def hand(config, d):
     with conn() as c:
         g = growth.load(c)
         s = c.execute("SELECT * FROM service WHERE id=? AND uid=? AND archived=0 AND kind='config'", (d["hand"], d["uid"])).fetchone()
-        value = s and next((x.strip() for x in shop.credential(s).split("\n") if x.strip()), "")
-    if not (g.hand and value):
+        links = [x.strip() for x in shop.credential(s).split("\n") if x.strip()] if s else []
+    if not (g.hand and links):
         return
+    value, shown = links[0], []
+    for x in links if g.hand_all else links[:1]:
+        if sum(map(len, shown)) + len(x) < 3000:  # What does not fit is on the page of the service.
+            shown.append(x)
     ref, name = salesbot.short(s["id"]), salesbot.esc(s["label"] or s["title"])
-    screen = (salesbot.page(f"🔗 <b>{name}</b>", salesbot.box(f"<code>{salesbot.esc(value)}</code>"), "👇 لینک را لمس کنید تا کپی شود، بعد در برنامهٔ اتصالتان اضافه کنید."), [
+    screen = (salesbot.page(f"🔗 <b>{name}</b>", salesbot.box("\n\n".join(f"<code>{salesbot.esc(x)}</code>" for x in shown or links[:1])), "👇 لینک را لمس کنید تا کپی شود، بعد در برنامهٔ اتصالتان اضافه کنید."), [
         *([[("📋 کپی لینک", "copy:" + value, salesbot.GO)]] if len(value) <= 256 else []), [("📚 آموزش‌ها", "+z", salesbot.GO), ("📦 سرویس", "+v:" + ref)]])
-    bots.deliver(config, d["peer"], salesbot.for_owner(screen) if d["peer"] == config["owner_id"] else screen)
+    if g.hand_link:
+        bots.deliver(config, d["peer"], salesbot.for_owner(screen) if d["peer"] == config["owner_id"] else screen)
     if g.hand_qr:
         bots.photo(config, d["peer"], salesbot.picture(config, value, g.logo, g.qrback), f"📸 {s['label'] or s['title']}", "qr.png", "⚠️ QR فرستاده نشد؛ از صفحهٔ سرویس بگیرید.")
 

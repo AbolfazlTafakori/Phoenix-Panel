@@ -248,12 +248,12 @@ class Club(Shop):
         self.buy(self.ann)
         ends, capacity = self.c.execute("SELECT ends,capacity FROM service").fetchone().values()
         for what in ("d7", "g10"):
-            yes = self.actions(self.desk("gq:" + what))[0]
+            yes = self.actions(self.desk(f"gq:{what}:-:on"))[0]
             self.desk(yes)
             self.desk(yes)
         after = self.c.execute("SELECT ends,capacity FROM service").fetchone()
         self.assertEqual((after["ends"] - ends, after["capacity"] - capacity), (7 * DAY, 10 * 10**9))
-        self.assertIn("⚠️", self.desk("gq:d9")[0])
+        self.assertIn("⚠️", self.desk("gq:d999:-:on")[0])
 
     def test_trial_again(self):
         self.on(trial=True, trial_plan="small")
@@ -375,6 +375,7 @@ class Walk(Shop):
         erin, fred = self.member("erin"), self.member("fred")
         c.execute("UPDATE member SET asked=? WHERE id=?", (shop.now(), erin))
         c.execute("UPDATE member SET asked=? WHERE id=?", (-shop.now(), fred))
+        c.execute("UPDATE member SET asked=? WHERE id=?", (-shop.now(), self.member("gina")))
         c.execute("INSERT INTO provider_service VALUES(?,'wui:p1','7')", (first,))
         shop.notify(c, self.ann, "خبر همگانی", cast="0badcafe")
         shop.granted(c, self.admin, shop.Grant(uid=carl, plan="p", idem="telegram/0badcafe/mint/0"), quiet=True)
@@ -452,7 +453,7 @@ class Walk(Shop):
         """Press every button reachable from the front page, each on the state it was shown in."""
         # What is there from the start is tried one by one. A one-time number or a version
         # differs from one press to the next, though the button is the same.
-        known = {short(r[0]) for t in ("member", "service", "sale", "ticket", "resource", "node", "wui_panel") for r in self.c.execute("SELECT id FROM " + t)} | {short(k) for k in (*gateways.KINDS, *care.DEVICES)}
+        known = {short(r[0]) for t in ("member", "service", "sale", "ticket", "resource", "node", "wui_panel") for r in self.c.execute("SELECT id FROM " + t)} | {short(k) for k in (*gateways.KINDS, *care.DEVICES, "x1")}
         shape = lambda a: re.sub(r"^((?:F|FT|T|L|Q|O|cs|y|lm|wm|wt|wu|wy|hc|pt|py|tn|nm|ky|pa|pf|kx|ym):.*):\d+$", r"\1", re.sub(r"[0-9a-f]{32}|[0-9a-f]{6,16}(?=:|$)", lambda m: m[0] if m[0] in known else "#", a.lstrip("+")))
         queue, done, emoji, refused = [("h",)], {"h"}, {"text": set(), "button": set()}, {}
         kinds = {}
@@ -525,7 +526,7 @@ class Walk(Shop):
         typed = {"credit": ["50000", "-1000"], "say": ["سلام"], "reject": ["خوانا نیست"], "deliver": ["vless://given"], "price": ["120000"], "grow": ["10"],
                  "channel": ["@mychannel"], "all": ["خبر"], "panel": ["خبر"], "config": ["خبر"], "reply": ["پاسخ"], "helper": ["44444 رضا"],
                  "report": ["@reports"], "gift": ["5000"], "coupon": ["NEW 10 5"], "welcome": ["سلام"], "terms": ["قانون"], "label": ["خرید تازه", "-"],
-                 "link": ["ما\nhttps://t.me/y"], "find": ["annie"], "agent": ["خبر"], "post": [], "subject": ["🔥 تازه"], "room": ["-1001234567", "-"],
+                 "link": ["ما\nhttps://t.me/y"], "linkname": ["نو", "یک\nدو"], "linkbody": ["متن تازه", "https://t.me/z"], "present": ["5 10", "0 0", "x"], "revive": ["5 0", "x"], "many": ["7", "90"], "coin": ["0x" + "ab" * 20, "x"], "wdest": ["6037991234567893", "x y"], "device": ["تلویزیون"], "dripch": ["@freebies", "-"], "find": ["annie"], "agent": ["خبر"], "post": [], "subject": ["🔥 تازه"], "room": ["-1001234567", "-"],
                  "word": ["🔥 متن من\n\nسلام", "-"], "ungift": ["1000"], "each": ["2"], "pname": ["نام"], "psize": ["30 50", "30 -", "x"], "pbody": ["خوب"], "pafter": ["ممنون"], "pcap": ["5"],
                  "pcopy": ["تازه\n200000\n30 50"], "kname": ["نام"], "kbody": ["توضیح"], "kfeat": ["یک\nدو"], "knew": ["دستهٔ نو"], "card": ["6037991234567893\nملت", "123"],
                  "lesson": ["نصب\nقدم یک\nhttps://v.test/x"], "raffle": ["5000"], "daymax": ["3"], "gkey": ["abc-123", "a\nb"], "gcash": ["5 100000", "-", "x"], "gname": ["درگاه من", "-"], "line": ["500000"], "percents": ["1 20", "-", "9 9"], "offer": ["20 3", "x"],
@@ -539,9 +540,9 @@ class Walk(Shop):
         gone = lambda rows, fresh=3: ({(r["provider"], r["external_id"]): (0, None) for r in rows}, {})
         self.c.execute("UPDATE wui_panel SET token=? WHERE id='p1'", (shop.cipher().encrypt(b"wuo_a").decode(),))
         nodes.saw(self.c, "p1", [{"id": 1, "name": "de"}, {"id": 2, "name": "nl"}])
-        with patch("bots.client") as client, patch("live.pull", gone), patch("wui.client_for"), patch("wui.WUI.tunnels", return_value=[{"id": 1, "name": "de"}]):
+        with patch("bots.client") as client, patch("live.pull", gone), patch("chains.prices", return_value={"USDT": 100_000, "TRX": 30_000, "BNB": 9_000_000, "GRAM": 200_000}), patch("wui.client_for"), patch("wui.WUI.tunnels", return_value=[{"id": 1, "name": "de"}]):
             client.return_value.call.return_value = {"status": "administrator"}
-            names, asked = self.walk(step, typed, ("پلن در این دسته در حال فروش", "Webhook Secret هم لازم", "تا وقتی هستند، حذف", "سرویس‌های فعلی شما روی این پنل", "سه خط بنویسید", "دو خط بنویسید", "خط دوم لینک کامل", "به دلار بنویسید", "0 یعنی بدون سقف", "پذیرفته نیست", "کلید پشتیبان", "دستی تحویل دهید", "موجودی این کاربر کمتر", "هیچ همکاری در 30 روز", "شمارهٔ 16 رقمی", "یک عکس بفرستید", "اول روز و بعد گیگابایت", "شمارهٔ دسته یا درصد", "درصد و تعداد روز", "فایل متن‌های همین ربات", "کلید لازم است", "درصد 1 تا 50", "شش عدد لازم است", "هنوز باز است", "پایهٔ اکانت تست", "آمادهٔ فروش‌نرفته"))
+            names, asked = self.walk(step, typed, ("پلن در این دسته در حال فروش", "نام دکمه باید یک خط", "آدرس معتبر شبکهٔ", "شمارهٔ 16 رقمی کارت درست", "بدون فاصله بفرستید", "برای همین ارز ثبت شده", "بین 1 تا 50 اکانت", "باید بیشتر از صفر", "دو عدد با فاصله", "سرویسی با این شرط", "Webhook Secret هم لازم", "تا وقتی هستند، حذف", "سرویس‌های فعلی شما روی این پنل", "سه خط بنویسید", "دو خط بنویسید", "خط دوم لینک کامل", "به دلار بنویسید", "0 یعنی بدون سقف", "پذیرفته نیست", "کلید پشتیبان", "دستی تحویل دهید", "موجودی این کاربر کمتر", "هیچ همکاری در 30 روز", "شمارهٔ 16 رقمی", "یک عکس بفرستید", "اول روز و بعد گیگابایت", "شمارهٔ دسته یا درصد", "درصد و تعداد روز", "فایل متن‌های همین ربات", "کلید لازم است", "درصد 1 تا 50", "شش عدد لازم است", "هنوز باز است", "پایهٔ اکانت تست", "آمادهٔ فروش‌نرفته"))
         self.assertEqual({*adminbot.ROUTES, *deskbot.ROUTES, *officebot.ROUTES, *officebot.LATER, *storebot.ROUTES, *storebot.LATER, *bossbot.ROUTES, *bossbot.LATER, *gatebot.ROUTES, *waybot.ROUTES, *nodebot.ROUTES, *nodebot.LATER} - names, {"cc", "pc", "oy"})  # Under a picture, a post, or the panel's own answer.
         self.assertEqual(asked, set(typed))
 
@@ -848,7 +849,7 @@ class Office(Shop):
         self.desk(text="🔥 فوری", told="#subject")
         self.desk("tD:" + short("tech"))
         self.assertEqual([v[1] for v in club.topics(self.c).values()], ["پرداخت و سفارش", "سؤال دیگر", "فوری"])
-        self.assertIn("مشکل اتصال", self.desk("tl")[1][0][0][0])
+        self.assertIn("مشکل اتصال", self.desk("tw:all:0")[1][0][0][0])
         new = next(k for k, v in club.topics(self.c).items() if v[1] == "فوری")
         self.assertIn("فوری", self.tap(self.ann, "tn:" + new)[0])
         self.assertIn("⚠️", self.tap(self.ann, "tn:tech")[0])
@@ -857,13 +858,13 @@ class Office(Shop):
 
     def test_mint(self):
         with patch("club.shopper", return_value=self.bob):
-            sure = self.desk(f"mq:{short('p')}:5")
+            sure = self.desk(f"mq:{short('p')}:5:-")
             page = self.desk(sure[1][0][0][1])
             self.desk(sure[1][0][0][1])
         self.assertEqual(self.one("SELECT count(*) FROM sale WHERE uid=? AND idem LIKE '%/mint/%'", self.bob), 5)
         self.assertIn("0</b> از 5", page[0])
         self.assertEqual(self.notices(self.bob), "")
-        nonce = sure[1][0][0][1].rsplit(":", 1)[1]
+        nonce = sure[1][0][0][1].split(":")[3]
         self.assertIn("⚠️", self.desk("mf:" + nonce)[0])
         for r in list(club.minted(self.c, nonce)):
             shop.deliver(self.c, r, "vless://" + r["id"])
@@ -872,7 +873,7 @@ class Office(Shop):
         with patch("bots.document") as document:
             later[0]()
         self.assertEqual(document.call_args.args[3].decode().count("vless://"), 5)
-        self.assertIn("⚠️", self.desk(f"mq:{short('p')}:500")[0])
+        self.assertIn("⚠️", self.desk(f"mq:{short('p')}:500:-")[0])
 
     def test_rotate(self):
         self.pay(self.ann, 1_000_000)

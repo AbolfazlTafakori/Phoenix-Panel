@@ -14,6 +14,7 @@ import chains
 import club
 import growth
 import shop
+import words
 from salesbot import (ago, amount, box, BUY, catalog, esc, GO, hint, jalali, KINDS, onoff, oops, own, page as sheet, pick,
                       question, short, desk as site, size, state, status, STOP, term, volume)
 from shop import check, now, notify, settings
@@ -78,7 +79,7 @@ def menu(origin):
         [("🎁 مدیریت تخفیف‌ها", "cp", BUY), ("🔗 مدیریت دکمه‌ها", "lk")],
         [("⚙️ تنظیمات ربات", "tx", GO), ("💰 بخش مالی", "fi", BUY)],
         [("💬 تیکت‌ها", "tl", GO)],
-        [("💼 همکاری در فروش", "gl", GO), ("❌ رد همکار", "gn", STOP)],
+        [("💼 همکاری در فروش", "gl", GO), ("❌ رد همکار", "gz", STOP)],
         [("👤 همکاران مدیریت", "hp")],
         [("🎉 قرعه‌کشی همکاران", "+f:raffle")],
         [("🎛 چیدمان کلیدهای اصلی", "ly", GO)],
@@ -520,16 +521,16 @@ def options(c, admin, origin):
 
 
 def feature_rows(g, keys, page):
-    """State on the left, the feature on the right. Turning "nobuy" on writes to people at once,
-    so that one is only switched on its own page, where it says to how many."""
-    return [[onoff(getattr(g, k), f"FT:{k}:{page}:{g.version}" if k != "nobuy" or g.nobuy else "E:" + k),
+    """State on the left, the feature on the right. Turning "nobuy" or "away" on writes to people at once,
+    so those are only switched on their own page, where it says to how many."""
+    return [[onoff(getattr(g, k), f"FT:{k}:{page}:{g.version}" if k not in ("nobuy", "away") or getattr(g, k) else "E:" + k),
              (GROWTH[k][0], "E:" + k)] for k in keys]
 
 
 def feature_flip(c, admin, origin, key, page, seen):
     check(key in GROWTH and page in ("l", "cm", "lp"))
     on = getattr(growth.load(c), key)
-    check(key not in ("nobuy", "purge") or on, "این یکی را از صفحهٔ خودش روشن کنید.")
+    check(key not in ("nobuy", "away", "purge") or on, "این یکی را از صفحهٔ خودش روشن کنید.")
     growth.store(c, admin, seen, **{key: not on})
     return {"l": options, "cm": campaigns, "lp": more_options}[page](c, admin, origin)
 
@@ -539,12 +540,40 @@ def more_options(c, admin, origin):
         growth.load(c), MORE, "lp") + [[("🔙 بازگشت", "l")]]
 
 
-CAMPAIGNS = "nobuy", "unpaid", "after", "ended"
+CAMPAIGNS = "nobuy", "away", "unpaid", "after", "ended"
 
 
 def campaigns(c, admin, origin):
-    return sheet("🎁 <b>کمپین‌های تخفیف خودکار</b>", "برای تنظیم زمان و مقدار تخفیف هر کمپین، روی نامش بزنید."), feature_rows(
-        growth.load(c), CAMPAIGNS, "cm") + [[("🔙 مدیریت تخفیف‌ها", "cp")]]
+    return sheet("🎁 <b>کمپین‌های تخفیف خودکار</b>", "برای تنظیم زمان، تخفیف و متن هر کمپین، روی نامش بزنید.",
+                 box(*(f"{GROWTH[k][0]}: <b>{growth.told(c, k)}</b>" for k in CAMPAIGNS), head="📤 فرستاده‌شده تا امروز")), [
+        [state, (when(growth.load(c), k), to)] for k, (state, (_, to)) in zip(CAMPAIGNS, feature_rows(growth.load(c), CAMPAIGNS, "cm"))] + [
+        [("🔙 مدیریت تخفیف‌ها", "cp")]]
+
+
+def when(g, key):
+    """A campaign with the time it waits, if it does."""
+    field, _, unit = GROWTH[key][2][0]
+    return GROWTH[key][0] + ("" if unit == "%" else f" ({getattr(g, field)}{unit})")
+
+
+def firsts(c, admin, origin):
+    count, rows = growth.firsts(c, 20)
+    return sheet("📋 <b>خریدهای اول با تخفیف</b>", box(f"🛒 تعداد: <b>{count}</b>"), hint("20 خرید آخر آمده است.") if count > 20 else ""), [
+        order_button(c, r) for r in rows] + [[("🔙 بازگشت", "E:first")]]
+
+
+# What is a length, not a time to wait.
+LENGTHS = "drip_days", "rescue_days", "first_days"
+
+
+def times(c, admin, origin):
+    """Every waiting time of the bot on one page, whatever feature it belongs to."""
+    g = growth.load(c)
+    rows = [[(f"{getattr(g, f):,}{unit}", f"+f:grow:{short(f)}", GO), (f"{title} · {label}"[:60], "E:" + key)]
+            for key, (title, _, numbers, _) in GROWTH.items() if key not in CAMPAIGNS
+            for f, label, unit in numbers if unit in (" روز", " ساعت", " دقیقه") and f not in LENGTHS]
+    return sheet("🕓 <b>زمان‌بندی کارهای خودکار</b>", box("✏️ روی <b>زمان</b> بزنید تا عوضش کنید", "⚙️ روی <b>نام</b> بزنید تا بقیهٔ تنظیماتش باز شود"),
+                 hint("زمان هر کمپین در صفحهٔ خودش است.")), rows + [[("🎁 کمپین‌های تخفیف خودکار", "cm")], [("🔙 تنظیمات ربات", "tx")]]
 
 
 def switch(c, admin, origin, field, seen, sure=""):
@@ -600,18 +629,21 @@ GROWTH = {
     "trust": ("✅ تأیید خودکار رسید", "اگر رسید کارتِ مشتریِ سابقه‌دار را تا این مدت کسی بررسی نکرد، خودکار تأیید می‌شود؛ هر نفر روزی یک بار. ⚠️ واریز را بعداً خودتان ببینید.",
               [("trust_minutes", "بعد از چند دقیقه", " دقیقه"), ("trust_max", "حداکثر مبلغ", " تومان"), ("trust_hours", "فقط سفارش‌های تازه‌تر از", " ساعت")], []),
     "sweep": ("📦 جمع کردن تمام‌شده‌ها", "کانفیگی که این چند روز از پایانش گذشته، از فهرست مشتری برداشته می‌شود. روی پنل چیزی حذف نمی‌شود.", [("sweep_days", "چند روز بعد از پایان", " روز")], []),
-    "drip": ("🎁 اکانت رایگان در کانال", "هر چند ساعت یک اکانت تست ساخته و لینکش در کانال اول شما گذاشته می‌شود.", [("drip_hours", "هر چند ساعت", " ساعت")], []),
+    "drip": ("🎁 اکانت خودکار کانال", "هر چند ساعت یک اکانت ساخته و لینکش در کانال گذاشته می‌شود.",
+             [("drip_hours", "هر چند ساعت", " ساعت"), ("drip_gb", "حجم", " گیگ"), ("drip_days", "مدت", " روز")], []),
     "agents": ("💼 همکاری در فروش", "مشتری از ربات درخواست همکاری می‌دهد و شما درصد تخفیف همیشگی او را تعیین می‌کنید. خاموش کردن، فقط درخواست تازه را می‌بندد.",
                [("agent_percent", "تخفیفی که نوشته می‌شود", "%")], []),
     "join": ("📣 عضویت اجباری", "تا مشتری عضو کانال نشود، ربات جز پشتیبانی و رسید چیزی نشان نمی‌دهد. ربات فروش باید مدیر کانال باشد.", [], []),
     "nobuy": ("💤 کاربران بدون خرید", "به هر کسی که این چند روز بعد از ثبت‌نام خرید نکرده، یک بار پیام و تخفیف می‌دهد.",
-              [("nobuy_days", "چند روز بعد از عضویت", " روز"), ("nobuy_percent", "تخفیف", "%"), ("offer_hours", "مهلت تخفیف", " ساعت")], []),
+              [("nobuy_days", "چند روز بعد از عضویت", " روز"), ("nobuy_percent", "تخفیف", "%"), ("nobuy_valid", "مهلت تخفیف", " ساعت")], []),
+    "away": ("👋 مشتری قدیمی", "به مشتری سابقی که این چند روز خرید نکرده و دست‌کم یک هفته از پایان سرویسش گذشته، پیام و تخفیف می‌دهد؛ بعد از هر خرید فقط یک بار.",
+             [("away_days", "چند روز بعد از آخرین خرید", " روز"), ("away_percent", "تخفیف", "%"), ("away_valid", "مهلت تخفیف", " ساعت")], []),
     "unpaid": ("🧾 فاکتور پرداخت‌نشده", "به کسی که سفارشش را پرداخت نکرده یادآوری می‌کند؛ حداکثر هفته‌ای یک بار.",
-               [("unpaid_minutes", "چند دقیقه بعد", " دقیقه"), ("unpaid_percent", "تخفیف", "%"), ("offer_hours", "مهلت تخفیف", " ساعت")], []),
+               [("unpaid_minutes", "چند دقیقه بعد", " دقیقه"), ("unpaid_percent", "تخفیف", "%"), ("unpaid_valid", "مهلت تخفیف", " ساعت")], []),
     "after": ("⭐ پیگیری بعد از خرید", "چند روز بعد از خرید حال مشتری را می‌پرسد؛ حداکثر ماهی یک بار.",
-              [("after_days", "چند روز بعد", " روز"), ("after_percent", "تخفیف", "%"), ("offer_hours", "مهلت تخفیف", " ساعت")], []),
+              [("after_days", "چند روز بعد", " روز"), ("after_percent", "تخفیف", "%"), ("after_valid", "مهلت تخفیف", " ساعت")], []),
     "ended": ("⏳ پایان اکانت تست", "وقتی اکانت تست تمام شد و خریدی نبود، یک بار پیام و تخفیف می‌دهد.",
-              [("ended_percent", "تخفیف", "%"), ("offer_hours", "مهلت تخفیف", " ساعت")], []),
+              [("ended_percent", "تخفیف", "%"), ("ended_valid", "مهلت تخفیف", " ساعت")], []),
 }
 MORE = {
     "phone": ("👤 تأیید شمارهٔ تلفن", "پیش از هر کاری، مشتری باید شمارهٔ همان تلگرام را با دکمهٔ خود تلگرام بفرستد. هر شماره فقط برای یک حساب است.", [], [("phone_iran", "فقط شمارهٔ ایران")]),
@@ -641,13 +673,19 @@ MORE = {
     "rename": ("✏️ تغییر نام سرویس", "مشتری برای سرویس خودش نام دلخواه می‌گذارد.", [], []),
     "left": ("📦 نمایش موجودی پلن", "برای پلنی که ظرفیت فروش دارد، تعداد باقی‌مانده پیش از خرید نوشته می‌شود.", [], []),
     "discard": ("📦 حذف کانفیگ توسط مشتری", "مشتری کانفیگ فعال خودش را هم می‌تواند حذف کند. ⚠️ از روی پنل هم پاک می‌شود و پولی برنمی‌گردد.", [], []),
-    "hand": ("🔗 لینک همراه خبر آماده شدن", "به محض آماده شدن سرویس، لینک اتصال در پیام جدا فرستاده می‌شود و مشتری لازم نیست دنبالش بگردد.", [], [("hand_qr", "عکس QR هم فرستاده شود")]),
+    "hand": ("🔗 لینک همراه خبر آماده شدن", "به محض آماده شدن سرویس، لینک اتصال در پیام جدا فرستاده می‌شود و مشتری لازم نیست دنبالش بگردد.", [], [("hand_link", "لینک"), ("hand_all", "همهٔ لینک‌های سرویس"), ("hand_qr", "عکس QR")]),
+    "single": ("🛒 خرید تکی", "اگر خاموش باشد، کانفیگ پولی فقط چندتایی و از «خرید انبوه» ربات فروخته می‌شود؛ خرید از سایت هم بسته می‌شود. تمدید، تست و نمایندگی سر جایشان هستند.", [], []),
     "health": ("🖥 گزارش وضعیت سرورها", "هر چند ساعت، وضعیت همهٔ سرورهای پنل در یک پیام برایتان نوشته می‌شود.", [("health_hours", "هر چند ساعت", " ساعت")], []),
     "over": ("⌛ خبر پایان سرویس‌ها", "سرویس‌هایی که زمان یا حجمشان تمام می‌شود، در یک پیام برایتان نوشته می‌شوند.", [], []),
 }
 GROWTH.update(MORE)
 PANELS = {"referral", "first"}
-BASE = {"trial": ("trial_plan", "پلن تست"), "custom": ("custom_plan", "پلن پایه")}
+BASE = {"trial": ("trial_plan", "پلن تست"), "custom": ("custom_plan", "پلن پایه"), "drip": ("drip_plan", "پلن اکانت")}
+# The page a feature belongs to, when it is not only on the list of them all.
+BACK = {"stars": "gw", "trust": "gw", "card_buyers": "gw", "fill": "fi", "cashback": "fi", "lend": "fi", "dollar": "fi", "mix": "fi",
+        "first": "cp", "referral": "tx", "drip": "tx", "rescue": "tx", "join": "tx"}
+# The words each campaign sends; see words.py.
+SAYS = {"nobuy": "nobuy", "away": "away", "unpaid": "unpaid", "after": "after", "ended": "tested", "drip": "drip"}
 
 
 def feature(c, admin, origin, key):
@@ -687,10 +725,26 @@ def feature(c, admin, origin, key):
             rows.append([("➕ افزودن کانال", "+f:channel", GO)])
     if key == "purge" and not on:
         note = "⚠️ با روشن کردن، از همین حالا کانفیگ‌های قدیمی‌تر از این مدت پاک می‌شوند."
+    if key == "drip":
+        own = g.drip_channel or g.channel
+        lines.append(f"📣 کانال: <b>{esc(own) or 'ثبت نشده'}</b>")
+        rows.append([("📣 کانال جدا برای این کار", "+f:dripch")])
+        note = hint("صفر یعنی همان حجم و مدت خود پلن. حجم و مدت دلخواه فقط برای پلنی است که به پنل وصل باشد. اگر پلنی انتخاب نکنید، پلن تست ساخته می‌شود.")
+    if key in CAMPAIGNS:
+        lines.append(f"📤 فرستاده‌شده: <b>{growth.told(c, key)}</b>")
+    if key == "first":
+        used = growth.firsts(c, 0)[0]
+        lines.append(f"🛒 استفاده‌شده: <b>{used}</b> سفارش")
+        rows += [[("📋 لیست خریدهای اول با تخفیف", "fu", GO)]] if used else []
+    if key in SAYS:
+        rows.append([("✏️ متن پیام", "wv:" + SAYS[key])])
+    if key == "away" and not on:
+        note = f"⚠️ با روشن کردن، همین حالا برای <b>{len(growth.lapsed(c, g))}</b> مشتری فرستاده می‌شود."
     if key == "nobuy" and not on:
         note = f"⚠️ با روشن کردن، همین حالا برای <b>{len(growth.quiet(c, g))}</b> کاربر فرستاده می‌شود."
     rows.insert(0, [("⏸ خاموش کردن", f"F:{key}:{key}:{g.version}", STOP) if on else ("🟢 روشن کردن", f"F:{key}:{key}:{g.version}", BUY)])
-    return sheet(f"<b>{title}</b>", about, box(*lines, head="تنظیم فعلی"), note), rows + [[("🔙 بازگشت", "gw" if key == "stars" else "lp" if key in MORE else "l")]]
+    said = box(esc(words.written(c, SAYS[key])), head="متن پیام") if key in SAYS else ""
+    return sheet(f"<b>{title}</b>", about, box(*lines, head="تنظیم فعلی"), said, note), rows + [[("🔙 بازگشت", BACK.get(key) or ("cm" if key in CAMPAIGNS else "lp" if key in MORE else "l"))]]
 
 
 def feature_switch(c, admin, origin, key, field, seen):
@@ -828,8 +882,9 @@ ASK = {
     "reject": ("❌ <b>رد پرداخت</b>\n\nعلت را بنویسید؛ همین متن برای مشتری فرستاده می‌شود.", "علت"),
     "deliver": ("🔑 <b>تحویل سفارش</b>\n\nلینک یا مشخصات اتصال را بفرستید؛ همین برای مشتری ثبت می‌شود.", "لینک یا مشخصات"),
     "price": ("✏️ <b>تغییر قیمت</b>\n\nقیمت تازه را به تومان بنویسید.", "قیمت به تومان"),
-    "find": ("🔎 <b>جستجوی کانفیگ کاربر</b>\n\nنام، نام کاربری، شماره، شناسه یا لینک کانفیگ را بنویسید.", "نام، شماره یا لینک"),
+    "find": ("🔎 <b>جستجوی کانفیگ کاربر</b>\n\nنام کانفیگ، لینک کانفیگ، یا نام، نام کاربری، شماره و شناسهٔ مشتری را بنویسید.", "نام کانفیگ، لینک یا نام مشتری"),
     "grow": ("✏️ <b>مقدار تازه</b>\n\nفقط عدد بنویسید.", "عدد"),
+    "dripch": ("📣 <b>کانال اکانت خودکار</b>\n\nاول ربات فروش را مدیر کانال کنید، بعد آیدی کانال عمومی را بنویسید؛ مثلاً ‎@mychannel\n\n<i>برای برگشت به کانال اول فروشگاه، فقط - بنویسید.</i>", "@channel"),
     "channel": ("📣 <b>ثبت کانال فروشگاه</b>\n\nاول ربات فروش را مدیر کانال کنید، بعد آیدی کانال عمومی را بنویسید؛ مثلاً ‎@mychannel", "@channel"),
     **{k: (f"📣 <b>پیام همگانی</b>\n\nپیام برای <b>{label}</b> را بنویسید؛ یا عکس، ویدیو و فایل بفرستید، یا پیامی را فروارد کنید.\n\n<i>اگر چیزی غیر از متن می‌فرستید، آن را در پاسخ (Reply) به همین پیام بفرستید.</i>", "متن پیام") for k, (label, _) in CROWDS.items()},
 }
@@ -921,8 +976,13 @@ def answered(c, admin, origin, kind, ref, text):
         check(found)
         growth.store(c, admin, growth.load(c).version, **{found[1]: number(text)})
         return feature(c, admin, origin, found[0])
-    if kind == "channel":
+    if kind in ("channel", "dripch"):
         channel = "@" + re.sub(r"^(https?://)?(t\.me/)?@?", "", text).strip("/")
+    if kind == "dripch":
+        check(text == "-" or growth.watch(c, channel), "ربات فروش مدیر این کانال نیست یا کانال پیدا نشد.")
+        growth.store(c, admin, growth.load(c).version, drip_channel="" if text == "-" else channel)
+        return feature(c, admin, origin, "drip")
+    if kind == "channel":
         g = growth.load(c)
         places = [x for x in growth.channels(g) if x.lower() != channel.lower()] + [channel]
         check(len(places) <= 5, "حداکثر 5 کانال می‌توانید داشته باشید.")
@@ -942,7 +1002,7 @@ ROUTES = {"h": (home, 0), "r": (receipts, 0), "d": (deliveries, 0), "j": (joins,
           "s": (member_services, 1), "v": (service, 1), "V": (change_ask, 2), "e": (expiring, 0), "g": (report, 1),
           "p": (plans, 0), "w": (plans_off, 0), "P": (plan, 1), "T": (plan_toggle, 2), "y": (price, 3), "l": (options, 0), "L": (switch, 2),
           "Q": (switch_sure, 2), "a": (broadcast, 0), "cc": (cast_copy, 4), "cx": (cast_stop, 1), "up": (unpin_ask, 0), "uy": (unpin_all, 1), "b": (backup, 0), "N": (backup_now, 0),
-          "FT": (feature_flip, 3), "lp": (more_options, 0), "cm": (campaigns, 0), "E": (feature, 1), "F": (feature_switch, 3), "M": (base_plans, 1), "O": (base_choose, 3)}
+          "FT": (feature_flip, 3), "lp": (more_options, 0), "cm": (campaigns, 0), "cr": (times, 0), "fu": (firsts, 0), "E": (feature, 1), "F": (feature_switch, 3), "M": (base_plans, 1), "O": (base_choose, 3)}
 COMMANDS = {"/admin": "h", "/receipts": "r", "/members": "u:0", "/orders": "o:0", "/report": "g:7",
             "/plans": "p", "/settings": "tx", "/tickets": "tl"}
 
@@ -1018,12 +1078,29 @@ def act(c, admin, event, origin, later, to=None):
     return find(c, admin, origin, text)
 
 
+def by_name(c, admin, origin, text):
+    """The services of this name; None when the words are rather about a customer or an order."""
+    if re.fullmatch(r"#?[0-9a-f]{8}", text):
+        return None
+    rows = club.named(c, text)
+    query, values = management.find_people(text)
+    people = list(c.execute(query + " ORDER BY registered DESC,id LIMIT 10", values)) if rows else []
+    if not rows or len(people) == 1 and all(s["uid"] == people[0]["id"] for s in rows):
+        return None
+    if len(rows) == 1 and not people:
+        return service(c, admin, origin, short(rows[0]["id"]))
+    return sheet("🔎 <b>نتیجهٔ جستجو</b>", box(f"📋 عبارت: <b>{esc(text[:60])}</b>", f"📦 سرویس: <b>{len(rows)}</b>", f"👤 کاربر: <b>{len(people)}</b>" if people else ""),
+                 hint("فقط 20 سرویس اول آمده است؛ نام را کامل‌تر بنویسید.") if len(rows) == 20 else ""), [
+        [(f"📦 {(s['label'] or s['title'])[:26]} · {name_of(c, s['uid'])}", "v:" + short(s["id"]), GO)] for s in rows] + [
+        member_button(m) for m in people] + [[("🔎 جستجوی دوباره", "+f:find", GO)], [HOME]]
+
+
 def find(c, admin, origin, text):
     if "://" in text:
         s = club.find_link(c, text)
         check(s, "این لینک در سرویس‌ها پیدا نشد.")
         return service(c, admin, origin, short(s["id"]))
-    return search(c, admin, origin, text[:80])
+    return by_name(c, admin, origin, text[:80]) or search(c, admin, origin, text[:80])
 
 
 def owner(c, admin, event, origin, later, to=None):

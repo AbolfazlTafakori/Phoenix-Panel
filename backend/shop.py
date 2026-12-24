@@ -487,9 +487,21 @@ def coupon_refused(c, uid, code):
     """Why this member may not use this code, or ""."""
     if code.get("agents") and not c.execute("SELECT agent FROM member WHERE id=?", (uid,)).fetchone()[0]:
         return "این کد فقط برای همکاران فروش است."
+    import growth
+
+    if not growth.load(c).agent_codes and c.execute("SELECT agent FROM member WHERE id=?", (uid,)).fetchone()[0]:
+        return "کد تخفیف برای همکاران فروش بسته است؛ تخفیف همکاری شما خودش حساب می‌شود."
     mine = c.execute("SELECT count(*) FROM sale WHERE uid=? AND coupon=? AND state IN ('quoted','pending_review','approved','revoked')",
                      (uid, code["id"])).fetchone()[0]
     return "شما قبلاً از این کد استفاده کرده‌اید." if code.get("each") and mine >= code["each"] else ""
+
+
+def alone(c, plan, service=None):
+    """One new config by itself, which the owner may have closed in favour of several at once."""
+    import growth
+
+    check(service or plan["category"] != "config" or not plan.get("price") or growth.load(c).single,
+          "این پلن فعلاً فقط به صورت خرید انبوه و در ربات فروخته می‌شود.")
 
 
 def adjust(c, admin, d):
@@ -732,9 +744,10 @@ def topup(c, uid, amount, method, destination, idem, then=None):
     return id
 
 
-def place(c, uid, d, plan=None, deal=None, quiet=False):
+def place(c, uid, d, plan=None, deal=None, quiet=False, promised=False):
     """One order, for the site and the sales bot alike. From our own code only: a `plan`
-    already prepared, and a `deal` (percent, tag) in place of the member's own."""
+    already prepared, and a `deal` (percent, tag) in place of the member's own;
+    `promised` is for what was agreed on, and paid for, before."""
     fingerprint = hashlib.sha256(d.model_dump_json().encode()).hexdigest()
     expire(c)
     previous = c.execute(
@@ -756,6 +769,8 @@ def place(c, uid, d, plan=None, deal=None, quiet=False):
         plan = resource(c, "plan", d.plan)
         why = plan_refused(c, uid, plan)
         check(not why, why)
+        if not deal and not promised:
+            alone(c, plan, d.service)
         prepare_plan(c, uid, plan, d.service)
     check(d.rules == plan["rules"])
     discount = 0
@@ -837,7 +852,8 @@ def grant(d: Grant, request: Request):
         return granted(c, actor(c, request, True, True), d)
 
 
-def granted(c, admin, d, quiet=False):
+def granted(c, admin, d, quiet=False, node=None):
+    """`node` is a (panel, server) of the owner's choice, in place of the plan's own servers."""
     previous = c.execute(
         "SELECT * FROM sale WHERE uid=? AND idem=?", (d.uid, d.idem)
     ).fetchone()
@@ -852,6 +868,9 @@ def granted(c, admin, d, quiet=False):
     )
     plan = resource(c, "plan", d.plan)
     prepare_plan(c, d.uid, plan, d.service, manual=True)
+    if node:
+        check(plan.get("wui_panel") == node[0], "این پلن روی پنل این سرور ساخته نمی‌شود.")
+        plan.update(wui_tunnel=node[1], wui_tunnels=[node[1]])
     snap = {"plan": plan, "discount": 0, "base": 0, "granted_by": admin}
     id = key()
     row = c.execute(

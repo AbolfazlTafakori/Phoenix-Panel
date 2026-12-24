@@ -399,7 +399,7 @@ def arranged(g):
 def offered(c, g):
     """The buttons of features that may be off, and whether each is on."""
     return {"T": g.trial, "I": g.referral, "wh": g.wheel, "ag": g.agents, "ru": bool(g.terms),
-            "dc": any(x.get("public") for x in selling.codes(c))}
+            "dc": g.code_list and any(x.get("public") for x in selling.codes(c))}
 
 
 MENU_ACTIONS = {"ck": "lo"}
@@ -567,8 +567,10 @@ def section(c, uid, origin, ref):
 
     import perks
 
-    percent, until = perks.offer(growth.load(c), plans[0])
-    return page(f"{colour(d)} <b>{esc(title)}</b>", f"🎁 <b>{percent}% تخفیف</b> روی همهٔ این پلن‌ها، تا {jalali(until)}" if percent else "", esc(d.get("body", "").strip()[:500]) if not facts else "",
+    found = [perks.offer(c, growth.load(c), p) for p in plans]
+    percent, until = max(found)
+    here = "همهٔ این پلن‌ها" if len(set(found)) == 1 else "بعضی از این پلن‌ها"
+    return page(f"{colour(d)} <b>{esc(title)}</b>", f"🎁 <b>{percent}% تخفیف</b> روی {here}، تا {jalali(until)}" if percent else "", esc(d.get("body", "").strip()[:500]) if not facts else "",
                 box(*("✅ " + esc(x[:100]) for x in facts), *shared, head="با این سرویس چه می‌گیرید؟" if facts else "در همهٔ این پلن‌ها") if facts or any(shared) else "",
                 box(more) if more else "", hint("پلنتان را بزنید؛ تا خودتان تأیید نکنید، پولی پرداخت نمی‌شود.")), [
         [(label(p), f"p:{short(p['id'])}:-", BUY if not best or p is best[0] else GO)] for p in plans
@@ -687,7 +689,7 @@ def plan_page(c, uid, origin, ref, service="-", cref=""):
     # The code travels with what was seen, eight letters after its six.
     tail = f"{fingerprint(p, percent)}{short(code) if code else ''}:{secrets.token_hex(4)}"
     rows = []
-    if not price:
+    if not price and (s or p["category"] != "config" or not p.get("price") or g.single):
         rows.append([("✅ فعال‌سازی رایگان", f"y:{key}:w:-:{tail}", BUY)])
         note = "🎉 چیزی برای پرداخت نیست؛ فقط فعالش کنید."
     else:
@@ -703,7 +705,10 @@ def plan_page(c, uid, origin, ref, service="-", cref=""):
             note = "فعلاً روش پرداختی فعال نیست؛ به پشتیبانی پیام دهید."
         elif not code and any(not shop.coupon_refused(c, uid, x) for x in selling.codes(c)):
             rows.append([("🎁 کد تخفیف دارم", f"+D:{ref}:{service}", GO)])
-        if not s and p["category"] == "config" and g.bulk:
+        many = not s and p["category"] == "config" and g.bulk
+        if many and not g.single:
+            rows, note = [], "این پلن به صورت چندتایی فروخته می‌شود؛ تعداد را در قدم بعد انتخاب کنید."
+        if many:
             rows.append([("🛒 خرید انبوه", "B:" + ref, GO)])
     back = f"r:{service}" if s else "t:" + short(next(id for id, _, items, _ in shelf(c, uid) if p in items))
     return page(*lines, note), rows + [[("🔙 بازگشت", back)]]

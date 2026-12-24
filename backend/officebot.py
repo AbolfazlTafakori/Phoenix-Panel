@@ -72,37 +72,91 @@ def post_send(c, admin, id, button, at, nonce, later, to):
 COUNTS = 1, 5, 10, 20, 30, 50
 
 
+def mint_node(c, ref):
+    import nodebot
+
+    return None if ref == "-" else nodebot.node_of(c, ref)
+
+
+def mintable(c, node):
+    """The plans an account may be made from here: on sale, and of the panel this server is on."""
+    here = node and {r["plan"] for r in c.execute("SELECT plan FROM wui_plan WHERE panel=?", (node["panel"],))}
+    return [p for p in plan_rows(c) if p["category"] == "config" and p["on"] and (not node or p["id"] in here)]
+
+
+def mint_box(c, node, *lines):
+    return box(f"🖥 سرور: <b>{esc(node['name'] or node['title']) if node else 'سرورهای خود پلن'}</b>", *lines)
+
+
 def mint(c, admin, origin):
-    plans = [p for p in plan_rows(c) if p["category"] == "config" and p["on"]]
+    import nodebot
+
     batches = {}
     for r in c.execute("SELECT idem,snapshot,created,delivery FROM sale WHERE idem LIKE 'telegram/%/mint/%' ORDER BY created DESC LIMIT 300"):
         b = batches.setdefault(r["idem"].split("/")[1], [json.loads(r["snapshot"])["plan"]["title"], r["created"], 0, 0])
         b[2] += r["delivery"] == "delivered"
         b[3] += 1
-    return page("⚡ <b>ساخت انبوه اکانت</b>", "چند اکانت از یک پلن را یک‌جا بسازید و لینک‌هایشان را در یک فایل بگیرید." if plans else "هنوز پلن کانفیگ روشنی ندارید.",
-                hint("رایگان ساخته می‌شوند و در حساب خرید خودتان می‌نشینند.")), [
-        [(f"⚡ {p['title'][:34]} · {amount(p.get('price', 0))}", "mp:" + short(p["id"]))] for p in plans[:30]] + [
+    some = {p["id"] for p in mintable(c, None)}
+    panels = {r["panel"] for r in c.execute("SELECT plan,panel FROM wui_plan") if r["plan"] in some}
+    return page("⚡ <b>ساخت انبوه اکانت</b>", "چند اکانت را یک‌جا بسازید و لینک‌هایشان را در یک فایل بگیرید.\n\nروی کدام سرور ساخته شوند؟" if some else "هنوز پلن کانفیگ روشنی ندارید.",
+                hint("رایگان ساخته می‌شوند و در حساب خرید خودتان می‌نشینند.")), (
+        [[("🖥 سرورهای خود پلن", "mb:-", GO)]] + nodebot.node_keys(c, "mb", panels) if some else []) + [
         [(f"📥 {title[:20]} · {done} از {all_} · {ago(at)}", "ml:" + nonce, GO)] for nonce, (title, at, done, all_) in list(batches.items())[:5]] + [[HOME]]
 
 
-def mint_count(c, admin, origin, ref):
-    p = pick(plan_rows(c), ref)
-    found = [(f"{n} عدد", f"mq:{ref}:{n}") for n in COUNTS]
-    return page("⚡ <b>ساخت انبوه اکانت</b>", box(f"💎 پلن: <b>{esc(p['title'])}</b>"), "چند اکانت ساخته شود؟"), [
-        found[:3], found[3:], [("🔙 بازگشت", "mk")]]
+def mint_section(c, admin, origin, at):
+    from bossbot import sections
+
+    node = mint_node(c, at)
+    count = {}
+    for p in mintable(c, node):
+        count[p.get("type_id") or ""] = count.get(p.get("type_id") or "", 0) + 1
+    check(count, "پلن روشنی روی پنل این سرور ندارید.")
+    return page("⚡ <b>ساخت انبوه اکانت</b>", mint_box(c, node), "از کدام دسته؟"), [
+        [(f"📋 {title[:40]} · {count[id]} پلن", f"mi:{at}:{short(id or '*')}", GO)] for id, title in [*sections(c), ("", "بدون دسته")] if id in count] + [
+        [("🔙 بازگشت", "mk")]]
 
 
-def mint_ask(c, admin, origin, ref, count):
-    p = pick(plan_rows(c), ref)
-    check(count.isdecimal() and int(count) in COUNTS)
-    return page("⚡ <b>ساخت انبوه اکانت</b>", box(f"💎 پلن: <b>{esc(p['title'])}</b>", f"📦 تعداد: <b>{count} عدد</b>"),
+def mint_plans(c, admin, origin, at, section):
+    node = mint_node(c, at)
+    plans = [p for p in mintable(c, node) if short(p.get("type_id") or "*") == section]
+    check(plans, "در این دسته پلن روشنی نیست.")
+    return page("⚡ <b>ساخت انبوه اکانت</b>", mint_box(c, node), "کدام پلن؟"), [
+        [(f"💎 {p['title'][:34]} · {amount(p.get('price', 0))}", f"mp:{short(p['id'])}:{at}", GO)] for p in plans[:40]] + [[("🔙 بازگشت", "mb:" + at)]]
+
+
+def mint_count(c, admin, origin, ref, at):
+    node = mint_node(c, at)
+    p = pick(mintable(c, node), ref)
+    found = [(f"{n} عدد", f"mq:{ref}:{n}:{at}") for n in COUNTS]
+    return page("⚡ <b>ساخت انبوه اکانت</b>", mint_box(c, node, f"💎 پلن: <b>{esc(p['title'])}</b>"), "چند اکانت ساخته شود؟"), [
+        found[:3], found[3:], [("✏️ تعداد دلخواه", "+f:many:" + short(f"{ref}/{at}"), GO)], [("🔙 بازگشت", f"mi:{at}:{short(p.get('type_id') or '*')}")]]
+
+
+def mint_pair(c, ref):
+    """(plan, server) by the one short name a question has room for."""
+    import nodes
+
+    for at in ("-", *(short(n["id"]) for n in nodes.every(c).values())):
+        for p in mintable(c, mint_node(c, at)):
+            if short(f"{short(p['id'])}/{at}") == ref:
+                return p, at
+    check(False, "این پلن یا سرور دیگر در دسترس نیست.")
+
+
+def mint_ask(c, admin, origin, ref, count, at):
+    node = mint_node(c, at)
+    p = pick(mintable(c, node), ref)
+    check(count.isdecimal() and 1 <= int(count) <= 50, "هر بار بین 1 تا 50 اکانت.")
+    return page("⚡ <b>ساخت انبوه اکانت</b>", mint_box(c, node, f"💎 پلن: <b>{esc(p['title'])}</b>", f"📦 تعداد: <b>{int(count)} عدد</b>"),
                 "⚠️ همه واقعاً روی پنل ساخته می‌شوند.\n\nساخته شود؟"), [
-        [("✅ بله، بساز", f"my:{ref}:{count}:{secrets.token_hex(4)}", BUY)], [("❌ انصراف", "mk", STOP)]]
+        [("✅ بله، بساز", f"my:{ref}:{int(count)}:{secrets.token_hex(4)}:{at}", BUY)], [("❌ انصراف", "mk", STOP)]]
 
 
-def mint_do(c, admin, origin, ref, count, nonce):
-    check(count.isdecimal() and int(count) in COUNTS and re.fullmatch("[0-9a-f]{8}", nonce))
-    club.mint(c, admin, pick(plan_rows(c), ref)["id"], int(count), nonce)
+def mint_do(c, admin, origin, ref, count, nonce, at):
+    check(count.isdecimal() and re.fullmatch("[0-9a-f]{8}", nonce))
+    node = mint_node(c, at)
+    club.mint(c, admin, pick(mintable(c, node), ref)["id"], int(count), nonce, node and (node["panel"], node["tunnel"]))
     return batch(c, admin, origin, nonce)
 
 
@@ -149,20 +203,33 @@ def agents(c, admin, origin):
         [[(f"⏳ درخواست‌های منتظر · {asked}", "gr", STOP)]] if asked else []) + [
         [(f"💼 {(r['fullName'] or r['username'])[:18]} · {r['agent']}% · {int(month[r['id']][1]):,}", "ga:" + short(r["id"]))] for r in rows[:40]] + (
         [[(f"⏸ ردشده‌ها · {refused}", "gz")]] if refused else []) + (
-        [[("📣 پیام به همهٔ همکاران", "+f:agent", GO)]] if rows else []) + [[("⚙️ تنظیم همکاری", "E:agents")], [HOME]]
+        [[("📣 پیام به همهٔ همکاران", "+f:agent", GO)], [("❌ پایان همکاری", "gn", STOP)]] if rows else []) + [[("⚙️ تنظیم همکاری", "E:agents")], [HOME]]
     return page("💼 <b>همکاران فروش</b>", box(f"👥 همکار: <b>{len(rows)}</b>", f"💰 خرید 30 روز گذشته: <b>{int(sum(x[1] for x in month.values())):,} تومان</b>",
                 f"⏳ درخواست منتظر: <b>{asked}</b>" if asked else ""), hint("پرفروش‌ترین‌های این ماه اول آمده‌اند.") if rows else "هنوز همکاری ندارید."), keys
 
 
-def requests(c, admin, origin, refused=False):
-    rows = list(c.execute(f"SELECT id,fullName,username,asked FROM member WHERE role='user' AND agent=0 AND asked{'<' if refused else '>'}0 ORDER BY abs(asked) LIMIT 40"))
-    return page("⏸ <b>درخواست‌های ردشده</b>" if refused else "⏳ <b>درخواست‌های همکاری</b>",
-                ("اگر نظرتان عوض شد، برایشان تخفیف تعیین کنید." if refused else "قدیمی‌ترین‌ها اول آمده‌اند.") if rows else "✅ چیزی اینجا نیست."), [
-        [(f"👤 {(r['fullName'] or r['username'])[:24]} · {ago(abs(r['asked']))}", "ga:" + short(r["id"]))] for r in rows] + [[("🔙 همکاران فروش", "gl")]]
+def requests(c, admin, origin):
+    rows = list(c.execute("SELECT id,fullName,username,asked FROM member WHERE role='user' AND agent=0 AND asked>0 ORDER BY asked LIMIT 40"))
+    return page("⏳ <b>درخواست‌های همکاری</b>", "قدیمی‌ترین‌ها اول آمده‌اند." if rows else "✅ چیزی اینجا نیست."), [
+        [(f"👤 {(r['fullName'] or r['username'])[:24]} · {ago(r['asked'])}", "ga:" + short(r["id"]))] for r in rows] + [[("🔙 همکاران فروش", "gl")]]
 
 
 def refused(c, admin, origin):
-    return requests(c, admin, origin, True)
+    rows = list(c.execute("SELECT id,fullName,username,asked FROM member WHERE role='user' AND agent=0 AND asked<0 ORDER BY asked LIMIT 40"))
+    return page("❌ <b>همکاران ردشده</b>", "این‌ها تا یک ماه نمی‌توانند دوباره درخواست بدهند. با «آزاد کردن»، همین حالا می‌توانند." if rows else "✅ کسی اینجا نیست.",
+                hint("با زدن نام، می‌توانید مستقیم برایش تخفیف همکاری تعیین کنید.") if rows else ""), [
+        [("✅ آزاد کردن", "gv:" + short(r["id"]), BUY), (f"👤 {(r['fullName'] or r['username'])[:24]} · {ago(-r['asked'])}", "ga:" + short(r["id"]))] for r in rows] + (
+        [[("✅ آزادسازی همه", "gu", BUY)]] if len(rows) > 1 else []) + [[("⏳ درخواست‌های منتظر", "gr", GO), ("💼 همکاران فروش", "gl", GO)], [HOME]]
+
+
+def free(c, admin, origin, *ref):
+    who = [person(c, *ref)["id"]] if ref else [r["id"] for r in c.execute("SELECT id FROM member WHERE role='user' AND agent=0 AND asked<0")]
+    n = sum(c.execute("UPDATE member SET asked=0 WHERE id=? AND asked<0 AND agent=0", (uid,)).rowcount for uid in who)
+    check(n, "کسی در این فهرست نمانده است.")
+    for uid in who:
+        shop.audit(c, admin, "agent", uid)
+    text, rows = refused(c, admin, origin)
+    return page(f"✅ {n} نفر آزاد شدند و می‌توانند دوباره درخواست بدهند.", text), rows
 
 
 def refuse_ask(c, admin, origin, ref):
@@ -199,7 +266,7 @@ def topics(c, admin, origin):
                 hint("برای تغییر نام یا حذف، روی دسته بزنید.")), [
         [(f"{mark} {title}", "tz:" + short(k), GO)] for k, (mark, title) in now_there.items()] + (
         [[("➕ دستهٔ تازه", "+f:subject", BUY)]] if len(now_there) < 8 else []) + (
-        [[("🔄 برگشت به دسته‌های اول", "tR", STOP)]] if growth.load(c).topics else []) + [[("🔙 تنظیمات ربات", "tx")]]
+        [[("🔄 برگشت به دسته‌های اول", "tR", STOP)]] if growth.load(c).topics else []) + [[("🔙 تیکت‌ها", "tl")]]
 
 
 def topic_of(c, ref):
@@ -315,6 +382,7 @@ ASK = {
     "room": ("📊 <b>گروه خبرها</b>\n\nاول ربات فروش را عضو گروه یا مدیر کانال کنید، بعد آیدی آن را بنویسید: ‎@mygroup یا شناسهٔ عددی که با ‎- شروع می‌شود.\n\n<i>برای حذف، فقط - بنویسید.</i>", "@group"),
     "word": (f"✏️ <b>متن تازه</b>\n\nمتن را بنویسید (تا {words.LIMIT} حرف). خط اول عنوان است؛ بعد یک خط خالی و بقیهٔ متن.\n\n<i>برای برگشت به متن اول، فقط - بنویسید.</i>", "متن تازه"),
     "ungift": ("💰 <b>کاهش اعتبار همگانی</b>\n\nاز هر کیف پول چند تومان کم شود؟ فقط عدد بنویسید.\n\n<i>موجودی هیچ‌کس منفی نمی‌شود.</i>", "مبلغ به تومان"),
+    "many": ("✏️ <b>تعداد دلخواه</b>\n\nچند اکانت ساخته شود؟ عددی بین 1 تا 50 بنویسید.", "تعداد"),
     "each": ("🎁 <b>سقف هر نفر</b>\n\nهر نفر چند بار از این کد استفاده کند؟ 0 یعنی بدون سقف.", "عدد"),
 }
 
@@ -332,6 +400,8 @@ def about(c, kind, ref):
         return f"<b>{words.WORDS[k][1]}</b>" + ("\nجای‌خالی‌ها: " + " ".join("{" + x + "}" for x in slots) if slots else "")
     if kind == "room":
         return f"<b>{club.ROOMS[key_of(ref, club.ROOMS)]}</b>"
+    if kind == "many":
+        return f"💎 <b>{esc(mint_pair(c, ref)[0]['title'])}</b>"
     if kind == "subject" and ref:
         return f"<b>{esc(topic_of(c, ref)[1])}</b>"
     if kind == "each":
@@ -350,6 +420,9 @@ def answered(c, admin, origin, kind, ref, text):
         check(not why, why)
         save(c, admin, words={**{x: y for x, y in own.items() if x != k}, **({} if text == "-" else {k: text})})
         return word(c, admin, origin, k)
+    if kind == "many":
+        p, at = mint_pair(c, ref)
+        return mint_ask(c, admin, origin, short(p["id"]), str(max(0, number(text))), at)
     if kind == "subject":
         text, now_there = " ".join(text.split()), labelled(c)
         check(0 < len(text) <= 30, "نام دسته باید بین 1 تا 30 حرف باشد.")
@@ -395,8 +468,8 @@ def room_set(c, admin, origin, k, to):
     return rooms(c, admin, origin)
 
 
-ROUTES = {"cl": (post, 0), "mk": (mint, 0), "mp": (mint_count, 1), "mq": (mint_ask, 2), "my": (mint_do, 3), "ml": (batch, 1),
-          "gl": (agents, 0), "gr": (requests, 0), "gz": (refused, 0), "gx": (refuse_ask, 1), "gy": (refuse, 1),
+ROUTES = {"cl": (post, 0), "mk": (mint, 0), "mb": (mint_section, 1), "mi": (mint_plans, 2), "mp": (mint_count, 2), "mq": (mint_ask, 3), "my": (mint_do, 4), "ml": (batch, 1),
+          "gl": (agents, 0), "gr": (requests, 0), "gz": (refused, 0), "gv": (free, 1), "gu": (free, 0), "gx": (refuse_ask, 1), "gy": (refuse, 1),
           "ro": (rooms, 0), "tg": (topics, 0), "tz": (topic, 1), "tD": (topic_drop, 1), "tR": (topics_reset, 0),
           "wd": (texts, 0), "wg": (group, 1), "wv": (word, 1), "wz": (word_reset, 1), "gk": (debit_all, 2), "jx": (channel_drop, 1),
           "ct": (coupon_who, 2)}

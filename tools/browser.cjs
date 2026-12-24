@@ -212,10 +212,15 @@ const server = spawn(
           await editor.locator("[name=price]").waitFor();
           for (const width of [390, 1366]) {
             await p.setViewportSize({width, height: 768});
-            const fits = await p.locator("dialog").evaluate(d =>
-              d.scrollWidth <= d.clientWidth + 1 && d.scrollHeight <= d.clientHeight + 1);
-            if (!fits) throw Error("ابعاد فرم پلن " + width);
+            for (const step of await editor.locator(".catalogSteps button").all()) {
+              await step.click();
+              const fits = await p.locator("dialog").evaluate(d =>
+                d.scrollWidth <= d.clientWidth + 1 && d.scrollHeight <= d.clientHeight + 1);
+              if (!fits) throw Error("ابعاد فرم پلن " + width + " " + await step.textContent());
+            }
           }
+          if (await editor.locator(".catalogFields > :not(.catalogPane)").count()) throw Error("فیلد بیرون از برگه‌ها");
+          await editor.locator(".catalogSteps button").first().click();
           if (await editor.locator("[name=enabled]").isChecked()) throw Error("نمونه فعال است");
           await editor.getByText("نمایش و قوانین", {exact:true}).click();
           await editor.locator("[name=faq]").waitFor();

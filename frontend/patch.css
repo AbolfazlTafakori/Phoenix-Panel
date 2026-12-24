@@ -233,7 +233,7 @@ a.btn {text-decoration:none}
 /* Owner lists */
 .ops .tableWrap td > small {display:block;margin-top:3px;max-width:19ch;overflow:hidden;text-overflow:ellipsis;color:var(--dim);font-size:11.5px}
 .ops .filterBar {align-items:end}
-@media(max-width:480px){#dialog:has(.catalogFields) .dlgBody {padding:14px 18px}.catalogPane {row-gap:9px}.catalogPane :is(.input,select) {min-height:40px}.catalogPane .input input {height:38px}#dialog:has(.catalogFields) .stack {gap:12px}}
+@media(max-width:480px){#dialog:has(.catalogFields) .dlgBody {padding:14px 18px}.catalogPane {row-gap:9px}.catalogPane :is(.input,select) {min-height:40px}.catalogPane .input input {height:38px}#dialog:has(.catalogFields) .stack {gap:12px}.catalogSteps button {flex:1;padding:8px 6px;white-space:nowrap}}
 body.is-admin .ops .opsMain[data-section=services] .tableWrap :is(td,th) {padding-inline:8px}
 @media(min-width:761px){.ops .opsMain[data-section=services] td:last-child {width:225px;min-width:225px}}
 .ops .tableWrap td .pill {white-space:nowrap}

@@ -24,6 +24,7 @@ tables = (
     "media",
     "ticket",
     "ticket_line",
+    "node",
 )
 
 
@@ -62,14 +63,14 @@ def dump():
                     item["bytes"] = base64.b64encode(item["bytes"]).decode()
                 rows.append(item)
     payload = json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
-    return codec().encrypt(b"PV013" + hashlib.sha256(payload).digest() + payload)
+    return codec().encrypt(b"PV014" + hashlib.sha256(payload).digest() + payload)
 
 
 def read(blob, key=None):
     if len(blob) > LIMIT:
         raise ValueError("اندازه غیرمجاز")
     raw = codec(key).decrypt(blob)
-    if raw[:5] not in (b"PV008", b"PV010", b"PV011", b"PV012", b"PV013") or not hmac.compare_digest(
+    if raw[:5] not in (b"PV008", b"PV010", b"PV011", b"PV012", b"PV013", b"PV014") or not hmac.compare_digest(
         raw[5:37], hashlib.sha256(raw[37:]).digest()
     ):
         raise ValueError("نسخه نامعتبر")
@@ -80,8 +81,10 @@ def read(blob, key=None):
         data.update(wui_panel=[], wui_plan=[])
     if raw[:5] in (b"PV008", b"PV010", b"PV011"):
         data["media"] = []
-    if raw[:5] != b"PV013":
+    if raw[:5] not in (b"PV013", b"PV014"):
         data.update(ticket=[], ticket_line=[])
+    if raw[:5] != b"PV014":
+        data["node"] = []
     if set(data) != set(tables):
         raise ValueError("جدول نامعتبر")
     for item in data["proof"]:

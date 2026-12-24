@@ -107,18 +107,18 @@ class WUI:
                          "quotaBytes": int(customer["quotaBytes"]) + plan["gb"] * 10**9})
             return self.reconcile(order)
         # status "active" revives a client W-UI auto-disabled on expiry or quota.
-        body = {"note": "phoenix:" + order, "status": "active"}
+        body, fresh = {"note": "phoenix:" + order, "status": "active"}, plan.get("fresh")
         if customer.get("expiresAt"):
             end = datetime.fromisoformat(customer["expiresAt"].replace("Z", "+00:00"))
-            body["expiresAt"] = (max(datetime.now(timezone.utc), end)
+            body["expiresAt"] = ((datetime.now(timezone.utc) if fresh else max(datetime.now(timezone.utc), end))
                                  + timedelta(days=plan["days"])).isoformat()
         elif customer.get("startOnFirstUse"):
             # A term waiting for the first connection grows; one without an end stays so.
             body.update(startOnFirstUse=True,
-                        durationDays=int(customer.get("durationDays", 0)) + plan["days"])
+                        durationDays=int(customer.get("durationDays", 0)) * (not fresh) + plan["days"])
         # Unlimited config keeps quota at 0; a volume config tops its quota up.
         if not plan.get("unlimited_traffic"):
-            body["quotaBytes"] = int(customer["quotaBytes"]) + plan["gb"] * 10**9
+            body["quotaBytes"] = int(customer.get("usedBytes", 0) if fresh else customer["quotaBytes"]) + plan["gb"] * 10**9
         self.request("PATCH", path, json=body)
         return self.reconcile(order)
 

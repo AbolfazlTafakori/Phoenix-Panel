@@ -29,8 +29,16 @@ STEPS = "\n".join(("یکی از برنامه‌های زیر را نصب کنی�
                    "اتصال را روشن کنید. اگر یک سرور کند بود، فایل سرور دیگری را اضافه کنید."))
 
 
-def guides():
-    return [dict(x, steps=STEPS, ours=True) for x in GUIDES]
+DEVICES = {x["id"]: x["title"] for x in GUIDES} | {"linux": "🖥 لینوکس"}
+
+
+def apps(g, device):
+    """[[name, link]] of a device: the owner's, else ours."""
+    return g.apps[device] if device in g.apps else [list(x) for x in next((x["links"] for x in GUIDES if x["id"] == device), [])]
+
+
+def guides(g):
+    return [dict(id=k, title=title, links=apps(g, k), steps=STEPS, ours=True) for k, title in DEVICES.items() if apps(g, k)]
 
 
 # ---- a service made elsewhere, by its link

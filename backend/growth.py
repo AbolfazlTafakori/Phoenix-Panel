@@ -38,6 +38,7 @@ class Growth(Input):
     referral_once: bool = False
     first: bool = False
     first_percent: int = Field(default=10, ge=1, le=90)
+    first_days: int = Field(default=0, ge=0, le=365)  # after joining; 0 is no limit
     cashback: bool = False
     cashback_percent: int = Field(default=5, ge=1, le=50)
     cashback_min: int = Field(default=500_000, ge=0, le=10**12)
@@ -109,6 +110,9 @@ class Growth(Input):
     fill_min: int = Field(default=10_000, ge=1000, le=10**9)
     fill_max: int = Field(default=200_000_000, ge=10_000, le=10**10)
     renewal: bool = True
+    stack: bool = True  # a renewal is added to what is left; else it begins anew
+    miniapp: bool = True  # the site opens inside Telegram, for customers
+    apps: dict[str, list[list[str]]] = {}  # {device: [[name, link]]} in place of ours, see care.GUIDES
     rename: bool = True
     left: bool = False  # customers see how many of a plan are left
     discard: bool = False  # …and may give up a config that still works
@@ -153,6 +157,7 @@ class Growth(Input):
     contact: str = Field(default="", pattern=r"^(@[A-Za-z][A-Za-z0-9_]{3,31})?$")
     banner: str = Field(default="", max_length=250)
     logo: str = Field(default="", max_length=250)
+    qrback: str = Field(default="", max_length=250)  # what a QR is laid on
     agents: bool = False
     agent_percent: int = Field(default=15, ge=1, le=90)
     # Words of the bot the owner has written themselves.
@@ -224,12 +229,12 @@ def deal(c, uid, plan, service=None):
     g = load(c)
     if plan["category"] == "panel" and not g.panels:
         return 0, ""
-    m = c.execute("SELECT agent,percents,offer,offer_from,offer_until FROM member WHERE id=?", (uid,)).fetchone()
+    m = c.execute("SELECT agent,percents,offer,offer_from,offer_until,registered FROM member WHERE id=?", (uid,)).fetchone()
     own, sale = partner.percent(m, plan), perks.offer(g, plan)[0]
     best = (sale, "sale") if sale > own else (own, "agent" if own else "")
     if m["offer"] > best[0] and m["offer_until"] > now() and not used(c, uid, "offer", m["offer_from"]):
         best = m["offer"], "offer"
-    if (g.first and not service and g.first_percent > best[0] and not used(c, uid, "first") and not c.execute(
+    if (g.first and not service and g.first_percent > best[0] and (not g.first_days or m["registered"] > now() - g.first_days * 86400) and not used(c, uid, "first") and not c.execute(
             f"SELECT 1 FROM sale WHERE uid=? AND state IN ('approved','revoked') AND {PAID}", (uid,)).fetchone()):
         best = g.first_percent, "first"
     return best
@@ -292,8 +297,8 @@ def trials(c, g, uid=None):
 
 def may_try(c, g, uid, plan=None):
     """Whether this member may still take a trial account, of this plan or of any."""
-    m = c.execute("SELECT trial,agent FROM member WHERE id=?", (uid,)).fetchone()
-    if not g.trial or m["trial"] is None or g.trial_agents and m["agent"]:
+    m = c.execute("SELECT trial,agent,tester FROM member WHERE id=?", (uid,)).fetchone()
+    if not g.trial or m["trial"] is None or g.trial_agents and m["agent"] or m["tester"]:
         return g.trial
     each = g.trial_each and g.trial_more
     if g.trial_max == 1 and not each:
@@ -322,9 +327,11 @@ def trial(c, uid, id=None):
                                     f"trial/{uid}/{key()}", "trial"))
 
 
-def extras(g, s):
-    """What may be added to this service: [(what, label, price)]."""
-    if not g.extra or s["kind"] != "config" or s["paused"] or s["archived"] or 0 < s["ends"] <= now():
+def extras(g, s, c=None):
+    """What may be added to this service: [(what, label, price)]. With `c`, its server has a say."""
+    import nodes
+
+    if not g.extra or s["kind"] != "config" or s["paused"] or s["archived"] or 0 < s["ends"] <= now() or c and not nodes.allows(c, "extends", s["id"]):
         return []
     out = []
     if s["capacity"]:
@@ -346,7 +353,7 @@ def add(c, uid, sid, what, seen, idem):
     if done:
         return done[0]
     s = shop.service(c, uid, sid, True)
-    found = next((x for x in extras(load(c), s) if x[0] == what), None)
+    found = next((x for x in extras(load(c), s, c) if x[0] == what), None)
     check(found and settings(c).get("sales", True), "این گزینه دیگر در دسترس نیست.")
     _, label, price = found
     check(str(price) == str(seen), "قیمت تغییر کرده است؛ دوباره انتخاب کنید.")

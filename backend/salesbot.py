@@ -181,6 +181,23 @@ def for_owner(screen):
     return text, [[(b[0], turn(b[1]), *b[2:]) for b in row] for row in rows]
 
 
+def outside_app(screen):
+    """The same screen for a shop whose owner has turned the mini app off: the site opens in a browser."""
+    text, rows = screen
+    if isinstance(rows, (str, dict)):
+        return screen
+
+    def turn(action):
+        if not action.startswith("app:"):
+            return action
+        at, _, query = action[4:].partition("?")
+        given = dict(x.split("=", 1) for x in query.split("&") if "=" in x)
+        root = at.removesuffix("/app")
+        return root + (f"/?selection={given['selection']}" if "selection" in given else "/#" + given["page"] if "page" in given else "")
+
+    return text, [[(b[0], turn(b[1]), *b[2:]) for b in row] for row in rows]
+
+
 def desk(origin, page=""):
     """The same for the owner's panel, whoever the site is signed in as."""
     return site(origin, page, desk=True)
@@ -223,8 +240,19 @@ def catalog(c, agents=False):
 
 
 def shelf(c, uid):
-    """The catalogue as this member may buy from it."""
-    return catalog(c, bool(c.once("member", "agent/" + uid, lambda: c.execute("SELECT agent FROM member WHERE id=?", (uid,)).fetchone()[0])))
+    """The catalogue as this member may buy from it: not what has no server left for them."""
+    import nodes
+
+    agent = is_agent(c, uid)
+    out, shut = catalog(c, agent), nodes.shut(c, agent)
+    if not shut:
+        return out
+    left = [(id, title, [p for p in plans if p["id"] not in shut], kind) for id, title, plans, kind in out]
+    return [s for s in left if s[2]]
+
+
+def is_agent(c, uid):
+    return bool(c.once("member", "agent/" + uid, lambda: c.execute("SELECT agent FROM member WHERE id=?", (uid,)).fetchone()[0]))
 
 
 def read_catalog(c, agents):
@@ -267,13 +295,15 @@ def fingerprint(p, percent=0):
 
 def renewals(c, s):
     """(plan it was bought with, plans it may be renewed with), as on the site."""
+    import nodes
+
     last = bought(c, s["id"])
-    if s["paused"] or s["archived"] or not growth.load(c).renewal:
+    if s["paused"] or s["archived"] or not growth.load(c).renewal or not nodes.allows(c, "renews", s["id"]):
         return last, []
     mapping = c.execute(
         "SELECT provider,external_id FROM provider_service WHERE service_id=?", (s["id"],)).fetchone()
     panels = {r["plan"]: r["panel"] for r in c.execute("SELECT plan,panel FROM wui_plan")}
-    plans = [p for _, _, items, _ in shelf(c, s["uid"]) for p in items
+    plans = [p for _, _, items, _ in catalog(c, is_agent(c, s["uid"])) for p in items
              if not renewal_block(s, last, mapping, panels.get(p["id"]), p)]
     plans.sort(key=lambda p: not (last and p["id"] == last["id"]))
     return last, plans
@@ -395,14 +425,24 @@ def read_lessons(c):
     if not rows:
         import care
 
-        return care.guides()
+        return care.guides(growth.load(c))
     return sorted(rows, key=lambda x: (x.get("position", 0), x["id"]))
 
 
 def lessons(c, uid, origin):
     rows = lessons_of(c)
+    apps = [] if not rows or rows[0].get("ours") or not growth.load(c).apps else [[("📥 برنامه‌های اتصال", "dv", GO)]]
     return page(words.screen(c, "lessons"), "💬 جایی گیر کردید؟ به پشتیبانی بنویسید تا با هم درستش کنیم."), [
-        [(x["title"] if x.get("ours") else f"📚 {x['title'][:40]}", "j:" + short(x["id"]), GO)] for x in rows[:40]] + [[("💬 پشتیبانی", "tk", GO)], [HOME]]
+        [(x["title"] if x.get("ours") else f"📚 {x['title'][:40]}", "j:" + short(x["id"]), GO)] for x in rows[:40]] + apps + [[("💬 پشتیبانی", "tk", GO)], [HOME]]
+
+
+def downloads(c, uid, origin):
+    """The apps of every device, for a shop whose lessons are the owner's own."""
+    import care
+
+    rows = care.guides(growth.load(c))
+    return page("📥 <b>برنامه‌های اتصال</b>", "برنامهٔ دستگاه خودتان را بزنید تا صفحهٔ دانلودش باز شود."), [
+        [(f"{x['title'].split(' ', 1)[0]} {name.removeprefix('📥 ')} · {x['title'].split(' ', 1)[1]}", link)] for x in rows for name, link in x["links"]] + [[("🔙 آموزش‌ها", "z")]]
 
 
 def lesson(c, uid, origin, ref):
@@ -632,11 +672,13 @@ def plan_page(c, uid, origin, ref, service="-", cref=""):
         name = {"sale": "این روزها", "first": "خرید اول", "code": f"کد {esc(code)}", "agent": "همکاری"}.get(tag, "ویژهٔ شما")
         lines.append(f"🎁 تخفیف {name}: <b>{percent}%</b>")
     lines.append(f"💰 مبلغ قابل پرداخت: {f'<s>{amount(old)}</s> ' if old > price else ''}<b>{amount(price)}</b>")
-    abroad = perks.dollars(c, g, price)
+    abroad = perks.dollars(c, g, price, p)
     if abroad:
         lines.append(f"▫️ به دلار: <b>{abroad}</b>")
     if old > price:
         lines.append(f"🎉 سود شما از این خرید: <b>{amount(old - price)}</b>")
+    if s and not g.stack and p["category"] == "config":
+        lines.append("⚠️ حجم و زمان باقی‌مانده به دورهٔ تازه <b>اضافه نمی‌شود</b>.")
     notice = described(c, p.get("type_id") or "").get("important_notice", "").strip()
     lines, note = [title, hint(esc(p["body"].strip()[:300])) if p.get("body", "").strip() else "", box(*lines),
                    box(esc(notice[:500]), head="⚠️ پیش از خرید بدانید") if notice and not s else "",
@@ -782,7 +824,7 @@ def service(c, uid, origin, ref):
         rows.append([("🔗 لینک اتصال و QR", f"L:{ref}:0", GO if ending and plans else BUY)])
     g = growth.load(c)
     act = [("🔄 تمدید سرویس", "r:" + ref, *[BUY] * ending)] if plans else []
-    if growth.extras(g, s):
+    if growth.extras(g, s, c):
         act.append(("➕ افزایش حجم و زمان", "E:" + ref, GO))
     rows += [act] if act else []
     if g.autorenew and s["kind"] == "config" and (s["ends"] or s["capacity"]) and (
@@ -846,7 +888,15 @@ def order(c, uid, origin, ref):
     rows, check_again = [], [("🔄 بررسی وضعیت", "i:" + ref, GO)]
     if r["state"] == "quoted":
         dest = snap.get("destination") or {}
-        if r["method"] == "gateway":
+        card = r["method"] == "gateway" and snap["gateway"].get("card")
+        if card:
+            total = int(float(snap["gateway"]["total"]))
+            lines += [box(f"💳 {esc(' · '.join(x for x in (card['bank'], card['holder']) if x) or 'کارت مقصد')}", f"<code>{esc(card['number'])}</code>",
+                          f"💰 مبلغ واریز: <b>{total:,} تومان</b>", head="واریز به کارت"),
+                      "دقیقاً همین مبلغ واریز را بزنید، بعد 📸 <b>عکس رسید</b> را همین‌جا بفرستید.", hint("مبلغ واریز برای شناسایی پرداخت شماست؛ رُندش نکنید.")]
+            rows = [[("📋 کپی شماره کارت", "copy:" + card["number"], GO), ("📋 کپی مبلغ", f"copy:{total}", GO)],
+                    [("💳 پرداخت در صفحهٔ درگاه", snap["gateway"]["url"])], [("🔄 بررسی وضعیت", "gk:" + ref, GO)]]
+        elif r["method"] == "gateway":
             lines.append("💳 سفارشتان آماده است و فقط پرداختش مانده.\nدکمهٔ زیر را بزنید؛ به محض تأیید، همین‌جا خبرتان می‌کنیم.")
             asks = snap["gateway"]["provider"] != "resid"  # These are asked, not waited for.
             rows = [[("💳 پرداخت آنلاین", snap["gateway"]["url"], BUY)], [("🔄 بررسی وضعیت", "gk:" + ref, GO)] if asks else check_again]
@@ -1031,7 +1081,7 @@ def rated(c, uid, origin, stars):
 
 def extra(c, uid, origin, ref):
     s = pick(own(c, uid), ref)
-    found = growth.extras(growth.load(c), s)
+    found = growth.extras(growth.load(c), s, c)
     check(found, "برای این سرویس افزایش حجم یا زمان نیست.")
     rows = [(f"{'📊' if what[0] == 'g' else '📅'} {label} · {amount(price)}", f"X:{ref}:{what}", GO) for what, label, price in found]
     return (page(words.screen(c, "extra"), box(f"📦 سرویس: <b>{esc(s['label'] or s['title'])}</b>"), hint("لینکتان عوض نمی‌شود و هزینه از کیف پول کم می‌شود.")),
@@ -1040,7 +1090,7 @@ def extra(c, uid, origin, ref):
 
 def extra_ask(c, uid, origin, ref, what):
     s = pick(own(c, uid), ref)
-    found = next((x for x in growth.extras(growth.load(c), s) if x[0] == what), None)
+    found = next((x for x in growth.extras(growth.load(c), s, c) if x[0] == what), None)
     check(found, "این گزینه دیگر در دسترس نیست.")
     _, label, price = found
     balance = c.execute("SELECT balance FROM member WHERE id=?", (uid,)).fetchone()[0]
@@ -1128,19 +1178,51 @@ def qr(c, uid, origin, ref, at, later):
     import bots
 
     s, items = items_of(c, uid, ref)
-    value, logo = items[at_of(items, at)], growth.load(c).logo
+    value, g = items[at_of(items, at)], growth.load(c)
     row, peer = bots.get(c, "sales"), c.execute("SELECT peer FROM member WHERE id=?", (uid,)).fetchone()[0]
-    later.append(lambda: bots.photo(row, peer, picture(row, value, logo), f"📸 {s['label'] or s['title']}", "qr.png",
+    later.append(lambda: bots.photo(row, peer, picture(row, value, g.logo, g.qrback), f"📸 {s['label'] or s['title']}", "qr.png",
                                     "⚠️ QR فرستاده نشد؛ کمی بعد دوباره بزنید."))
 
 
-def picture(row, value, logo):
+def picture(row, value, logo, back=""):
+    if back:
+        return laid(row, picture(row, value, logo), back)
     import qrcode
 
     if logo:
         return marked(row, value, logo)
     buf = io.BytesIO()
     qrcode.make(value).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def fetched(row, id):
+    """A picture of the owner's by Telegram's id of it; the last few are remembered."""
+    import bots
+
+    if id not in LOGOS:
+        while len(LOGOS) > 1:
+            LOGOS.pop(next(iter(LOGOS)))
+        LOGOS[id] = bots.client(row).download(id, 2_000_000)
+    return LOGOS[id]
+
+
+def laid(row, code, back):
+    """The code in the middle of the owner's picture, still large enough to be scanned."""
+    import bots
+    from PIL import Image
+
+    try:
+        base = Image.open(io.BytesIO(fetched(row, back))).convert("RGB")
+        base.thumbnail((1280, 1280))
+        side = min(base.size) * 3 // 5
+        check(side >= 300, "")
+        base.paste(Image.open(io.BytesIO(code)).convert("RGB").resize((side, side), Image.NEAREST if side % 10 == 0 else Image.LANCZOS),
+                   tuple((x - side) // 2 for x in base.size))
+    except (bots.Unavailable, OSError, HTTPException):
+        return code
+    buf = io.BytesIO()
+    base.save(buf, format="PNG")
     return buf.getvalue()
 
 
@@ -1155,11 +1237,8 @@ def marked(row, value, logo):
     code.make(fit=True)
     out, buf = code.make_image().convert("RGB"), io.BytesIO()
     try:
-        if logo not in LOGOS:
-            LOGOS.clear()
-            LOGOS[logo] = bots.client(row).download(logo, 2_000_000)
         side = out.size[0] // 5
-        mark = Image.open(io.BytesIO(LOGOS[logo])).convert("RGB")
+        mark = Image.open(io.BytesIO(fetched(row, logo))).convert("RGB")
         mark.thumbnail((side, side))
         at = tuple((out.size[0] - x) // 2 for x in mark.size)
         out.paste("white", (at[0] - 6, at[1] - 6, at[0] + mark.size[0] + 6, at[1] + mark.size[1] + 6))
@@ -1358,7 +1437,7 @@ ROUTES = {"h": (home, 0), "b": (buy, 0), "c": (category, 1), "l": (listing, 1), 
           "w": (wallet, 0), "e": (fill, 1), "f": (fund, 4), "t": (section, 1), "p": (plan_page, 2), "q": (confirm, 6), "y": (place, 6),
           "s": (services, 0), "v": (service, 1), "r": (renew, 1), "o": (orders, 0), "i": (order, 1),
           "x": (cancel, 1), "a": (alerts, 0), "au": (account_alerts, 0), "m": (mute, 1), "n": (notices, 0),
-          "z": (lessons, 0), "j": (lesson, 1), "k": (support, 0),
+          "z": (lessons, 0), "dv": (downloads, 0), "j": (lesson, 1), "k": (support, 0),
           "I": (invite, 0), "T": (trial, 0), "G": (trial_take, 0), "gt": (trial_take, 1), "K": (rated, 1), "J": (home, 0),
           "E": (extra, 1), "X": (extra_ask, 2), "Y": (extra_buy, 4), "R": (autorenew, 1),
           "L": (link, 2), "ro": (rotate_ask, 1), "D": (code_ask, 2), "A": (give_ask, 1), "P": (given, 2),
@@ -1366,12 +1445,18 @@ ROUTES = {"h": (home, 0), "b": (buy, 0), "c": (category, 1), "l": (listing, 1), 
 COMMANDS = {"/start": "h", "/menu": "h", "/plans": "b", "/services": "s", "/status": "s", "/orders": "o", "/account": "u", "/wallet": "w", "/help": "tk"}
 
 
+def passed_on(r):
+    """The gateway's part of an order whose receipt goes on to the gateway, else None."""
+    found = json.loads(r["snapshot"]).get("gateway") if r["method"] == "gateway" else None
+    return found if found and found.get("card") else None
+
+
 def waiting(c, uid, methods, told):
     """The one order a receipt or transaction id belongs to."""
     shop.expire(c)
     rows = [r for r in c.execute(
         "SELECT * FROM sale WHERE uid=? AND state IN ('quoted','expired') AND created>? ORDER BY created DESC",
-        (uid, now() - 3 * 86400)) if r["method"] in methods and r["reason"] is None]
+        (uid, now() - 3 * 86400)) if r["reason"] is None and (r["method"] in methods or "card" in methods and passed_on(r))]
     named = re.search(r"#([0-9a-f]{8})", told or "")
     if named:
         rows = [r for r in rows if short(r["id"]) == named[1]]
@@ -1384,7 +1469,14 @@ def waiting(c, uid, methods, told):
 
 def receipt(c, uid, origin, event, download):
     r = waiting(c, uid, ("card",), event.get("told"))
-    data = download(event["photo"])
+    data, there = download(event["photo"]), passed_on(r)
+    if there:
+        import gateways
+
+        gateways.noapay_receipt(gateways.one(c, there["provider"]), there, data)
+        return page("✅ <b>رسید به درگاه رسید.</b>", box(f"🧾 سفارش: <b>#{short(r['id'])}</b>", f"💰 مبلغ: <b>{amount(r['amount'])}</b>"),
+                    "درگاه رسید را بررسی می‌کند. به محض تأیید، سرویستان همین‌جا آماده می‌شود."), [
+            [("🔄 بررسی وضعیت", "gk:" + short(r["id"]), GO)], [HOME]]
     digits = re.search(r"(?<!\d)\d{4}(?!\d)", event.get("text", "").translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789")))
     shop.record_proof(c, uid, r["id"], "telegram/" + r["id"], digits[0] if digits else "", data)
     return page(words.screen(c, "receipt"), box(f"🧾 سفارش: <b>#{short(r['id'])}</b>", f"💰 مبلغ: <b>{amount(r['amount'])}</b>")), [

@@ -4,6 +4,7 @@ import json
 import re
 import secrets
 import growth
+import nodes
 import partner
 import perks
 import selling
@@ -104,6 +105,10 @@ def gate_check(c, uid, origin, ref, later):
 
 # ---- another server
 
+def is_agent(c, uid):
+    return c.execute("SELECT agent FROM member WHERE id=?", (uid,)).fetchone()[0]
+
+
 def move_look(c, uid, origin, ref, later):
     from wui import client_for
 
@@ -112,10 +117,10 @@ def move_look(c, uid, origin, ref, later):
     check(at, "تغییر سرور برای این سرویس در دسترس نیست.")
     left, back = perks.soon(g, s), [("🔙 بازگشت", "v:" + ref)]
     check(not left, f"این سرویس را تازه جابه‌جا کرده‌اید؛ {left} دقیقه دیگر دوباره می‌توانید.")
-    client, allowed = client_for(c, at[0]), perks.sold_on(c, at[0])
+    client, allowed = client_for(c, at[0]), perks.sold_on(c, at[0], is_agent(c, uid))
 
     def shown(c, found):
-        rows, here = found
+        rows, here = [(id, nodes.called(c, at[0], id, name)) for id, name in found[0]], found[1]
         other = [x for x in rows if x[0] not in here]
         if len(here) > 1:  # Moving would leave it only one of them.
             return page("🔄 <b>تغییر سرور</b>", box("این سرویس همین حالا روی چند سرور کار می‌کند؛ در برنامه، سرور دیگری را انتخاب کنید.")), [back]
@@ -140,7 +145,7 @@ def move_do(c, uid, origin, ref, tunnel, nonce, later):
     # Claimed first: a second press while the panel answers must not move it again.
     check(c.execute("UPDATE service SET moved=? WHERE id=? AND moved<=?", (now(), s["id"], now() - g.move_minutes * 60)).rowcount,
           "این سرویس را تازه جابه‌جا کرده‌اید؛ کمی بعد دوباره بزنید.")
-    client, allowed = client_for(c, at[0]), perks.sold_on(c, at[0])
+    client, allowed = client_for(c, at[0]), perks.sold_on(c, at[0], is_agent(c, uid))
 
     def work():
         try:
@@ -151,6 +156,7 @@ def move_do(c, uid, origin, ref, tunnel, nonce, later):
             raise
         live.forget("wui:" + at[0], at[1])
         with conn(True) as c:
+            c.execute("UPDATE service SET place=? WHERE id=?", (int(tunnel), s["id"]))
             shop.audit(c, uid, "move", s["id"])
 
     return afterwards(c, uid, later, work, lambda c, _: (

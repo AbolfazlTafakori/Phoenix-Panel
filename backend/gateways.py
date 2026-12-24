@@ -12,6 +12,7 @@ import json
 import math
 import os
 import re
+import secrets
 import time
 from decimal import Decimal, InvalidOperation
 import httpx
@@ -240,20 +241,98 @@ def vanda_verify(k, o, got):
     return receipt(a.get("reference_number")) if paid else ""
 
 
+def noapay_signed(k, method, path, body=None, file=None):
+    """One request to the second version of NoaPay's API, which wants each signed with the webhook secret."""
+    raw = json.dumps(body).encode() if body is not None else b""
+    stamp, nonce = str(now()), secrets.token_hex(16)
+    text = "\n".join((stamp, nonce, method, "/api/v2" + path, hashlib.sha256(raw).hexdigest()))  # A file is not part of it.
+    headers = {"X-API-Key": k["key"], "X-Starbot-Timestamp": stamp, "X-Starbot-Nonce": nonce, "Accept": "application/json",
+               "X-Starbot-Request-Signature": "v1=" + hmac.new(k["secret"].encode(), text.encode(), hashlib.sha256).hexdigest()}
+    sent = {"files": {"receipt": ("receipt.jpg", file, "image/jpeg")}} if file else {"content": raw} if raw else {}
+    if raw:
+        headers["Content-Type"] = "application/json"
+    with httpx.Client(timeout=15, trust_env=False, follow_redirects=False, transport=transport) as client:
+        answer = client.request(method, "https://noapay.org/api/v2" + path, headers=headers, **sent)
+    if answer.status_code >= 500:
+        raise httpx.HTTPStatusError("gateway", request=answer.request, response=answer)
+    try:
+        a = answer.json()
+    except ValueError:
+        raise Refused("پاسخ درگاه خوانده نشد.") from None
+    need(isinstance(a, dict) and a.get("success") is True, isinstance(a, dict) and (a.get("error_code") or a.get("error")))
+    return part(a, "data")
+
+
+def noapay_fee(o):
+    """Who bears its fee; left out, it is as the key says."""
+    return {"buyer": {"fee_on_user": True}, "split": {"split_fee": True}}.get(o.get("payer"), {})
+
+
+def noapay_inside(k, o):
+    """An invoice whose card is shown in the bot and whose receipt is sent there."""
+    d = part(noapay_signed(k, "POST", "/invoices", dict(
+        noapay_fee(o), user_telegram_id=int(o["peer"]), amount_toman=o["toman"], external_ref=o["id"], callback_url=o["back"],
+        on_open_invoice="cancel_previous")), "invoice")
+    card, sum = part(d, "card"), part(d, "amount")
+    need(d.get("id") and card.get("number") and d.get("hosted_url") and enough(sum.get("total_toman"), o["toman"]), "کارت مقصد نیامد.")
+    return dict(token=str(d["id"]), to=d["hosted_url"], total=str(sum["total_toman"]),
+                card=dict(number=str(card["number"]), holder=str(card.get("holder") or ""), bank=str(card.get("bank") or "")))
+
+
+def noapay_receipt(gate, o, data):
+    """Passes a customer's receipt on to NoaPay, which looks at it itself."""
+    try:
+        noapay_signed(opened(gate), "POST", f"/invoices/{o['token']}/receipt", file=data)
+    except Refused as error:
+        print("gateway noapay receipt refused:", str(error)[:200], flush=True)
+        check(False, "درگاه این رسید را نپذیرفت؛ شاید مهلت پرداخت تمام شده باشد. با «پرداخت در صفحهٔ درگاه» ادامه بدهید.", 502)
+    except httpx.HTTPError:
+        check(False, "رسید به درگاه نرسید؛ دوباره بفرستید.", 502)
+
+
 def noapay_open(k, o):
+    if o.get("inside") and k.get("secret") and o["peer"]:
+        return noapay_inside(k, o)
     who = dict(payment_channel="bot", user_telegram_id=int(o["peer"])) if o["peer"] else dict(payment_channel="web")
     a = talk("POST", "https://noapay.org/api/v1/invoice/create", dict(
-        who, amount=o["toman"], callback_url=o["back"], metadata=o["id"], reuse=False), {"X-API-Key": k["key"]})
+        who, **noapay_fee(o), amount=o["toman"], callback_url=o["back"], metadata=o["id"], reuse=False), {"X-API-Key": k["key"]})
     d = part(a, "data")
     need(a.get("success") is True and d.get("invoice_token") and d.get("payment_url"), a.get("message") or a.get("error"))
     return dict(token=d["invoice_token"], to=d["payment_url"], total=str(d.get("total_toman") or o["toman"]))
 
 
 def noapay_verify(k, o, got):
+    if o.get("card"):
+        d = part(noapay_signed(k, "GET", "/invoices/" + o["token"]), "invoice")
+        # Here "paid" does mean paid.
+        return receipt(d.get("id")) if d.get("status") == "paid" and d.get("external_ref") == o["id"] and enough(part(d, "amount").get("total_toman"), o["total"]) else ""
     d = part(talk("GET", "https://noapay.org/api/v1/invoice/" + o["token"], headers={"X-API-Key": k["key"]}), "data")
     # Its "paid" only means a receipt was sent in.
     paid = d.get("status") in ("confirmed", "completed") and enough(d.get("total_toman"), o["total"]) and str(d.get("metadata")) == o["id"]
     return receipt(d.get("order_code")) if paid else ""
+
+
+def noapay_probe(k):
+    a = talk("GET", "https://noapay.org/api/v1/me", headers={"X-API-Key": k["key"]})
+    need(a.get("success") is not False and not a.get("error_code"), a.get("error_code") or a.get("error"))
+    d = part(a, "data") or a
+    out = [f"✅ کلید: <b>{'فعال' if d.get('is_active') else 'غیرفعال'}</b>"]
+    if k.get("secret"):
+        v = noapay_signed(k, "GET", "")
+        out.append(f"🤖 پرداخت داخل ربات: <b>{'باز' if v.get('enabled') else 'نواپی هنوز بازش نکرده'}</b>")
+    return out
+
+
+def plisio_probe(k):
+    a = talk("GET", str(httpx.URL("https://api.plisio.net/api/v1/balances/BTC", params={"api_key": k["key"]})))
+    need(a.get("status") == "success", part(a, "data").get("message"))
+    return ["✅ کلید: <b>درست</b>"]
+
+
+def nowpay_probe(k):
+    a = talk("GET", "https://api.nowpayments.io/v1/merchant/coins", headers={"x-api-key": k["key"]})
+    need(a.get("status") is not False and not a.get("code"), a.get("message"))
+    return ["✅ کلید: <b>درست</b>"]
 
 
 def tetra_open(k, o):
@@ -272,7 +351,7 @@ def tetra_verify(k, o, got):
 def plisio_open(k, o):
     a = talk("GET", str(httpx.URL("https://api.plisio.net/api/v1/invoices/new", params=dict(
         api_key=k["key"], order_name="Order", order_number=o["id"], source_currency="USD", source_amount=o["usd"],
-        callback_url=o["back"] + "?json=true", success_invoice_url=o["back"], expire_min=60))))
+        callback_url=o["back"] + "?json=true", success_invoice_url=o["back"], expire_min=60, **({"currency": o["coin"]} if o.get("coin") else {})))))
     d = part(a, "data")
     need(a.get("status") == "success" and d.get("txn_id") and d.get("invoice_url"), d.get("message"))
     return dict(token=d["txn_id"], to=d["invoice_url"])
@@ -312,9 +391,11 @@ def nowpay_verify(k, o, got):
 
 class Kind:
     """What we know of a gateway: its name, the keys it asks for, where to get them, and limits in tomans.
-    `hop`: the visitor must come from a page of ours; `crypto`: paid slowly, and priced in dollars."""
+    `hop`: the visitor must come from a page of ours; `crypto`: paid slowly, and priced in dollars;
+    `extra`: keys that may be left out; `probe(k)`: lines about the keys, asked without making a payment."""
 
-    def __init__(self, title, keys, site, open, verify, low=1000, high=0, hop=False, crypto=False, slow=False):
+    def __init__(self, title, keys, site, open, verify, low=1000, high=0, hop=False, crypto=False, slow=False, extra=None, probe=None):
+        self.extra, self.probe = extra or {}, probe
         self.title, self.keys, self.site, self.open, self.verify = title, keys, site, open, verify
         self.low, self.high, self.hop, self.crypto, self.slow = low, high, hop, crypto, slow or crypto
 
@@ -328,11 +409,15 @@ KINDS = {
     "bitpay": Kind("بیت‌پی", {"key": "کلید API"}, "bitpay.ir", bitpay_open, bitpay_verify),
     "sizpay": Kind("سیزپی", {"merchant": "MerchantID", "terminal": "TerminalID", "key": "کلید اول", "iv": "کلید دوم"}, "sizpay.ir", sizpay_open, sizpay_verify, hop=True),
     "vanda": Kind("وندا پرداخت", {"pin": "پین درگاه"}, "vandapardakht.ir", vanda_open, vanda_verify),
-    "noapay": Kind("نواپی", {"key": "کلید API"}, "noapay.org", noapay_open, noapay_verify, slow=True),
+    "noapay": Kind("نواپی", {"key": "کلید API"}, "noapay.org", noapay_open, noapay_verify, slow=True, extra={"secret": "Webhook Secret"}, probe=noapay_probe),
     "tetra": Kind("تتراپی", {"key": "کلید API"}, "tetra98.com", tetra_open, tetra_verify),
-    "plisio": Kind("پلیسیو · رمزارز", {"key": "Secret Key"}, "plisio.net", plisio_open, plisio_verify, crypto=True),
-    "nowpay": Kind("نوپیمنتز · رمزارز", {"key": "API Key"}, "nowpayments.io", nowpay_open, nowpay_verify, crypto=True),
+    "plisio": Kind("پلیسیو · رمزارز", {"key": "Secret Key"}, "plisio.net", plisio_open, plisio_verify, crypto=True, probe=plisio_probe),
+    "nowpay": Kind("نوپیمنتز · رمزارز", {"key": "API Key"}, "nowpayments.io", nowpay_open, nowpay_verify, crypto=True, probe=nowpay_probe),
 }
+# The coin Plisio's page opens on, by its own name for it; the visitor may still choose another.
+COINS = {"USDT_TRX": "تتر TRC20", "USDT_BSC": "تتر BEP20", "USDT_TON": "تتر TON", "TRX": "ترون", "TON": "تون", "BNB": "بی‌ان‌بی",
+         "BTC": "بیت‌کوین", "ETH": "اتریوم", "LTC": "لایت‌کوین", "DOGE": "دوج‌کوین", "SOL": "سولانا"}
+PAYERS = {"": "طبق تنظیم خود نواپی", "buyer": "با مشتری", "split": "نصف با مشتری، نصف با شما"}
 
 
 # ---- what the owner has set
@@ -346,6 +431,9 @@ class Gate(Input):
     cashback: int = Field(default=0, ge=0, le=50)
     cashback_min: int = Field(default=0, ge=0, le=10**9)
     since: int = 0  # when the cashback was set, so older top-ups bring none
+    payer: str = Field(default="", pattern="^(|buyer|split)$")  # of NoaPay's fee
+    inside: bool = False  # NoaPay's card and receipt within the bot
+    coin: str = Field(default="", pattern="^[A-Z_]{0,12}$")  # Plisio's first
     position: int = 0
     keys: str = ""
     version: int = 0
@@ -411,14 +499,18 @@ def dollars(c, toman):
 
 # ---- an order
 
-def begin(c, uid, id, toman, gate, title):
+def begin(c, uid, id, toman, gate, plan):
     """Opens a payment; what goes into the order's snapshot."""
+    import perks
+
     kind, origin = KINDS[gate.id], os.environ.get("PV_ORIGIN", "")
     check(kind.low <= toman and (not kind.high or toman <= kind.high),
           f"این درگاه مبلغ {kind.low:,}" + (f" تا {kind.high:,}" if kind.high else " به بالا") + " تومان را می‌پذیرد؛ روش دیگری انتخاب کنید.")
-    o = dict(id=id, toman=toman, rial=toman * 10, title=title[:100], back=f"{origin}/pay/back/{gate.id}/{id}")
+    o = dict(id=id, toman=toman, rial=toman * 10, title=plan["title"][:100], back=f"{origin}/pay/back/{gate.id}/{id}",
+             **{x: v for x in ("payer", "inside", "coin") if (v := getattr(gate, x))})
     if kind.crypto:
-        o["usd"] = dollars(c, toman)
+        own = perks.own_dollars(plan, toman)
+        o["usd"] = f"{math.ceil(own * 100 - 1e-6) / 100:.2f}" if own else dollars(c, toman)
     peer = c.execute("SELECT peer FROM member WHERE id=?", (uid,)).fetchone()[0]
     try:
         out = kind.open(opened(gate), dict(o, peer=peer))

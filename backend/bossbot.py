@@ -54,6 +54,7 @@ def allowed(c, admin, origin, ref):
         [("✏️ سقف خرید روزانه", "+f:daymax:" + ref), ("✏️ سقف اعتبار", "+f:line:" + ref)],
         [onoff(not m["nocard"], "uc:" + ref), ("💳 کارت به کارت", "uc:" + ref)],
         [onoff(bool(p["verified"]), "uv:" + ref), ("👤 شماره تأیید شده", "uv:" + ref)],
+        [onoff(bool(p["tester"]), "un:" + ref), ("🎁 تست بدون سقف", "un:" + ref)],
         *([[("🎁 تخفیف هر دسته", "+f:percents:" + ref)]] if m["agent"] and titles else []),
         [("🧾 پرداختی‌ها", "pw:" + ref)],
         *([[(f"🟢 روشن کردن سرویس‌ها · {len(off)}", "uO:" + ref, BUY)]] if off else []),
@@ -332,7 +333,7 @@ def answered(c, admin, origin, kind, ref, text):
     return feature(c, admin, origin, "extra")
 
 
-ROUTES = {"ul": (allowed, 1), "uc": (turn("nocard=1-nocard"), 1), "uv": (verified, 1), "uo": (stop_ask, 1), "uq": (powered(False), 2), "uO": (powered(True), 1),
+ROUTES = {"ul": (allowed, 1), "uc": (turn("nocard=1-nocard"), 1), "uv": (verified, 1), "un": (turn("tester=1-tester"), 1), "uo": (stop_ask, 1), "uq": (powered(False), 2), "uO": (powered(True), 1),
           "pw": (payments, 1), "of": (offers, 0), "oD": (offer_drop, 1), "an": (answers, 0), "aD": (answer_drop, 1), "aR": (answer_pick, 1), "aS": (answer_send, 2),
           "sk": (shelf, 1), "sD": (shelf_ask, 1), "sY": (shelf_clear, 1), "pf": (starts_on, 2), "cu": (coupon_public, 2)}
 LATER = {"xw": (words_out, 0)}

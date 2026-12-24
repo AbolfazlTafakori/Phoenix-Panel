@@ -200,6 +200,7 @@ class Resource(Input):
     agents: bool = False  # a coupon or a plan for resellers only
     after: str = Field(default="", max_length=600)  # what buyers of this plan are told with it
     cap: int = Field(default=0, ge=0, le=10**7)  # how many of this plan may be sold; 0 is no limit
+    usd: int = Field(default=0, ge=0, le=10**9)  # its price in cents, where the owner has set one apart from the rate
     cards: list[str] = Field(default_factory=list, max_length=20)  # the only bank cards this plan is paid to; none is all
     # Of a card or a coin: what it is offered for, and a cashback in place of the common one.
     buy: bool = True
@@ -358,7 +359,7 @@ def actor(c, request, admin=False, write=False):
     return user["id"]
 
 
-KEPT = "cards", "buy", "fill", "cashback", "cashback_min", "on_first", "after", "cap", "agents", "public", "position"
+KEPT = "cards", "buy", "fill", "cashback", "cashback_min", "on_first", "after", "cap", "agents", "public", "position", "usd"
 
 
 def kept(c, d):
@@ -566,8 +567,13 @@ def prepare_plan(c, uid, plan, service=None, manual=False):
         else:
             theirs = c.execute("SELECT prefix,suffix FROM member WHERE id=?", (uid,)).fetchone()
             plan.update({k: theirs[k] for k in ("prefix", "suffix") if theirs[k]})
-        tunnels = json.loads(binding["tunnels"]) if binding["tunnels"] else [binding["tunnel"]]
-        plan.update(wui_panel=binding["panel"], wui_tunnel=binding["tunnel"], wui_tunnels=tunnels)
+        import nodes
+
+        tunnels = nodes.tunnels_of(binding)
+        if not service and not manual:
+            tunnels = nodes.open_to(c, c.execute("SELECT agent FROM member WHERE id=?", (uid,)).fetchone()[0], binding["panel"], tunnels)
+            check(tunnels, "سرور این پلن فعلاً فروش تازه ندارد؛ پلن دیگری انتخاب کنید.")
+        plan.update(wui_panel=binding["panel"], wui_tunnel=tunnels[0], wui_tunnels=tunnels)
         check(manual or settings(c).get("auto"), "تحویل خودکار این پلن فعال نیست.")
     if service:
         service_row = compatible(c, uid, service, plan)
@@ -577,6 +583,12 @@ def prepare_plan(c, uid, plan, service=None, manual=False):
         blocked = renewal_block(service_row, bought(c, service), previous_panel,
                                 binding["panel"] if binding else None, plan, manual)
         check(not blocked, blocked)
+        import growth
+        import nodes
+
+        check(manual or nodes.allows(c, "renews", service), "سرور این سرویس تمدید ندارد؛ یک سرویس تازه بخرید.")
+        if plan["category"] == "config" and not growth.load(c).stack:
+            plan["fresh"] = True  # What is left of the old term and volume is not carried over.
         if binding:
             check(not c.execute(
                 "SELECT 1 FROM sale WHERE requested=? AND (state IN ('quoted','pending_review') OR (state='approved' AND delivery!='delivered'))",
@@ -599,7 +611,7 @@ def bill(c, uid, id, base, method, destination, snap, unique):
         gate = gateways.one(c, destination or "resid")
         check(gate.enabled and gateways.ready(gate) and (gate.fill if filling else gate.buy), "این درگاه الان فعال نیست؛ روش دیگری انتخاب کنید.", 503)
     if method == "gateway" and gate.id != "resid":
-        snap["gateway"] = gateways.begin(c, uid, id, base, gate, snap["plan"]["title"])
+        snap["gateway"] = gateways.begin(c, uid, id, base, gate, snap["plan"])
     elif method == "gateway":
         check(resid.configured(), "درگاه پرداخت تنظیم نشده است.", 503)
         try:
@@ -1226,8 +1238,8 @@ def deliver(c, r, credential):
         c.execute(
             "UPDATE service SET ends=?,capacity=capacity+?,paused=0 WHERE id=?",
             # 0 is "no end" and "no quota"; a renewal leaves both as they are.
-            (s["ends"] if plan["category"] == "panel" or not s["ends"] else max(now(), s["ends"]) + days,
-             0 if unlimited or not s["capacity"] else plan["gb"] * s["bytes_per_gb"], sid),
+            (s["ends"] if plan["category"] == "panel" or not s["ends"] else (now() if plan.get("fresh") else max(now(), s["ends"])) + days,
+             0 if unlimited or not s["capacity"] else plan["gb"] * s["bytes_per_gb"] + (s["used"] - s["capacity"]) * bool(plan.get("fresh")), sid),
         )
     else:
         check(
@@ -1404,20 +1416,25 @@ def data(request: Request):
             for r in c.execute(
                 "SELECT body FROM resource"
                 + (
-                    " WHERE kind<>'gateway'"  # Its keys, though sealed, stay here.
+                    " WHERE kind NOT IN ('gateway','logo')"  # Its keys, though sealed, stay here.
                     if admin
                     else " WHERE enabled=1 AND kind IN ('type','plan','lesson','card','crypto')"
                 )
             )
         ]
         if not admin:
-            available = {p["id"] for p in products if p["kind"] == "type"}
+            import nodes
+
+            available, shut = {p["id"] for p in products if p["kind"] == "type"}, nodes.shut(c, u["agent"])
             products = [
                 p
                 for p in products
                 if p["kind"] != "plan"
                 or (not p.get("type_id") or p["type_id"] in available) and (not p.get("agents") or u["agent"])
             ]
+            for p in products:
+                if p.get("kind") == "plan" and p["id"] in shut:
+                    p["closed"] = True  # For renewals only: its servers take nobody new.
         for p in products:
             if p.get("kind") == "crypto":
                 p["rate"] = chains.rate(c, p, now())
@@ -1456,6 +1473,8 @@ def data(request: Request):
             )
         )
         if not admin:
+            import growth
+
             panels = {r["plan"]: r["panel"] for r in c.execute("SELECT plan,panel FROM wui_plan")}
             for s in services:
                 last = bought(c, s["id"])
@@ -1463,7 +1482,7 @@ def data(request: Request):
                     "SELECT provider,external_id FROM provider_service WHERE service_id=?", (s["id"],)
                 ).fetchone()
                 # What this service may be renewed with, and nothing else.
-                s["renewals"] = [
+                s["renewals"] = [] if not growth.load(c).renewal or not nodes.allows(c, "renews", s["id"]) else [
                     p["id"] for p in products
                     if p["kind"] == "plan" and not renewal_block(s, last, mapping, panels.get(p["id"]), p)
                 ]
@@ -1492,6 +1511,7 @@ def data(request: Request):
                     for k in ("announcement", "priority", "sales", "warn", "auto")
                     if k in policy
                 },
+                "afresh": not admin and not growth.load(c).stack,
                 "gateway": bool(gates),
                 "gateways": gates,
             },

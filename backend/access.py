@@ -913,6 +913,8 @@ def as_member(c, uid, event, row, later, turn=lambda screen: screen):
         choice = error.detail
     screen = ((salesbot.esc(choice), [[salesbot.HOME]]) if choice
               else salesbot.member(c, uid, event, ORIGIN, fetch_photo(row), later))
+    if screen and not growth.load(c).miniapp:
+        screen = salesbot.outside_app(screen)
     return turn(screen) if screen else None
 
 
@@ -1144,6 +1146,16 @@ def shared_design(name: str):
         "یافت نشد.",
         404,
     )
+    if name.startswith("brand") or name == "patch.css":
+        with conn() as c:
+            kept = c.execute("SELECT body FROM resource WHERE kind='logo' AND id='main'").fetchone()
+        if kept and name == "patch.css":
+            # Ours is drawn in one colour and tinted; the owner's keeps its own.
+            css = (ROOT.parent / "frontend" / name).read_text(encoding="utf-8")
+            return Response(css + "\n.pvLogo img,.brand img,.ops .brand img,.brand-mark img,.orbit img{filter:none!important}\n", media_type="text/css")
+        if kept:
+            data = base64.b64decode(json.loads(kept[0])["data"])
+            return Response(data, media_type="image/png" if data[:4] == b"\x89PNG" else "image/jpeg" if data[:2] == b"\xff\xd8" else "image/webp")
     kinds = {".png": "image/png", ".webp": "image/webp"}
     return Response(
         (ROOT.parent / "frontend" / name).read_bytes(),

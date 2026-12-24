@@ -121,8 +121,8 @@ Views.plans = (kind, sid='') => {
     renewed = sid && db.services.find((s) => s.id === sid),
     // A renewal offers only what the server accepts for this very service.
     types = db.types.filter((t) => t.kind === kind && t.active)
-      .map((t) => renewed ? {...t, plans: t.plans.filter((p) => renewed.renewals.includes(p.id))} : t)
-      .filter((t) => !renewed || t.plans.length),
+      .map((t) => renewed ? {...t, plans: t.plans.filter((p) => renewed.renewals.includes(p.id))} : {...t, plans: t.plans.filter((p) => !p.closed)})
+      .filter((t) => t.plans.length),
     activeType = types.find(t=>t.id===picked[kind]) || types[0];
   if (!activeType)
     return (
@@ -708,6 +708,7 @@ Views.renew = (kind) => {
         ["سقف کاربر",p.category==="panel" && p.user_limit ? n(p.user_limit) : ""],
         ["قیمت پلن","<strong>"+money(p.price)+"</strong>"],
       ])}
+      ${service && p.category==="config" && data.policy.afresh ? "<p>حجم و زمان باقی‌مانده به دورهٔ تازه اضافه نمی‌شود.</p>" : ""}
       ${fields([["coupon","کد تخفیف (اختیاری)","text","",'dir="ltr" autocomplete="off"']],esc)}
       <div class="field"><span>روش پرداخت</span><div class="types payTabs">${offered.map(([id,glyph])=>btn("paymentMethod",methods[id],glyph,"",id)).join("")}</div></div>
       <div class="method stack"></div>

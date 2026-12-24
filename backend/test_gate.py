@@ -747,7 +747,7 @@ class TestGate(unittest.TestCase):
             self.assertIn("⚠️", tap(page, "خاموش")["text"])
             tap(tap(tap(home, "پلن"), "پنجاه"), "خاموش")
             self.assertEqual(one("SELECT enabled FROM resource WHERE kind='plan'"), 0)
-            tap(tap(tap(tap(home, "تنظیمات"), "وضعیت دکمه"), "فروش"), "بله")
+            tap(tap(tap(tap(home, "تنظیمات ربات"), "وضعیت دکمه"), "فروش"), "بله")
             self.assertFalse(json.loads(one("SELECT body FROM resource WHERE kind='settings'"))["sales"])
             self.assertIn("فروش متوقف", say("/admin")["text"])
 

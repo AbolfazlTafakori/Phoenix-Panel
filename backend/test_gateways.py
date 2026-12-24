@@ -21,8 +21,9 @@ class Bank:
         if self.down:
             raise httpx.ConnectError("down")
         u = request.url
-        raw = request.content.decode()
-        q = dict(u.params) | (json.loads(raw) if raw.startswith("{") else dict(parse_qsl(raw)))
+        raw = request.content.decode("utf-8", "replace")
+        self.last = request
+        q = dict(u.params) | (json.loads(raw) if raw.startswith("{") else {} if raw.startswith("--") else dict(parse_qsl(raw)))
         self.asked.append((u.host, u.path, q, request.headers))
         out = getattr(self, u.host.split(".")[-2])(u.path, q)
         return httpx.Response(200, text=out) if isinstance(out, str) else httpx.Response(200, json=out)
@@ -93,6 +94,17 @@ class Bank:
                                      "vanda_tracking_code": 123456789012345678}, **self.lie)}
 
     def noapay(self, path, q):
+        if path.endswith("/me"):
+            return {"success": True, "data": {"is_active": True}}
+        if path == "/api/v2":
+            return {"success": True, "data": {"enabled": False}}
+        if path.endswith("receipt"):
+            return {"success": False, "error_code": "INVOICE_EXPIRED"} if self.once else {"success": True, "data": {"receipt": "submitted"}}
+        if path == "/api/v2/invoices":
+            self.order = q
+            return {"success": True, "data": {"invoice": {"id": 91, "hosted_url": "https://noapay.org/h/91", "amount": {"total_toman": q["amount_toman"] + 7}, "card": {"number": "6037991234567893", "holder": "رضایی", "bank": "ملی"}}}}
+        if path == "/api/v2/invoices/91":
+            return {"success": True, "data": {"invoice": dict({"id": 91, "status": "paid" if self.paid else "under_review", "external_ref": self.order["external_ref"], "amount": {"total_toman": self.order["amount_toman"] + 7}}, **self.lie)}}
         if path.endswith("create"):
             self.order = q
             return {"success": True, "data": {"invoice_token": "N", "payment_url": "https://noapay.org/p/N", "total_toman": q["amount"] + 5}}
@@ -108,6 +120,8 @@ class Bank:
         if path.endswith("new"):
             self.order = q
             return {"status": "success", "data": {"txn_id": "txn0001", "invoice_url": "https://plisio.net/invoice/1"}}
+        if "balances" in path:
+            return {"status": "error", "data": {"message": "bad key"}}
         if path.endswith("txn0001"):
             return {"data": {"status": "cancelled duplicate" if self.paid else "new"}}
         return {"data": {"status": "completed" if self.paid else "pending", "params": dict({"order_number": self.order["order_number"], "source_amount": self.order["source_amount"], "source_currency": "USD"}, **self.lie)}}
@@ -316,6 +330,76 @@ class Gates(base.Care):
             self.assertEqual(web.post(f"/pay/back/sizpay/{id}", content=b"x" * 70_000, headers={"content-type": "application/json"}).status_code, 413)
             self.assertEqual(web.get("/pay/go/" + id).headers["referrer-policy"], "origin")
             self.assertEqual(r.headers["referrer-policy"], "no-referrer")
+
+    def test_noapay_in_the_bot(self):
+        ref = short("noapay")
+        g = self.set_up("noapay")
+        self.assertIn("Webhook Secret", self.desk(f"yt:{ref}:inside:{g.version}")[0])
+        self.desk(text="k-1\nwh-1", told="#gkey_" + ref)
+        for what in ("inside", "payer", "payer"):
+            self.desk(f"yt:{ref}:{what}:{gateways.one(self.c, 'noapay').version}")
+        self.c.execute("UPDATE member SET peer='778899' WHERE id=?", (self.ann,))
+        order = self.quote("noapay")
+        self.assertEqual((self.bank.order["split_fee"], self.bank.order["user_telegram_id"]), (True, 778899))
+        self.assertNotIn("fee_on_user", self.bank.order)
+        # Signed as NoaPay's documentation lays down.
+        import hashlib
+        import hmac
+
+        def signed(raw):
+            h = self.bank.last.headers
+            text = "\n".join((h["X-Starbot-Timestamp"], h["X-Starbot-Nonce"], self.bank.last.method, self.bank.last.url.path, hashlib.sha256(raw).hexdigest()))
+            return h["X-Starbot-Request-Signature"] == "v1=" + hmac.new(b"wh-1", text.encode(), hashlib.sha256).hexdigest()
+
+        self.assertTrue(signed(self.bank.last.content))
+        self.assertNotIn("wh-1", self.one("SELECT snapshot FROM sale WHERE id=?", order))
+        text, rows = self.tap(self.ann, "i:" + short(order))
+        self.assertIn("6037991234567893", text)
+        self.assertIn(f"copy:{self.bank.order['amount_toman'] + 7}", str(rows))
+        send = lambda: salesbot.member(self.c, self.ann, {"photo": "p", "text": "", "told": ""}, ORIGIN, lambda _: b"jpeg", [])
+        self.assertIn("رسید به درگاه رسید", send()[0])
+        self.assertTrue(signed(b"") and b"jpeg" in self.bank.last.content)
+        self.bank.once = True
+        self.assertIn("نپذیرفت", send()[0])
+        self.assertFalse(gateways.settle(order))
+        self.bank.paid = True
+        for lie in ({"external_ref": "x"}, {"amount": {"total_toman": 5}}, {"status": "partial_payment"}):
+            self.bank.lie = lie
+            self.assertFalse(gateways.settle(order), lie)
+        self.bank.lie = {}
+        self.assertTrue(gateways.settle(order))
+        self.assertEqual(self.state(order), "approved")
+        # Without a Telegram account, its own page as before; and without the secret, off.
+        self.c.execute("UPDATE member SET peer=NULL WHERE id=?", (self.ann,))
+        self.quote("noapay")
+        self.assertEqual(self.bank.asked[-1][1], "/api/v1/invoice/create")
+        self.desk(text="k-1", told="#gkey_" + ref)
+        self.assertFalse(gateways.one(self.c, "noapay").inside)
+
+    def test_keys_are_tried(self):
+        for id, said in (("noapay", "فعال"), ("plisio", "bad key")):
+            self.set_up(id)
+            later = []
+            with patch("bots.deliver") as told, patch("bots.get"):
+                self.desk("yk:" + short(id), later=later)
+                later[0]()
+            self.assertIn(said, told.call_args.args[2][0])
+
+    def test_first_coin(self):
+        self.set_up("plisio")
+        ref = short("plisio")
+        self.desk(f"ym:{ref}:USDT_TRX:{gateways.one(self.c, 'plisio').version}")
+        self.quote("plisio")
+        self.assertEqual(self.bank.order["currency"], "USDT_TRX")
+        self.desk(f"ym:{ref}:-:{gateways.one(self.c, 'plisio').version}")
+        self.quote("plisio")
+        self.assertNotIn("currency", self.bank.order)
+
+    def test_dollar_price_at_the_gateway(self):
+        self.set_up("plisio")
+        self.desk(text="2.5", told="#pusd_" + short("p"))
+        self.quote("plisio")
+        self.assertEqual(self.bank.order["source_amount"], "2.50")
 
     def test_keys_stay_here(self):
         self.set_up("zarinpal")

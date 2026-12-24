@@ -38,7 +38,7 @@ class Ways(base.Care):
 
     def test_every_button_has_an_owner(self):
         """A new button is either in an area a helper may get or on this list, never forgotten."""
-        mine = {"hp", "ht", "hc", "hq", "hx", "xp", "cl", "pc", "cc"}
+        mine = {"hp", "ht", "hc", "hq", "hx", "xp", "cl", "pc", "cc", "ad", "nx", "ny"}
         parts = [adminbot, *adminbot.parts()]
         buttons = {k for x in parts for k in (*x.ROUTES, *getattr(x, "LATER", {}))} | {"z", "W", "A"}
         areas = set().union(*(a[1] for a in club.AREAS.values()))
@@ -47,7 +47,7 @@ class Ways(base.Care):
         self.assertEqual(areas - buttons - {"tf"}, set())
         asks = {k for x in parts for k in x.ASK}
         given = set().union(*(a[2] for a in club.AREAS.values()))
-        self.assertEqual(asks - given - {"helper", "post", "grow"}, set())
+        self.assertEqual(asks - given - {"helper", "post", "grow", "nnew", "nlogin"}, set())
         self.assertEqual(given - asks, set())
         self.assertLessEqual(set(club.ABOUT), set(adminbot.GROWTH))
 
@@ -332,6 +332,298 @@ class Ways(base.Care):
         news = [j["body"] for j in self.own_jobs() if j["body"].startswith("⌛")]
         self.assertEqual(len(news), 1)
         self.assertIn("2 سرویس", news[0])
+
+    # ---- the servers behind the plans
+
+    def wire(self):
+        import nodes
+
+        self.c.execute("INSERT INTO wui_panel(id,title,base_url,token) VALUES('p1','P','https://p.test',?)", (shop.cipher().encrypt(b"wuo_a").decode(),))
+        self.c.execute("INSERT INTO wui_plan(plan,panel,tunnel,tunnels) VALUES('p','p1',1,'[1, 2]')")
+        nodes.saw(self.c, "p1", [{"id": 1, "name": "de"}, {"id": 2, "name": "nl"}, {"id": 3, "name": "fr"}])
+        self.c.execute("UPDATE resource SET body=? WHERE kind='settings'", (json.dumps(dict(self.body("settings", "main"), auto=True)),))
+        return nodes, lambda t: short(self.one("SELECT id FROM node WHERE tunnel=?", t))
+
+    def shelved(self, uid):
+        return {p["id"] for s in salesbot.shelf(self.c, uid) for p in s[2]}
+
+    def test_servers(self):
+        nodes, ref = self.wire()
+        prepared = lambda **more: shop.prepare_plan(self.c, self.ann, dict(self.body("plan", "p"), id="p"), **more)
+        self.assertEqual(prepared()["wui_tunnels"], [1, 2])
+        self.desk(f"nt:{ref(1)}:sells:0")
+        self.assertEqual((prepared()["wui_tunnel"], prepared()["wui_tunnels"]), (2, [2]))
+        self.assertEqual(prepared(manual=True)["wui_tunnels"], [1, 2])  # The owner gives from what they like.
+        self.assertIn("p", self.shelved(self.ann))
+        self.desk(f"nw:{ref(2)}:agents")
+        self.assertNotIn("p", self.shelved(self.ann))
+        self.refused(prepared)
+        self.c.execute("UPDATE member SET agent=10 WHERE id=?", (self.ann,))
+        self.assertIn("p", self.shelved(self.ann))
+        self.assertEqual(prepared()["wui_tunnels"], [2])
+        self.desk(f"nw:{ref(2)}:buyers")
+        self.refused(prepared)
+        self.assertEqual(perks.sold_on(self.c, "p1", 10), set())
+        self.assertEqual(perks.sold_on(self.c, "p1"), {2})
+        # A name of the owner's, and back to the panel's.
+        self.desk(text="🇩🇪 آلمان", told=f"#nname_{ref(1)}")
+        self.assertEqual(nodes.called(self.c, "p1", 1), "🇩🇪 آلمان")
+        self.desk(text="-", told=f"#nname_{ref(1)}")
+        self.assertEqual(nodes.called(self.c, "p1", 1), "de")
+
+    def sold_here(self, tunnels=(1,)):
+        """A service of ann's that was made on these servers."""
+        sid, plan = shop.key(), dict(self.body("plan", "p"), id="p", wui_panel="p1", wui_tunnel=tunnels[0], wui_tunnels=list(tunnels))
+        self.c.execute("INSERT INTO service(id,uid,kind,title,credential,ends,capacity,used,bytes_per_gb) VALUES(?,?,'config','x',?,?,?,?,?)",
+                       (sid, self.ann, shop.cipher().encrypt(b"vless://x").decode(), shop.now() + 10 * DAY, 50 * 10**9, 20 * 10**9, 10**9))
+        self.c.execute("INSERT INTO provider_service VALUES(?,'wui:p1',?)", (sid, str(len(sid)) + str(shop.now())))
+        id = growth.record(self.c, self.ann, {"plan": plan, "discount": 0, "base": 0}, 0, shop.key(), "x")
+        self.c.execute("UPDATE sale SET state='approved',delivery='delivered',service_id=? WHERE id=?", (sid, id))
+        return sid
+
+    def test_server_is_full(self):
+        nodes, ref = self.wire()
+        sid = self.sold_here()
+        self.assertEqual(nodes.holds(self.c), {("p1", 1): 1})
+        self.desk(text="1", told=f"#ncap_{ref(1)}")
+        self.assertEqual(nodes.open_to(self.c, 0, "p1", [1, 2]), [2])
+        self.c.execute("UPDATE service SET place=2 WHERE id=?", (sid,))  # Moved, its place is free again.
+        nodes_now = lambda: (self.c.known.clear(), nodes.holds(self.c))[1]
+        self.assertEqual(nodes_now(), {("p1", 2): 1})
+        self.assertEqual(nodes.open_to(self.c, 0, "p1", [1, 2]), [1, 2])
+        self.c.execute("UPDATE service SET ends=? WHERE id=?", (shop.now() - 5, sid))
+        self.assertEqual(nodes_now(), {})
+
+    def test_server_without_renewal(self):
+        nodes, ref = self.wire()
+        sid, row = self.sold_here(), lambda: self.c.execute("SELECT * FROM service WHERE title='x'").fetchone()
+        self.on(extra=True, gb_price=1000)
+        self.assertTrue(salesbot.renewals(self.c, row())[1])
+        self.assertTrue(growth.extras(self.g(), row(), self.c))
+        self.desk(f"nt:{ref(1)}:renews:0")
+        self.desk(f"nt:{ref(1)}:extends:0")
+        self.assertFalse(salesbot.renewals(self.c, row())[1])
+        self.assertFalse(growth.extras(self.g(), row(), self.c))
+        self.refused(shop.prepare_plan, self.c, self.ann, dict(self.body("plan", "p"), id="p"), sid)
+        self.assertTrue(shop.prepare_plan(self.c, self.ann, dict(self.body("plan", "p"), id="p"), sid, manual=True))
+        # Closed to new buyers, a server still renews what it has.
+        self.desk(f"nt:{ref(1)}:renews:1")
+        for t in (1, 2):
+            self.desk(f"nt:{ref(t)}:sells:0")
+        self.assertNotIn("p", self.shelved(self.ann))
+        self.assertTrue(salesbot.renewals(self.c, row())[1])
+
+    def test_renewal_begins_anew(self):
+        self.wire()
+        sid = self.sold_here()
+        plan = lambda: shop.prepare_plan(self.c, self.ann, dict(self.body("plan", "p"), id="p"), sid)
+        self.assertNotIn("fresh", plan())
+        self.on(stack=False)
+        p = plan()
+        self.assertTrue(p["fresh"])
+        id = growth.record(self.c, self.ann, {"plan": p, "discount": 0, "base": 0}, 0, shop.key(), "x", sid)
+        shop.deliver(self.c, self.c.execute("SELECT * FROM sale WHERE id=?", (id,)).fetchone(), "")
+        s = self.c.execute("SELECT * FROM service WHERE id=?", (sid,)).fetchone()
+        self.assertEqual(s["capacity"], 20 * 10**9 + p["gb"] * 10**9)
+        self.assertAlmostEqual(s["ends"], shop.now() + p["days"] * DAY, delta=5)
+        # The panel is told the same.
+        import wui
+
+        told, w = {}, wui.WUI("https://p.test", "t")
+        row = {"id": 5, "quotaBytes": 50 * 10**9, "usedBytes": 20 * 10**9, "expiresAt": "2099-01-01T00:00:00+00:00"}
+        w.reconcile = lambda order: {}
+        w.request = lambda method, path, json=None, **_: told.update(json) if json else row
+        w.renew("o", "5", p)
+        self.assertEqual(told["quotaBytes"], (20 + p["gb"]) * 10**9)
+        self.assertLess(told["expiresAt"], "2099")
+        w.renew("o", "5", {**p, "fresh": False})
+        self.assertEqual(told["quotaBytes"], (50 + p["gb"]) * 10**9)
+        self.assertGreater(told["expiresAt"], "2099")
+
+    def test_panels(self):
+        nodes, ref = self.wire()
+        found = [{"id": 7, "name": "tr"}]
+        with patch("wui.WUI.tunnels", return_value=found):
+            self.assertIn("⚠️", self.desk(text="نو\nhttp://q.test\nwuo_b", told="#nnew")[0])
+            self.assertIn("⚠️", self.desk(text="نو\nhttps://q.test\nabc", told="#nnew")[0])
+            self.assertIn("وصل شد", self.desk(text="نو\nhttps://q.test\nwuo_b", told="#nnew")[0])
+            self.assertIn("قبلاً", self.desk(text="نو\nhttps://q.test\nwuo_b", told="#nnew")[0])
+            new = self.one("SELECT id FROM wui_panel WHERE title='نو'")
+            self.assertNotIn("wuo_b", self.one("SELECT token FROM wui_panel WHERE id=?", new))
+            # Another panel in place of this one would leave its services nowhere.
+            sid = self.sold_here()
+            with patch("wui.WUI.request", side_effect=ValueError):
+                self.assertIn("روی این پنل نیستند", self.desk(text="https://z.test\nwuo_c", told="#nlogin_" + short("p1"))[0])
+            with patch("wui.WUI.request", return_value={}):
+                self.assertIn("ثبت شد", self.desk(text="https://z.test\nwuo_c", told="#nlogin_" + short("p1"))[0])
+        self.assertIn("سرویس مشتری", self.desk("nx:" + short("p1"))[0])
+        self.assertIn("سرویس مشتری", self.desk("ny:" + short("p1"))[0])
+        self.assertTrue(self.one("SELECT count(*) FROM wui_panel WHERE id='p1'"))
+        self.desk("ny:" + short(new))
+        self.assertEqual(self.one("SELECT count(*) FROM wui_panel"), 1)
+        self.assertEqual(self.one("SELECT count(*) FROM node WHERE panel=?", new), 0)
+        # Gone from the panel: kept while a plan needs it, else forgotten.
+        nodes.saw(self.c, "p1", [{"id": 1, "name": "de2"}])
+        self.assertEqual([(r["tunnel"], r["title"], r["live"]) for r in self.c.execute("SELECT * FROM node ORDER BY tunnel")][:2], [(1, "de2", 1), (2, "nl", 0)])
+        self.assertEqual(self.one("SELECT count(*) FROM node WHERE tunnel=3"), 0)
+
+    def test_new_plan(self):
+        nodes, ref = self.wire()
+        self.desk(text="دستهٔ نو", told="#knew")
+        t = next(r["id"] for r in self.c.execute("SELECT id,body FROM resource WHERE kind='type'") if json.loads(r["body"])["title"] == "دستهٔ نو")
+        shown = self.desk(text="ماهانه\n250,000\n30 50", told="#pnew_" + short(t))
+        id = next(r["id"] for r in self.c.execute("SELECT id,body FROM resource WHERE kind='plan'") if "ماهانه" in r["body"])
+        p = self.body("plan", id)
+        self.assertEqual((p["price"], p["days"], p["gb"], p["type_id"], p["enabled"]), (250_000, 30, 50, t, False))
+        self.assertIn(f"nj:{short(id)}:{ref(3)}:1", self.actions(shown))
+        for at in (3, 1):
+            self.desk(f"nj:{short(id)}:{ref(at)}:1")
+        self.assertEqual(nodes.tunnels_of(self.c.execute("SELECT * FROM wui_plan WHERE plan=?", (id,)).fetchone()), [1, 3])
+        self.desk(f"nj:{short(id)}:{ref(3)}:0")
+        self.desk(f"nj:{short(id)}:{ref(1)}:0")
+        self.assertEqual(self.one("SELECT count(*) FROM wui_plan WHERE plan=?", id), 0)
+        # A section goes only when nothing in it is for sale or was ever sold; its idle plans go with it.
+        self.desk(f"T:{short(id)}:{self.body('plan', id)['version']}")
+        self.assertIn("1 پلن", self.desk("kd:" + short(t))[0])
+        self.desk(f"ky:{short(t)}:{self.body('type', t)['version']}")
+        self.assertTrue(self.one("SELECT count(*) FROM resource WHERE kind='type' AND id=?", t))
+        self.desk(f"T:{short(id)}:{self.body('plan', id)['version']}")
+        self.assertIn("4 پلن خاموش", self.desk("kd:" + short(t))[0])
+        self.desk(f"ky:{short(t)}:{self.body('type', t)['version']}")
+        self.assertFalse(self.one("SELECT count(*) FROM resource WHERE kind='type' AND id=?", t))
+        self.assertNotIn(t, [p.get("type_id") for p in adminbot.plan_rows(self.c)])
+
+    def test_dollar_price(self):
+        self.on(dollar=True, dollar_price=80_000)
+        self.desk(text="2.5", told="#pusd_" + short("p"))
+        p = self.body("plan", "p")
+        self.assertEqual(p["usd"], 250)
+        self.assertEqual(perks.dollars(self.c, self.g(), p["price"], p), "2.50 دلار")
+        self.assertEqual(perks.dollars(self.c, self.g(), p["price"] // 2, p), "1.25 دلار")
+        self.assertIn("⚠️", self.desk(text="دو", told="#pusd_" + short("p"))[0])
+
+    def test_site_says_the_same(self):
+        """What the bot hides or explains, the site does too."""
+        nodes, ref = self.wire()
+        self.sold_here()
+        for r in list(self.c.execute("SELECT * FROM resource")):  # As the shop itself writes them.
+            body = dict(json.loads(r["body"]), kind=r["kind"], id=r["id"], enabled=bool(r["enabled"]))
+            self.c.execute("UPDATE resource SET body=? WHERE kind=? AND id=?", (json.dumps(body), r["kind"], r["id"]))
+
+        def seen(uid):
+            u = self.c.execute("SELECT * FROM member WHERE id=?", (uid,)).fetchone()
+            with patch("shop.conn") as door, patch("shop.current", return_value=u):
+                door.return_value.__enter__.return_value = self.c
+                return shop.data(None)
+
+        plan = lambda d: next(p for p in d["products"] if p.get("kind") == "plan" and p["id"] == "p")
+        d = seen(self.ann)
+        self.assertNotIn("closed", plan(d))
+        self.assertIn("p", next(s for s in d["services"] if s["title"] == "x")["renewals"])
+        self.assertFalse(d["policy"]["afresh"])
+        self.on(stack=False)
+        for t in (1, 2):
+            self.desk(f"nt:{ref(t)}:sells:0")
+        d = seen(self.ann)
+        self.assertTrue(plan(d)["closed"] and d["policy"]["afresh"])
+        self.assertIn("p", next(s for s in d["services"] if s["title"] == "x")["renewals"])
+        self.desk(f"nt:{ref(1)}:renews:0")
+        self.assertEqual(next(s for s in seen(self.ann)["services"] if s["title"] == "x")["renewals"], [])
+        # The owner's data is as before, and the logo is not among the products.
+        self.c.execute("INSERT INTO resource VALUES('logo','main','{}',1)")
+        d = seen(self.admin)
+        self.assertNotIn("closed", plan(d))
+        self.assertNotIn("logo", {p.get("kind") for p in d["products"]})
+
+    def test_site_logo(self):
+        import access
+        from fastapi.testclient import TestClient
+
+        web, png = TestClient(access.app, base_url=ORIGIN), b"\x89PNG\r\n\x1a\n" + b"x" * 20
+        with patch("access.conn") as door, patch("bots.client") as client, patch("bots.get"):
+            door.return_value.__enter__.return_value = self.c
+            first = web.get("/design/brand.webp")
+            client.return_value.download.return_value = png
+            ev = lambda **e: adminbot.owner(self.c, self.admin, dict({"told": "#weblogo", "text": "", "said": "", "id": 9}, **e), ORIGIN, [])
+            self.assertIn("عوض شد", ev(photo="f")[0])
+            r = web.get("/design/brand.webp")
+            self.assertEqual(r.status_code, 200, (r.text[:200], first.status_code))
+            self.assertEqual((r.content, r.headers["content-type"]), (png, "image/png"))
+            self.assertIn("filter:none", web.get("/design/patch.css").text)
+            client.return_value.download.return_value = b"<svg onload=1>"
+            self.assertIn("⚠️", ev(photo="f")[0])
+            ev(text="-", said="-")
+            self.assertEqual(web.get("/design/brand.webp").content, first.content)
+            self.assertNotIn(".orbit img{filter:none!important}", web.get("/design/patch.css").text)
+
+    def test_whom(self):
+        self.c.execute("UPDATE member SET peer='778899',bot='77' WHERE id=?", (self.ann,))
+        text, rows = self.desk(text="778899", told="#whom")
+        self.assertIn("#say_" + short(self.ann), str((text, rows)))
+        self.assertIn("پیدا نشد", self.desk(text="هیچ‌کس", told="#whom")[0])
+
+    def test_tester(self):
+        self.on(trial_plan="p", trial=True)
+        self.c.execute("UPDATE member SET trial=5 WHERE id=?", (self.ann,))
+        self.assertFalse(growth.may_try(self.c, self.g(), self.ann))
+        self.desk("un:" + short(self.ann))
+        self.assertTrue(growth.may_try(self.c, self.g(), self.ann))
+
+    def test_first_within_days(self):
+        self.on(first=True, first_percent=20, first_days=3)
+        plan = dict(self.body("plan", "p"), id="p")
+        self.c.execute("UPDATE member SET registered=? WHERE id=?", (shop.now() - DAY, self.ann))
+        self.assertEqual(growth.deal(self.c, self.ann, plan), (20, "first"))
+        self.c.execute("UPDATE member SET registered=? WHERE id=?", (shop.now() - 4 * DAY, self.ann))
+        self.assertEqual(growth.deal(self.c, self.ann, plan), (0, ""))
+
+    def test_devices(self):
+        ref = short("linux")
+        before = len(self.tap(self.ann, "z")[1])
+        self.desk(text="WireGuard\nhttps://www.wireguard.com/install/", told="#napp_" + ref)
+        self.assertEqual(len(self.tap(self.ann, "z")[1]), before + 1)
+        self.assertIn("⚠️", self.desk(text="x\njavascript:1", told="#napp_" + ref)[0])
+        self.desk(text="آموزش من\nقدم", told="#lesson")
+        self.assertIn("dv", self.actions(self.tap(self.ann, "z")))
+        self.assertIn("https://www.wireguard.com/install/", self.actions(self.tap(self.ann, "dv")))
+        self.desk(f"nz:{ref}:{short('https://www.wireguard.com/install/')}")
+        self.assertEqual(care.apps(self.g(), "linux"), [])
+
+    def test_outside_app(self):
+        rows = lambda x: salesbot.outside_app(("t", [[("a", x)]]))[1][0][0][1]
+        self.assertEqual(rows("app:https://s.test/app?page=orders"), "https://s.test/#orders")
+        self.assertEqual(rows("app:https://s.test/app?selection=ab"), "https://s.test/?selection=ab")
+        self.assertEqual(rows("app:https://s.test/app"), "https://s.test")
+        self.assertEqual(rows("copy:x"), "copy:x")
+
+    def test_tops_apart(self):
+        self.pay(self.ann, 10**7)
+        self.buy(self.ann)
+        ids = lambda what: [r[0] for r in club.tops(self.c, what)]
+        self.assertEqual((ids("cust"), ids("deal")), ([self.ann], []))
+        self.c.execute("UPDATE member SET agent=5 WHERE id=?", (self.ann,))
+        self.assertEqual((ids("cust"), ids("deal")), ([], [self.ann]))
+
+    def test_qr_background(self):
+        import io
+        from PIL import Image
+
+        pic = io.BytesIO()
+        Image.new("RGB", (900, 900), "blue").save(pic, "PNG")
+        salesbot.LOGOS.clear()
+        with patch("bots.client") as client:
+            client.return_value.download.return_value = pic.getvalue()
+            out = Image.open(io.BytesIO(salesbot.picture({}, "https://p.test/sub/abc", "", "back-1")))
+        self.assertEqual((out.size, out.getpixel((5, 5)), out.getpixel((200, 200))), ((900, 900), (0, 0, 255), (255, 255, 255)))
+
+    def test_online(self):
+        import nodebot
+
+        client = Mock()
+        client.request.side_effect = lambda *_, params, **k: {"total": 201, "items": [{"onlineNow": 1}, {"onlineNow": 0}] if params["page"] == 1 else [{"onlineNow": 2}]}
+        self.assertEqual(nodebot.online(client), 2)
+        client.request.side_effect = lambda *_, **k: {"total": 10**6, "items": []}
+        self.assertIsNone(nodebot.online(client))
 
     def test_suffix(self):
         self.assertEqual(naming.account_name("", "abc", "annie", "pv-abc", "ali", "vip"), "ali-" + naming.account_name("", "abc", "annie", "pv-abc") + "-vip")

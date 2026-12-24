@@ -69,7 +69,7 @@ def safe(value):
 # ---- a plan, field by field
 
 FIELDS = {"pname": ("title", "✏️ نام"), "psize": ("days", "📅 مدت و حجم"), "pbody": ("body", "📋 توضیح"),
-          "pafter": ("after", "💬 پیام بعد از خرید"), "pcap": ("cap", "📦 ظرفیت فروش")}
+          "pafter": ("after", "💬 پیام بعد از خرید"), "pcap": ("cap", "📦 ظرفیت فروش"), "pusd": ("usd", "💰 قیمت دلاری")}
 
 
 def plan_more(c, admin, origin, ref):
@@ -80,13 +80,14 @@ def plan_more(c, admin, origin, ref):
     link = f"https://t.me/{name}?start=p_{ref}"
     return page(f"💎 <b>{esc(p['title'])}</b>", box(
         f"📋 توضیح: {esc(p.get('body', '')[:160]) or 'ندارد'}", f"💬 پیام بعد از خرید: {esc(p.get('after', '')[:160]) or 'ندارد'}",
-        f"📦 ظرفیت فروش: <b>{p.get('cap') or 'بدون سقف'}</b>", f"👥 برای: <b>{'همکاران فروش' if p.get('agents') else 'همه'}</b>"),
+        f"💰 قیمت دلاری: <b>{format(p['usd'] / 100, ',.2f') + ' دلار' if p.get('usd') else 'با نرخ روز'}</b>", f"📦 ظرفیت فروش: <b>{p.get('cap') or 'بدون سقف'}</b>", f"👥 برای: <b>{'همکاران فروش' if p.get('agents') else 'همه'}</b>"),
         box(f"<code>{esc(link)}</code>", head="🔗 لینک خرید مستقیم")), [
         [("📋 کپی لینک خرید", "copy:" + link)], [(label, f"+f:{tag}:{ref}") for tag, (_, label) in list(FIELDS.items())[:2]],
         [(label, f"+f:{tag}:{ref}") for tag, (_, label) in list(FIELDS.items())[2:4]],
         [(FIELDS["pcap"][1], f"+f:pcap:{ref}"), ("👥 برای همه باز شود" if p.get("agents") else "💼 فقط برای همکاران", f"pa:{ref}:{seen}")],
         [("📦 کانفیگ‌های آماده", "sk:" + ref), ("👥 اکانت‌های این پلن", f"ps:{ref}:0")],
-        [("💳 کارت‌های این پلن", "pk:" + ref)],
+        [("💳 کارت‌های این پلن", "pk:" + ref), (FIELDS["pusd"][1], "+f:pusd:" + ref)],
+        [("🖥 سرورهای این پلن", "nl:" + ref), ("📋 دستهٔ پلن", "nk:" + ref)],
         *([[onoff(p.get("on_first"), f"pf:{ref}:{seen}"), ("⏳ شروع از اولین اتصال", f"pf:{ref}:{seen}")]] if p["category"] == "config" else []),
         [("➕ پلن تازه از روی این", "+f:pcopy:" + ref, BUY)], [("🗑 حذف پلن", "pd:" + ref, STOP)], [("🔙 بازگشت", "P:" + ref)]]
 
@@ -113,6 +114,10 @@ def plan_set(c, admin, origin, kind, ref, text):
     elif kind == "pcap":
         check(digits(text).strip().isdecimal(), "فقط عدد بنویسید؛ 0 یعنی بدون سقف.")
         change = {"cap": int(digits(text))}
+    elif kind == "pusd":
+        value = digits(text).strip().removesuffix("$").strip()
+        check(re.fullmatch(r"\d{1,6}(\.\d{1,2})?", value), "قیمت را به دلار بنویسید؛ مثلاً 2.5")
+        change = {"usd": round(float(value) * 100)}
     else:
         field = FIELDS[kind][0]
         value = "" if text.strip() == "-" and field != "title" else text.strip()
@@ -160,7 +165,8 @@ def section(c, admin, origin, ref):
     d = type_of(c, ref)
     n = sum(p.get("type_id") == d.id for p in plan_rows(c))
     return page(f"📋 <b>{esc(d.title)}</b>", box(f"💎 پلن: <b>{n}</b>", f"📋 توضیح: {esc(d.body[:300]) or 'ندارد'}", *("✅ " + esc(x) for x in d.features[:8]))), [
-        [("✏️ نام", "+f:kname:" + ref), ("📋 توضیح", "+f:kbody:" + ref)], [("✅ ویژگی‌ها", "+f:kfeat:" + ref)], [("🔙 دسته‌ها", "kt")]]
+        [("✏️ نام", "+f:kname:" + ref), ("📋 توضیح", "+f:kbody:" + ref)], [("✅ ویژگی‌ها", "+f:kfeat:" + ref)],
+        *([[("➕ پلن تازه در این دسته", "+f:pnew:" + ref, BUY)]] if d.category == "config" else []), [("🗑 حذف دسته", "kd:" + ref, STOP)], [("🔙 دسته‌ها", "kt")]]
 
 
 # ---- ways of paying
@@ -230,37 +236,6 @@ def lesson_drop(c, admin, origin, ref):
 
 # ---- the servers behind the plans
 
-def servers(c, admin, later, to):
-    import bots
-    from database import conn
-    from wui import client_for
-
-    panels = [(r["id"], client_for(c, r["id"])) for r in c.execute("SELECT id FROM wui_panel ORDER BY id")]
-    check(panels, "هنوز پنلی وصل نکرده‌اید؛ از پنل وب، «پنل‌های تأمین‌کننده» را باز کنید.")
-    used, row = c.execute("SELECT count(*) FROM wui_plan").fetchone()[0], bots.get(c, "sales")
-
-    def look():
-        import live
-
-        cards = []
-        for i, (_, client) in enumerate(panels, 1):
-            try:
-                count = lambda **q: client.request("GET", "clients", params={"perPage": 1, **q})["total"]
-                tunnels = client.tunnels()
-                cards.append(box(f"👥 اکانت: <b>{count()}</b>", f"🟢 فعال: <b>{count(status='active')}</b>", f"⌛ منقضی: <b>{count(status='expired')}</b>",
-                                 f"🔴 حجم تمام: <b>{count(status='exhausted')}</b>", *(f"{'🟢' if t['status'] in ('up', 'active', 'running', 'online') else '▫️'} {esc(str(t['name'])[:40])}: {esc(str(t['status']))}" for t in tunnels[:20]),
-                                 head=f"🖥 پنل {i} · {len(tunnels)} سرور"))
-            except Exception:
-                cards.append(box("⚠️ پاسخ نداد.", head=f"🖥 پنل {i}"))
-        with conn() as c:
-            gone = lost(c, live)
-        rows = [[(f"🗑 جمع کردن سرویس‌های یتیم · {len(gone)}", "or", STOP)]] if gone else []
-        bots.deliver(row, to, (page("🖥 <b>سرورها</b>", *cards, box(f"💎 پلن وصل‌شده: <b>{used}</b>", f"⚠️ سرویسی که روی پنل نیست: <b>{len(gone)}</b>")), rows + [[HOME]]))
-
-    later.append(look)
-    return page("⏳ <b>در حال پرسیدن از پنل‌ها…</b>", "نتیجه همین‌جا می‌آید."), [[HOME]]
-
-
 def lost(c, live):
     """Services whose account is no longer on the panel, by the panel's own word."""
     rows = list(c.execute("""SELECT p.*,s.title,s.uid FROM provider_service p JOIN service s ON s.id=p.service_id
@@ -269,11 +244,21 @@ def lost(c, live):
     return [r for r in rows if (r["provider"], r["external_id"]) in seen and seen[r["provider"], r["external_id"]][1] is None]
 
 
-def orphans(c, admin, origin):
+def orphans(c, admin, later, to):
     import live
+    from database import conn
+    from nodebot import behind
 
-    gone = lost(c, live)
-    check(gone, "سرویس یتیمی نیست.")
+    def work():
+        with conn() as c:
+            return lost(c, live)
+
+    return behind(c, later, to, work, lambda c, gone: orphans_ask(gone))
+
+
+def orphans_ask(gone):
+    if not gone:
+        return page("🗑 <b>سرویس‌های یتیم</b>", box("✅ همهٔ سرویس‌ها روی پنل هستند؛ چیزی برای حذف نیست.")), [[HOME]]
     return page("🗑 <b>سرویس‌های یتیم</b>", "اکانت این‌ها روی پنل نیست و دیگر کار نمی‌کنند.", box(*(f"▫️ {esc(r['title'][:40])}" for r in gone[:15]), f"… و {len(gone) - 15} تای دیگر" if len(gone) > 15 else ""),
                 "از فهرست مشتری‌ها جمع شوند؟"), [[("❌ بله، جمع کن", f"oy:{secrets.token_hex(4)}", STOP)], [("🔙 بازگشت", "h")]]
 
@@ -308,6 +293,7 @@ ASK = {
     "pbody": ("📋 <b>توضیح پلن</b>\n\nتوضیحی که پیش از پرداخت دیده می‌شود. برای حذف، فقط - بنویسید.", "توضیح"),
     "pafter": ("💬 <b>پیام بعد از خرید</b>\n\nهمراه خبر آماده شدن سرویس فرستاده می‌شود. برای حذف، فقط - بنویسید.", "پیام"),
     "pcap": ("📦 <b>ظرفیت فروش</b>\n\nاز این پلن حداکثر چند عدد فروخته شود؟ 0 یعنی بدون سقف.", "عدد"),
+    "pusd": ("💰 <b>قیمت دلاری</b>\n\nقیمت این پلن را به دلار بنویسید؛ مثلاً <b>2.5</b>\n\n<i>در «قیمت به دلار» و درگاه‌های رمزارزی به جای نرخ روز می‌نشیند. 0 یعنی با نرخ روز حساب شود.</i>", "دلار"),
     "pcopy": ("➕ <b>پلن تازه</b>\n\nدر سه خط بنویسید: نام، قیمت به تومان، و روز و گیگابایت. بقیهٔ تنظیمات و سرورها از همین پلن برداشته می‌شود.\n\n<i>مثلاً:\nیک‌ماهه ۵۰ گیگ\n250000\n30 50</i>", "نام، قیمت، روز و گیگ"),
     "kname": ("✏️ <b>نام دسته</b>\n\nنام تازه را بنویسید.", "نام دسته"),
     "kbody": ("📋 <b>توضیح دسته</b>\n\nجملهٔ اولش در فهرست دسته‌ها هم دیده می‌شود.", "توضیح"),
@@ -320,7 +306,9 @@ ASK = {
 }
 # Kept as Telegram's id of a picture the owner sends.
 PICTURES = {"banner": ("👥 <b>بنر دعوت</b>\n\nعکسی بفرستید که همراه لینک دعوت به مشتری داده شود.\n\n<i>برای حذف، فقط - بنویسید.</i>", "عکس بنر"),
-            "logo": ("📸 <b>لوگوی وسط QR</b>\n\nیک عکس مربعی بفرستید تا وسط QR مشتری‌ها بنشیند.\n\n<i>برای حذف، فقط - بنویسید.</i>", "عکس لوگو")}
+            "logo": ("📸 <b>لوگوی وسط QR</b>\n\nیک عکس مربعی بفرستید تا وسط QR مشتری‌ها بنشیند.\n\n<i>برای حذف، فقط - بنویسید.</i>", "عکس لوگو"),
+            "qrback": ("📸 <b>پس‌زمینهٔ QR</b>\n\nعکسی بفرستید که QR وسط آن بنشیند؛ بهتر است مربعی و دست‌کم 600 پیکسل باشد.\n\n<i>برای حذف، فقط - بنویسید.</i>", "عکس پس‌زمینه"),
+            "weblogo": ("📸 <b>لوگوی سایت</b>\n\nیک عکس مربعی بفرستید تا به جای نشان سایت و پنل کاربران بنشیند.\n\n<i>برای برگشت به نشان اول، فقط - بنویسید.</i>", "عکس لوگو")}
 ASK.update(PICTURES)
 
 
@@ -333,6 +321,10 @@ def about(c, kind, ref):
 def pictured(c, admin, origin, kind, photo):
     from deskbot import save, texts
 
+    if kind == "weblogo":
+        import nodebot
+
+        return nodebot.site_logo(c, admin, origin, photo)
     save(c, admin, **{kind: photo})
     shown, rows = texts(c, admin, origin)
     return page("✅ عکس ذخیره شد.", shown), rows
@@ -395,5 +387,5 @@ def luhn(digits_):
 
 ROUTES = {"st": (figures, 0), "pq": (plan_more, 1), "pa": (plan_agents, 2), "kt": (sections, 0), "kx": (section_switch, 2), "kv": (section, 1),
           "gw": (ways, 0), "gt": (way_switch, 3), "le": (lessons, 0), "lw": (lesson, 1), "lt": (lesson_switch, 2), "lD": (lesson_ask, 1), "lY": (lesson_drop, 1),
-          "or": (orphans, 0), "oy": (orphans_hide, 1), "ra": (raffle, 2)}
-LATER = {"xp": (export, 1), "sv": (servers, 0)}
+          "oy": (orphans_hide, 1), "ra": (raffle, 2)}
+LATER = {"xp": (export, 1), "or": (orphans, 0)}

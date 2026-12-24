@@ -95,13 +95,15 @@ def movable(c, g, s):
     return (at["provider"][4:], at["external_id"]) if at and at["provider"].startswith("wui:") else None
 
 
-def sold_on(c, panel):
-    """The servers the owner sells configs from on this panel; no other is ever offered."""
+def sold_on(c, panel, agent=0):
+    """The servers the owner sells configs from to this buyer on this panel; no other is ever offered."""
+    import nodes
+
     out = set()
     for r in c.execute("SELECT w.tunnel,w.tunnels,r.body FROM wui_plan w JOIN resource r ON r.kind='plan' AND r.id=w.plan WHERE w.panel=?", (panel,)):
         if json.loads(r["body"])["category"] == "config":
-            out |= set(json.loads(r["tunnels"]) if r["tunnels"] else [r["tunnel"]])
-    return out
+            out |= set(nodes.tunnels_of(r))
+    return set(nodes.open_to(c, agent, panel, sorted(out)))
 
 
 def soon(g, s):
@@ -133,10 +135,18 @@ def dollar_rate(c, g):
     return row["price"] if row and now() - row["at"] <= chains.FRESH else 0
 
 
-def dollars(c, g, tomans):
+def own_dollars(plan, tomans):
+    """Dollars for this much of the price of a plan that has a dollar price of its own, else None."""
+    return plan["usd"] / 100 * tomans / plan["price"] if plan and plan.get("usd") and plan.get("price") else None
+
+
+def dollars(c, g, tomans, plan=None):
     """What this price comes to, in words, or "" while no rate is known."""
     if not (g.dollar and tomans):
         return ""
+    own = own_dollars(plan, tomans)
+    if own:
+        return f"{own:,.2f} دلار"
     rate = dollar_rate(c, g)
     return f"{tomans / rate:,.2f} دلار" if rate else ""
 
@@ -204,7 +214,7 @@ def hand(config, d):
         *([[("📋 کپی لینک", "copy:" + value, salesbot.GO)]] if len(value) <= 256 else []), [("📚 آموزش‌ها", "+z", salesbot.GO), ("📦 سرویس", "+v:" + ref)]])
     bots.deliver(config, d["peer"], salesbot.for_owner(screen) if d["peer"] == config["owner_id"] else screen)
     if g.hand_qr:
-        bots.photo(config, d["peer"], salesbot.picture(config, value, g.logo), f"📸 {s['label'] or s['title']}", "qr.png", "⚠️ QR فرستاده نشد؛ از صفحهٔ سرویس بگیرید.")
+        bots.photo(config, d["peer"], salesbot.picture(config, value, g.logo, g.qrback), f"📸 {s['label'] or s['title']}", "qr.png", "⚠️ QR فرستاده نشد؛ از صفحهٔ سرویس بگیرید.")
 
 
 # ---- a server that stops answering

@@ -12,22 +12,64 @@ from shop import check, key, notify, now, wallet
 DAY = 86400
 TOPICS = {"tech": ("⚡", "مشکل اتصال"), "pay": ("💳", "پرداخت و سفارش"), "etc": ("💬", "سؤال دیگر")}
 
-# What a helper may do in the owner's menu; everything else stays with the owner.
 # News with a group of its own, if the owner wishes.
-ROOMS = {"receipt": "🧾 رسید و پرداخت", "order": "📦 سفارش و تحویل", "ticket": "💬 تیکت‌ها", "join": "👤 عضو تازه", "trial": "🎁 اکانت تست"}
+ROOMS = {"receipt": "🧾 رسید و پرداخت", "order": "📦 سفارش و تحویل", "ticket": "💬 تیکت‌ها", "join": "👤 عضو تازه", "trial": "🎁 اکانت تست",
+         "income": "📊 گزارش درآمد", "server": "🖥 وضعیت سرورها", "ended": "⌛ پایان سرویس‌ها"}
 
-HELPER = {"h", "r", "d", "j", "o", "i", "k", "K", "x", "X", "t", "D", "u", "m", "J", "s", "S", "v", "z",
-          "tl", "tv", "tq", "tf", "qu", "aR", "aS"}
-HELPER_ASKS = {"reject", "deliver", "say", "reply"}
+# What the owner may leave to a helper: {area: (title, buttons, questions answered by typing)}.
+# A button that is in none of them is the owner's alone; see test_powers.
+AREAS = {k: (title, frozenset(buttons.split()), frozenset(asks.split())) for k, (title, buttons, asks) in {
+    "pay": ("🧾 سفارش و رسید", "r k K x X o i z qu", "reject"),
+    "send": ("📦 تحویل سفارش", "d t D o i", "deliver"),
+    "join": ("👤 تأیید عضویت", "j m", ""),
+    "tick": ("💬 تیکت‌ها", "tl tv tq tf aR aS", "reply"),
+    "user": ("👥 اطلاعات کاربران", "u m s S v ps", "say find"),
+    "stat": ("📊 آمار و گزارش", "st g e tt tp", ""),
+    "bal": ("💰 تغییر موجودی و اعتبار", "c ul uc uv pw", "credit daymax line"),
+    "srv": ("⚡ تغییر و تعلیق سرویس‌ها", "V W uo uq uO to", ""),
+    "ban": ("🔴 مسدود کردن کاربر", "B", ""),
+    "mint": ("🔑 ساخت انبوه اکانت", "mk mp mq my ml mf", ""),
+    "cast": ("📣 پیام و هدیهٔ همگانی", "a A cx up uy pl pg gf gq gd gc gk ta ty fi", "all panel config agent gift ungift"),
+    "serv": ("🖥 سرورها", "sv or oy", ""),
+    "sect": ("📋 دسته‌های فروش", "kt kx kv po pm", "kname kbody kfeat knew"),
+    "plan": ("💎 پلن‌ها", "p w P T y pq pa pf sk sD sY po pm pk pt pd py ps tm tn M O", "price pname psize pbody pafter pcap pcopy stock"),
+    "words": ("🔗 دکمه‌ها و متن‌ها", "tx lk lq lx lb lz ly la lm lr wd wg wv wz tg tz tD tR le lw lt lD lY an aD xw",
+              "label link subject word welcome terms lesson contact wordsin answer banner logo"),
+    "disc": ("🎁 تخفیف‌ها", "cp cv cs cu ct of oD cm", "coupon each offer"),
+    "deal": ("💼 همکاران فروش", "gl gr gz gx gy ga gs ra", "percents raffle"),
+    "ways": ("💳 درگاه‌ها و کارت‌ها", "fi gw gt yg ye yt yu yd yy wa wt wu wx wy wo wm", "gkey gcash gname card wcash wname"),
+    "set": ("⚙️ تنظیمات ربات", "tx l L Q lp cm jx rc rx rd ro b N", "channel report room packs dayp faces"),
+}.items()}
+# What a helper has until the owner says otherwise.
+USUAL = "pay", "send", "join", "tick", "user"
+# The page of a feature belongs to the area it is about; the rest are the settings of the bot.
+ABOUT = {"stars": "ways", "card_buyers": "ways", "first": "disc", "nobuy": "disc", "unpaid": "disc", "after": "disc", "ended": "disc",
+         "custom": "plan", "trial": "plan", "agents": "deal"}
 
 
-def may(action):
-    """Whether a helper may press this button of the owner's menu."""
+def areas(c, peer):
+    """The areas this helper works in."""
+    return growth.load(c).powers.get(peer, USUAL)
+
+
+def may(action, areas=USUAL):
+    """Whether a helper with these areas may press this button of the owner's menu."""
     name, *args = action.lstrip("+").split(":")
+    if name == "h":
+        return True
+    if name in ("E", "F", "FT", "M", "O") or name == "f" and args[:1] == ["grow"]:
+        feature = args[0] if args else ""
+        if name == "f":
+            from adminbot import grown
+
+            feature = (grown(args[-1]) or ("",))[0]
+        return ABOUT.get(feature, "set") in areas
     if name == "f":
-        return bool(args) and args[0] in HELPER_ASKS
-    # They let people in or turn them away; blocking a member is the owner's.
-    return name in HELPER and (name != "J" or args[-1:] == ["pending"])
+        return bool(args) and any(args[0] in AREAS[k][2] for k in areas if k in AREAS)
+    if name == "J":
+        # Letting people in is one thing, and blocking a member or taking one back another.
+        return ("join" if args[-1:] == ["pending"] else "ban") in areas
+    return any(name in AREAS[k][1] for k in areas if k in AREAS)
 
 
 # ---- tickets
@@ -242,19 +284,29 @@ def turn(c, uid):
     return max(0, last + g.wheel_days * DAY - now())
 
 
-def spin(c, uid):
-    """The prize in toman; 0 is a turn without one."""
+def claim(c, uid):
+    """Takes this member's turn before anything is won with it; when that was."""
     left = turn(c, uid)
     check(left is not None, "گردونهٔ شانس برای شما فعال نیست.")
     g, at = growth.load(c), now()
     check(left == 0 and c.execute("UPDATE member SET spun=? WHERE id=? AND spun<=?", (at, uid, at - g.wheel_days * DAY)).rowcount,
           "نوبت بعدی شما هنوز نرسیده است.")
+    return at
+
+
+def won(c, uid, prize, at):
+    if prize:
+        wallet(c, uid, prize, f"wheel/{uid}/{at}", None, "جایزهٔ گردونهٔ شانس")
+    return prize
+
+
+def spin(c, uid):
+    """The prize in toman; 0 is a turn without one."""
+    at, g = claim(c, uid), growth.load(c)
     if secrets.randbelow(100) >= g.wheel_chance:
         return 0
     steps = (g.wheel_max - g.wheel_min) // 1000
-    prize = g.wheel_min + 1000 * secrets.randbelow(steps + 1)
-    wallet(c, uid, prize, f"wheel/{uid}/{at}", None, "جایزهٔ گردونهٔ شانس")
-    return prize
+    return won(c, uid, g.wheel_min + 1000 * secrets.randbelow(steps + 1), at)
 
 
 # ---- who else hears the owner's news
@@ -262,10 +314,11 @@ def spin(c, uid):
 def listeners(c, buttons, room="order"):
     """Where a message to the owner also goes: [(place, buttons)]."""
     g = growth.load(c)
-    place = g.rooms.get(room) or g.report
+    # These were news of orders before they had a place of their own.
+    place = g.rooms.get(room) or room in ("income", "server", "ended") and g.rooms.get("order") or g.report
     out = [(place, ())] if place else []
-    mine = [b for b in buttons if may(b[1])]
-    return out + ([(peer, mine) for peer in g.helpers] if mine else [])
+    theirs = ((peer, [b for b in buttons if may(b[1], areas(c, peer))]) for peer in g.helpers)
+    return out + [(peer, mine) for peer, mine in theirs if mine]
 
 
 def listens(c, to):
@@ -289,7 +342,7 @@ def daily(c, g):
     filled = c.execute("SELECT coalesce(sum(amount),0) FROM sale WHERE state='approved' AND paid>=? AND paid<? AND snapshot LIKE ?",
                        (start, end, TOPUP)).fetchone()[0]
     joined = c.execute("SELECT count(*) FROM member WHERE role='user' AND registered>=? AND registered<?", (start, end)).fetchone()[0]
-    shop.tell_owner(c, f"📊 گزارش دیروز\n\n💰 فروش: {sold[1]:,} تومان\n🧾 سفارش: {sold[0]} عدد\n➕ شارژ کیف پول: {filled:,} تومان\n👤 عضو تازه: {joined} نفر")
+    shop.tell_owner(c, f"📊 گزارش دیروز\n\n💰 فروش: {sold[1]:,} تومان\n🧾 سفارش: {sold[0]} عدد\n➕ شارژ کیف پول: {filled:,} تومان\n👤 عضو تازه: {joined} نفر", room="income")
 
 
 # ---- the owner's presents

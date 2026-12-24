@@ -105,6 +105,7 @@ def wrote(c, uid, text, topic="etc", ticket=None, photo=None):
 
 def rename_ask(c, uid, origin, ref):
     s = pick(own(c, uid), ref)
+    check(growth.load(c).rename, "تغییر نام فعلاً بسته است.")
     return question(f"rename_{ref}", "✏️ <b>تغییر نام سرویس</b>", box(f"📦 نام فعلی: <b>{esc(s['label'] or s['title'])}</b>"),
                     "نام تازه را بنویسید.", hint("فقط خودتان این نام را می‌بینید.")), "نام سرویس"
 
@@ -113,6 +114,7 @@ def renamed(c, uid, origin, ref, text):
     import salesbot
 
     text = " ".join(text.split())
+    check(growth.load(c).rename, "تغییر نام فعلاً بسته است.")
     check(0 < len(text) <= 40, "نام باید بین 1 تا 40 حرف باشد.")
     c.execute("UPDATE service SET label=? WHERE id=?", (text, pick(own(c, uid), ref)["id"]))
     shown, rows = salesbot.service(c, uid, origin, ref)
@@ -210,16 +212,49 @@ def wheel(c, uid, origin):
     left, g = club.turn(c, uid), growth.load(c)
     check(g.wheel, "گردونهٔ شانس فعلاً فعال نیست.")
     text = page(words.screen(c, "wheel"),
-                box(f"🎁 جایزه: <b>تا {amount(g.wheel_max)}</b>", f"⏳ نوبت: <b>هر {g.wheel_days} روز یک بار</b>"))
+                box(*(f"🎯 {i}: <b>{amount(x) if x else 'پوچ'}</b>" for i, x in enumerate(g.wheel_faces, 1)), head="جایزهٔ هر عدد تاس") if g.wheel_dice else "",
+                box("" if g.wheel_dice else f"🎁 جایزه: <b>تا {amount(g.wheel_max)}</b>", f"⏳ نوبت: <b>هر {g.wheel_days} روز یک بار</b>"))
     if left is None:
         return page(text, "🛒 با اولین خریدتان، گردونه هم برای شما باز می‌شود."), [[("🛒 خرید سرویس", "b", BUY)], [HOME]]
     if left:
         return page(text, f"⏳ نوبت بعدی شما: <b>{waits(left)} دیگر</b>"), [[HOME]]
-    return text, [[("🎯 بچرخان", "ws", BUY)], [HOME]]
+    return text, [[("🎯 تاس بینداز", "wd", BUY) if g.wheel_dice else ("🎯 بچرخان", "ws", BUY)], [HOME]]
+
+
+def thrown(c, uid, origin, later):
+    """The dice is Telegram's own: it falls before the customer's eyes and nobody here chooses it."""
+    import time
+    import bots
+    from carebot import afterwards
+    from database import conn
+
+    g = growth.load(c)
+    check(g.wheel_dice, "گردونه تغییر کرده است؛ دوباره بازش کنید.")
+    before = c.execute("SELECT spun FROM member WHERE id=?", (uid,)).fetchone()[0]
+    at = club.claim(c, uid)
+    row, peer = bots.get(c, "sales"), c.execute("SELECT peer FROM member WHERE id=?", (uid,)).fetchone()[0]
+
+    def work():
+        try:
+            value = int(bots.client(row).call("sendDice", chat_id=int(peer), emoji="🎲")["dice"]["value"])
+        except Exception:
+            with conn(True) as c:  # Nothing was thrown, so the turn is still theirs.
+                c.execute("UPDATE member SET spun=? WHERE id=? AND spun=?", (before, uid, at))
+            check(False, "تلگرام تاس را نینداخت؛ نوبتتان سر جایش است، کمی بعد دوباره بزنید.")
+        with conn(True) as c:
+            prize = club.won(c, uid, g.wheel_faces[value - 1], at)
+        time.sleep(3)  # Until it has stopped rolling.
+        return prize
+
+    return afterwards(c, uid, later, work, prized)
 
 
 def spun(c, uid, origin):
-    prize = club.spin(c, uid)
+    check(not growth.load(c).wheel_dice, "گردونه تغییر کرده است؛ دوباره بازش کنید.")
+    return prized(c, club.spin(c, uid))
+
+
+def prized(c, prize):
     after = f"⏳ نوبت بعدی: <b>{growth.load(c).wheel_days} روز دیگر</b>"
     if not prize:
         return page("🎯 <b>این بار چیزی نبردید</b>", "چیزی از شما کم نشد؛ نوبت بعدی دوباره امتحان کنید.", after), [[HOME]]
@@ -275,7 +310,8 @@ def own_text(c, uid, origin, ref):
 ROUTES = {"tk": (tickets, 0), "tn": (ticket_ask, 1), "to": (ticket, 1), "tr": (reply_ask, 1), "tc": (ticket_close, 1), "ts": (ticket_stars, 2),
           "rn": (rename_ask, 1), "ck": (look_ask, 0), "lo": (lookup, 0), "sh": (shift_ask, 0), "sy": (shifted, 3), "wh": (wheel, 0), "ws": (spun, 0),
           "ag": (agent, 0), "aq": (agent_ask, 0), "ru": (terms, 0), "ot": (own_text, 1)}
-TAG = re.compile(r"#(topic|reply|rename|look|shift|agent|seek|prefix)(?:_([0-9a-z]{1,8}))?$")
+LATER = {"wd": (thrown, 0)}
+TAG = re.compile(r"#(topic|reply|rename|look|shift|agent|seek|prefix|suffix)(?:_([0-9a-z]{1,8}))?$")
 SUPPORT = {"tk", "tn", "to", "tr", "tc", "ts"}
 
 
@@ -295,4 +331,4 @@ def answered(c, uid, origin, tag, text):
         return renamed(c, uid, origin, ref, text)
     import perkbot
 
-    return {"look": looked, "shift": shift_to, "agent": agent_asked, "seek": perkbot.sought, "prefix": perkbot.prefixed}[kind](c, uid, origin, text)
+    return {"look": looked, "shift": shift_to, "agent": agent_asked, "seek": perkbot.sought, "prefix": perkbot.prefixed, "suffix": perkbot.suffixed}[kind](c, uid, origin, text)

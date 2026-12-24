@@ -268,7 +268,7 @@ def fingerprint(p, percent=0):
 def renewals(c, s):
     """(plan it was bought with, plans it may be renewed with), as on the site."""
     last = bought(c, s["id"])
-    if s["paused"] or s["archived"]:
+    if s["paused"] or s["archived"] or not growth.load(c).renewal:
         return last, []
     mapping = c.execute(
         "SELECT provider,external_id FROM provider_service WHERE service_id=?", (s["id"],)).fetchone()
@@ -538,31 +538,44 @@ def section(c, uid, origin, ref):
 COIN_MARKS = {"USDT": "💵", "TRX": "🔺", "BNB": "🔶", "GRAM": "💠"}
 
 
-def methods(c, action, uid=None, fill=False):
+# In the order customers see them, until the owner puts them otherwise.
+WAYS = {"gateway": "💳 درگاه آنلاین", "card": "💳 کارت به کارت", "stars": "⭐ استارز تلگرام", "crypto": "🪙 رمزارز"}
+
+
+def way_order(g):
+    return list(dict.fromkeys([k for k in g.ways if k in WAYS] + [*WAYS]))
+
+
+def methods(c, action, uid=None, fill=False, plan=None):
     """A button for every way of paying that is set up, and open to this member; {} in the
-    action takes the way."""
+    action takes the way. A `plan` may be paid to some of the cards only."""
     import gateways
     import partner
 
     gates = gateways.offered(c, fill)
-    rows = [[("💳 پرداخت آنلاین" if len(gates) == 1 and not g.title else f"💳 {g.name}", action.format("g:" + ("-" if g.id == "resid" else short(g.id))), BUY)] for g in gates]
-    coins = []
+    g, only = growth.load(c), (plan or {}).get("cards")
+    found = {k: [] for k in WAYS}
+    found["gateway"] = [[("💳 پرداخت آنلاین" if len(gates) == 1 and not g.title else f"💳 {g.name}", action.format("g:" + ("-" if g.id == "resid" else short(g.id))), BUY)] for g in gates]
+    cards, coins = [], []
     for r in c.execute("SELECT kind,id,body FROM resource WHERE kind IN ('card','crypto') AND enabled=1 ORDER BY kind,id"):
         d = json.loads(r["body"])
+        if not d.get("fill" if fill else "buy", True):
+            continue
         if r["kind"] == "card":
-            if uid and partner.no_card(c, uid):
+            if only and r["id"] not in only or uid and partner.no_card(c, uid):
                 continue
-            rows.append([(f"💳 کارت به کارت · {d['title']}", action.format("c:" + short(r["id"])), GO)])
+            cards.append((d.get("position", 0), [(f"💳 کارت به کارت · {d['title']}", action.format("c:" + short(r["id"])), GO)]))
         elif chains.rate(c, d, now()):
             known = list(chains.COINS)
             place = known.index(d["coin"]) if d.get("coin") else len(known)
             name = chains.COINS[d["coin"]]["symbol"] if d.get("coin") else d["title"]
             coins.append((place, (f"{COIN_MARKS.get(name, '🪙')} {name} · {d['network']}", action.format("x:" + short(r["id"])), GO)))
     coins = [button for _, button in sorted(coins, key=lambda x: x[0])]
-    g = growth.load(c)
-    if g.stars:
-        rows.append([("⭐ استارز تلگرام", action.format("s:-"), GO)])
-    return first_green(rows + [coins[i:i + 2] for i in range(0, len(coins), 2)])
+    found["card"] = [row for _, row in sorted(cards, key=lambda x: x[0])]
+    found["crypto"] = [coins[i:i + 2] for i in range(0, len(coins), 2)]
+    if g.stars and (g.star_fill if fill else g.star_buy):
+        found["stars"] = [[("⭐ استارز تلگرام", action.format("s:-"), GO)]]
+    return first_green([row for k in way_order(g) for row in found[k]])
 
 
 def first_green(rows):
@@ -610,6 +623,8 @@ def plan_page(c, uid, origin, ref, service="-", cref=""):
         lines.append(f"📊 حجم: <b>{volume(p)}</b>" if meter(p) == "traffic" else f"👤 ظرفیت: <b>{volume(p)}</b>")
     if term(p):
         lines.append(f"📅 مدت: <b>{term(p)}</b>")
+    if g.left and p.get("cap"):
+        lines.append(f"📦 مانده برای فروش: <b>{max(0, p['cap'] - shop.sold(c, p['id']))} عدد</b>")
     if p["category"] == "config" and p.get("device_limit", 1) > 1:
         lines.append(f"👤 اتصال هم‌زمان: <b>{p['device_limit']} کاربر</b>")
     old = max(p.get("old_price", 0), full)
@@ -634,7 +649,7 @@ def plan_page(c, uid, origin, ref, service="-", cref=""):
         rows.append([("✅ فعال‌سازی رایگان", f"y:{key}:w:-:{tail}", BUY)])
         note = "🎉 چیزی برای پرداخت نیست؛ فقط فعالش کنید."
     else:
-        rows = methods(c, f"y:{key}:{{}}:{tail}", uid)
+        rows = methods(c, f"y:{key}:{{}}:{tail}", uid, plan=p)
         balance, able = c.execute("SELECT balance FROM member WHERE id=?", (uid,)).fetchone()[0], partner.able(c, uid)
         if able >= price:
             rows = first_green([[(f"💰 کیف پول · موجودی {amount(balance)}" if balance >= price else f"💰 خرید اعتباری · تا {amount(able)}", f"q:{key}:w:-:{tail}")], *rows])
@@ -777,14 +792,14 @@ def service(c, uid, origin, ref):
     import carebot
     import perks
 
-    rows += carebot.extras(g, s, ref)
+    rows += carebot.extras(c, g, s, ref)
     if perks.movable(c, g, s):
         rows.append([("🔄 تغییر سرور و پروتکل", "lc:" + ref)])
-    rows.append([("✏️ تغییر نام", "+rn:" + ref, GO)] + (
+    rows.append([("✏️ تغییر نام", "+rn:" + ref, GO)] * g.rename + (
         [("📤 انتقال کانفیگ", "+A:" + ref, GO)] if g.transfer and s["kind"] == "config" and not s["paused"] else []))
     rows.append([("🔑 اطلاعات اتصال در سایت", site(origin, "hub"), GO)])
     note = ("⏳ چیزی به پایانش نمانده؛ همین حالا تمدید کنید تا وسط کارتان قطع نشود." if ending and plans else "") if mark == "🟢" else "🔴 اتصال این سرویس قطع است؛ تمدیدش کنید و دوباره وصل شوید." if plans else "💬 به پشتیبانی پیام دهید تا بررسی کنیم."
-    return page(f"{KINDS[s['kind']][0]} <b>{esc(s['label'] or s['title'])}</b>", box(*lines), note), rows + [[("🔙 بازگشت", "l:" + s["kind"])]]
+    return page(f"{KINDS[s['kind']][0]} <b>{esc(s['label'] or s['title'])}</b>", box(*lines), note), [r for r in rows if r] + [[("🔙 بازگشت", "l:" + s["kind"])]]
 
 
 def renew(c, uid, origin, ref):
@@ -909,11 +924,12 @@ SUMS = 100_000, 200_000, 500_000, 1_000_000, 2_000_000, 5_000_000
 
 def wallet(c, uid, origin):
     balance = c.execute("SELECT balance FROM member WHERE id=?", (uid,)).fetchone()[0]
-    if not methods(c, "{}", uid, True):
-        return page("💰 <b>کیف پول</b>", box(f"💰 موجودی: <b>{balance:,} تومان</b>"),
-                    "فعلاً روش پرداختی برای شارژ فعال نیست؛ به پشتیبانی پیام دهید."), [[HOME]]
     g = growth.load(c)
-    sums = [("💰 " + amount(x), f"e:{x}") for x in SUMS]
+    if not g.fill or not methods(c, "{}", uid, True):
+        return page("💰 <b>کیف پول</b>", box(f"💰 موجودی: <b>{balance:,} تومان</b>"),
+                    "شارژ کیف پول فعلاً بسته است." if not g.fill else "فعلاً روش پرداختی برای شارژ فعال نیست؛ به پشتیبانی پیام دهید."), (
+            [[("📤 انتقال موجودی", "+sh", GO)]] if g.shift else []) + [[("🧾 گردش حساب", "g", GO)], [HOME]]
+    sums = [("💰 " + amount(x), f"e:{x}") for x in SUMS if g.fill_min <= x <= g.fill_max] or [("💰 " + amount(g.fill_min), f"e:{g.fill_min}")]
     return page(words.screen(c, "wallet"), box(f"💰 موجودی: <b>{balance:,} تومان</b>"),
                 f"🎁 با شارژ از {amount(g.cashback_min)} به بالا، <b>{g.cashback_percent}%</b> هدیه می‌گیرید." if g.cashback and g.cashback_percent else "",
                 "✏️ مبلغ دیگری می‌خواهید؟ به تومان همین‌جا بنویسید."), [
@@ -922,8 +938,10 @@ def wallet(c, uid, origin):
 
 
 def fill(c, uid, origin, value):
-    check(value.isdecimal() and shop.TOPUP[0] <= int(value) <= shop.TOPUP[1],
-          f"مبلغ شارژ باید بین {format(shop.TOPUP[0], ',')} و {format(shop.TOPUP[1], ',')} تومان باشد.")
+    g = growth.load(c)
+    check(g.fill, "شارژ کیف پول فعلاً بسته است.")
+    check(value.isdecimal() and g.fill_min <= int(value) <= g.fill_max,
+          f"مبلغ شارژ باید بین {g.fill_min:,} و {g.fill_max:,} تومان باشد.")
     value = int(value)
     return page("➕ <b>شارژ کیف پول</b>", box(f"💰 مبلغ شارژ: <b>{amount(value)}</b>"), "از کدام راه پرداخت می‌کنید؟"), methods(
         c, f"f:{value}:{{}}:{secrets.token_hex(4)}", uid, True) + [[("🔙 بازگشت", "w")]]
@@ -981,17 +999,21 @@ def invite(c, uid, origin):
 
 def trial(c, uid, origin):
     g = growth.load(c)
-    row = c.execute("SELECT body FROM resource WHERE kind='plan' AND id=?", (g.trial_plan,)).fetchone()
-    check(g.trial and row, "اکانت تست فعلاً فعال نیست.")
-    check(growth.may_try(c, g, uid), "شما اکانت تست را قبلاً گرفته‌اید.")
-    p = json.loads(row[0])
+    check(g.trial and growth.trials(c, g), "اکانت تست فعلاً فعال نیست.")
+    mine = growth.trials(c, g, uid)
+    check(mine, "شما اکانت تست را قبلاً گرفته‌اید.")
+    if len(mine) > 1:
+        return page(words.screen(c, "trial"), "رایگان است؛ یکی را انتخاب کنید و همین حالا بگیرید." + (" از هر کدام سهم جدا دارید." if g.trial_each else "")), [
+            [(f"🎁 {p['title'][:24]} · {volume(p)} · {term(p)}"[:60], "gt:" + short(p["id"]), GO if i else BUY)] for i, p in enumerate(mine)] + [[HOME]]
+    p = mine[0]
     return (page(words.screen(c, "trial"),
                  box(f"📊 حجم: <b>{volume(p)}</b>", f"📅 مدت: <b>{term(p)}</b>", "💰 هزینه: <b>رایگان</b>"), "بدون پرداخت و بدون تعهد" + ("؛ هر نفر یک بار." if g.trial_max == 1 else f"؛ هر نفر تا {g.trial_max} بار.")),
-            [[("🎁 همین حالا رایگان بگیرید", "G", BUY)], [HOME]])
+            [[("🎁 همین حالا رایگان بگیرید", "gt:" + short(p["id"]), BUY)], [HOME]])
 
 
-def trial_take(c, uid, origin):
-    return order(c, uid, origin, short(growth.trial(c, uid)))
+def trial_take(c, uid, origin, ref=None):
+    id = pick(growth.trials(c, growth.load(c)), ref)["id"] if ref else None
+    return order(c, uid, origin, short(growth.trial(c, uid, id)))
 
 
 def rated(c, uid, origin, stars):
@@ -1104,16 +1126,22 @@ def rotate(c, uid, origin, ref, nonce, later):
 
 def qr(c, uid, origin, ref, at, later):
     import bots
-    import qrcode
 
     s, items = items_of(c, uid, ref)
-    value, buf = items[at_of(items, at)], io.BytesIO()
-    row, logo = bots.get(c, "sales"), growth.load(c).logo
-    if not logo:
-        qrcode.make(value).save(buf, format="PNG")
+    value, logo = items[at_of(items, at)], growth.load(c).logo
     row, peer = bots.get(c, "sales"), c.execute("SELECT peer FROM member WHERE id=?", (uid,)).fetchone()[0]
-    later.append(lambda: bots.photo(row, peer, marked(row, value, logo) if logo else buf.getvalue(), f"📸 {s['label'] or s['title']}", "qr.png",
+    later.append(lambda: bots.photo(row, peer, picture(row, value, logo), f"📸 {s['label'] or s['title']}", "qr.png",
                                     "⚠️ QR فرستاده نشد؛ کمی بعد دوباره بزنید."))
+
+
+def picture(row, value, logo):
+    import qrcode
+
+    if logo:
+        return marked(row, value, logo)
+    buf = io.BytesIO()
+    qrcode.make(value).save(buf, format="PNG")
+    return buf.getvalue()
 
 
 def marked(row, value, logo):
@@ -1216,7 +1244,7 @@ def counted(g, count):
 
 def short_of(value):
     """The button that fills the wallet with what is missing."""
-    return ("➕ شارژ کیف پول", f"e:{max(value, shop.TOPUP[0])}", BUY)
+    return ("➕ شارژ کیف پول", f"e:{max(value, shop.LEAST)}", BUY)
 
 
 def bulk_ask(c, uid, origin, ref, count):
@@ -1257,16 +1285,19 @@ def custom(c, uid, origin, gb, days):
     g = growth.load(c)
     check(gb.isdecimal() and days.isdecimal())
     fit = lambda value, most: min(max(value, 1), most)
-    gb, days = fit(int(gb), g.custom_gb_max), fit(int(days), g.custom_days_max)
+    endless = gb == "0" and g.custom_endless
+    gb, days = 0 if endless else fit(int(gb), g.custom_gb_max), fit(int(days), g.custom_days_max)
     p = sized(c, str(gb), str(days))
     steps = lambda sizes, at: [[(f"‎-{n}", at(-n)) for n in sizes], [(f"‎+{n}", at(n)) for n in sizes]]
     volume_rows = steps((1, 10, 50), lambda n: f"S:{fit(gb + n, g.custom_gb_max)}:{days}")
     day_rows = steps((1, 7, 30), lambda n: f"S:{gb}:{fit(days + n, g.custom_days_max)}")
     return page(words.screen(c, "custom"),
-                box(f"▫️ هر گیگ: <b>{amount(g.custom_gb_price)}</b>", f"▫️ هر روز: <b>{amount(g.custom_day_price)}</b>" if g.custom_day_price else "", head="تعرفه"),
-                box(f"📊 حجم: <b>{gb} گیگابایت</b> (تا {g.custom_gb_max})", f"📅 مدت: <b>{days} روز</b> (تا {g.custom_days_max})",
+                box(f"▫️ هر گیگ: <b>{amount(g.custom_gb_price)}</b>", f"▫️ هر روز: <b>{amount(g.custom_day_price)}</b>" if g.custom_day_price else "",
+                    f"▫️ هر روز با حجم نامحدود: <b>{amount(g.custom_endless)}</b>" if g.custom_endless else "", head="تعرفه"),
+                box("📊 حجم: <b>نامحدود</b>" if endless else f"📊 حجم: <b>{gb} گیگابایت</b> (تا {g.custom_gb_max})", f"📅 مدت: <b>{days} روز</b> (تا {g.custom_days_max})",
                     f"💰 قیمت: <b>{amount(p['price'])}</b>", head="سرویس شما")), [
-        [("📊 حجم (گیگابایت)", f"S:{gb}:{days}", GO)], *volume_rows, [("📅 مدت (روز)", f"S:{gb}:{days}", GO)], *day_rows,
+        [("📊 حجم (گیگابایت)", f"S:{gb}:{days}", GO)], *([] if endless else volume_rows),
+        *([[("📊 حجم مشخص", f"S:10:{days}") if endless else ("📊 حجم نامحدود", f"S:0:{days}", GO)]] if g.custom_endless else []), [("📅 مدت (روز)", f"S:{gb}:{days}", GO)], *day_rows,
         [("✅ ادامه و پرداخت", f"Z:{gb}:{days}", BUY)], [("🔙 بازگشت", "b")]]
 
 
@@ -1279,7 +1310,7 @@ def custom_page(c, uid, origin, gb, days):
     action = f"W:{gb}:{days}:{{}}:{fingerprint(p, percent)}:{secrets.token_hex(4)}"
     import partner
 
-    rows = methods(c, action, uid)
+    rows = methods(c, action, uid, plan=p)
     balance = partner.able(c, uid)
     if balance >= price:
         rows.append([(f"💰 پرداخت {amount(price)} با موجودی", action.format("w:-"), GO)])
@@ -1328,7 +1359,7 @@ ROUTES = {"h": (home, 0), "b": (buy, 0), "c": (category, 1), "l": (listing, 1), 
           "s": (services, 0), "v": (service, 1), "r": (renew, 1), "o": (orders, 0), "i": (order, 1),
           "x": (cancel, 1), "a": (alerts, 0), "au": (account_alerts, 0), "m": (mute, 1), "n": (notices, 0),
           "z": (lessons, 0), "j": (lesson, 1), "k": (support, 0),
-          "I": (invite, 0), "T": (trial, 0), "G": (trial_take, 0), "K": (rated, 1), "J": (home, 0),
+          "I": (invite, 0), "T": (trial, 0), "G": (trial_take, 0), "gt": (trial_take, 1), "K": (rated, 1), "J": (home, 0),
           "E": (extra, 1), "X": (extra_ask, 2), "Y": (extra_buy, 4), "R": (autorenew, 1),
           "L": (link, 2), "ro": (rotate_ask, 1), "D": (code_ask, 2), "A": (give_ask, 1), "P": (given, 2),
           "B": (bulk, 1), "N": (bulk_ask, 2), "O": (bulk_buy, 4), "S": (custom, 2), "Z": (custom_page, 2), "W": (custom_buy, 6)}
@@ -1382,7 +1413,7 @@ def act(c, uid, event, origin, download, later):
             return qr(c, uid, origin, *args, later)
         if name == "ry" and len(args) == 2:
             return rotate(c, uid, origin, *args, later)
-        slow = carebot.LATER.get(name) or perkbot.LATER.get(name)
+        slow = carebot.LATER.get(name) or perkbot.LATER.get(name) or clubbot.LATER.get(name)
         if slow and len(args) == slow[1]:
             return slow[0](c, uid, origin, *args, later)
         if name == "bn":

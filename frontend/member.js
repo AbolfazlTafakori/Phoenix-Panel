@@ -685,7 +685,8 @@ Views.renew = (kind) => {
     const [plan, service] = key.split("/");
     const p = plans.find((x) => x.id === plan);
     const idem = crypto.randomUUID();
-    const destinations = data.products.filter(x=>x.kind==="card" || x.kind==="crypto");
+    const only = p.cards || [];
+    const destinations = data.products.filter(x=>x.kind==="card" && (!only.length || only.includes(x.id)) || x.kind==="crypto");
     const gates = data.policy.gateways || [];
     // Only offer what the owner has actually set up; the wallet needs a balance.
     const avail = {

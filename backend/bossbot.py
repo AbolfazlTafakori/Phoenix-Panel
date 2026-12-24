@@ -221,13 +221,13 @@ def coupon_public(c, admin, origin, ref, seen):
 KEPT = dict(welcome=str, terms=str, labels=dict, words=dict, topics=dict, answers=dict)
 
 
-def words_out(c, admin, later):
+def words_out(c, admin, later, to):
     import bots
 
     g, row = growth.load(c), bots.get(c, "sales")
     ours = {k: v[2] for k, v in words.WORDS.items()}
     data = json.dumps({**{k: getattr(g, k) for k in KEPT}, "words": {**ours, **g.words}, "labels": {**salesbot.TITLES, **g.labels}}, ensure_ascii=False, indent=1).encode()
-    later.append(lambda: bots.document(row, row["owner_id"], "texts.json", data, "📤 متن‌های ربات؛ ویرایشش کنید و از «ورود متن‌ها» برگردانید."))
+    later.append(lambda: bots.document(row, to, "texts.json", data, "📤 متن‌های ربات؛ ویرایشش کنید و از «ورود متن‌ها» برگردانید."))
 
 
 def words_in(c, admin, origin, text):

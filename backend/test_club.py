@@ -26,6 +26,7 @@ import partner
 import perkbot
 import perks
 import storebot
+import waybot
 import selling
 import words
 import worker
@@ -450,7 +451,7 @@ class Walk(Shop):
         # What is there from the start is tried one by one. A one-time number or a version
         # differs from one press to the next, though the button is the same.
         known = {short(r[0]) for t in ("member", "service", "sale", "ticket", "resource") for r in self.c.execute("SELECT id FROM " + t)}
-        shape = lambda a: re.sub(r"^((?:F|FT|T|L|Q|O|cs|y|lm):.*):\d+$", r"\1", re.sub(r"[0-9a-f]{32}|[0-9a-f]{6,16}(?=:|$)", lambda m: m[0] if m[0] in known else "#", a.lstrip("+")))
+        shape = lambda a: re.sub(r"^((?:F|FT|T|L|Q|O|cs|y|lm|wm|wt|wu|wy|hc|pt|py|tn):.*):\d+$", r"\1", re.sub(r"[0-9a-f]{32}|[0-9a-f]{6,16}(?=:|$)", lambda m: m[0] if m[0] in known else "#", a.lstrip("+")))
         queue, done, emoji, refused = [("h",)], {"h"}, {"text": set(), "button": set()}, {}
         kinds = {}
         # The same presses must make the same ids each time a path is walked again.
@@ -498,7 +499,7 @@ class Walk(Shop):
     def test_customer(self):
         self.fill()
         typed = {"support": ["سلام"], "topic": ["سلام"], "reply": ["سلام"], "rename": ["گوشی"], "look": ["vless://test-link", "vless://nothing-here"],
-                 "shift": ["carol 20000", "x"], "claim": ["https://p.test/sub/abcdefghijkl", "x"], "agent": ["ماهی صد"], "seek": ["test", "vless://nope"], "prefix": ["alishop", "-", "x"], "off": ["GIFT", "NOPE"], "give": ["carol", "nobody"]}
+                 "shift": ["carol 20000", "x"], "claim": ["https://p.test/sub/abcdefghijkl", "x"], "agent": ["ماهی صد"], "seek": ["test", "vless://nope"], "prefix": ["alishop", "-", "x"], "suffix": ["vip", "-"], "off": ["GIFT", "NOPE"], "give": ["carol", "nobody"]}
 
         def step(data=None, text=None, told=""):
             return salesbot.member(self.c, self.ann, {"data": data, "told": told} if data else {"text": text, "told": told}, ORIGIN, None, [])
@@ -506,13 +507,16 @@ class Walk(Shop):
         with patch("wui.client_for"), patch("care.invoice", return_value={"count": 5, "url": "https://t.me/$inv"}), patch("resid.configured", return_value=True), patch("resid.create_payment", return_value={"id": "L", "url": "https://pay.test/L", "total_amount_rial": 1}), \
                 patch("bots.photo"):
             names, asked = self.walk(step, typed, ("پیدا نشد", "لینک کامل سابسکریپشن", "اول نام کاربری", "معتبر نیست", "پلن پنل را به ادمین W-UI", "هنوز نهایی نشده", "سفارش نیمه‌کاره دارد", "حرف انگلیسی یا عدد"))
-        found = {*salesbot.ROUTES, *clubbot.ROUTES, *carebot.ROUTES, *carebot.LATER, *perkbot.ROUTES, *perkbot.LATER} - names
+        found = {*salesbot.ROUTES, *clubbot.ROUTES, *carebot.ROUTES, *carebot.LATER, *perkbot.ROUTES, *perkbot.LATER, *clubbot.LATER} - names
         # Under notices, for buyers of the trial, behind the channel lock, and where the owner has put it on the front page.
         # Nor for a reseller, for a full wallet, and after the panel's answer.
-        self.assertEqual(found, {"k", "K", "J", "a", "aq", "mx", "my", "lg", "gk"})
+        self.assertEqual(found, {"k", "K", "J", "a", "aq", "mx", "my", "lg", "gk", "wd", "G"})  # The wheel stands in place of the dice, and "G" is on older messages.
         self.assertEqual(asked, set(typed) - {"support", "agent"})
-        for data in ("k", "K:0", "J", "a"):
-            self.look(data, step(data=data), {"text": set(), "button": set()})
+        self.on(wheel_dice=True, left=True, custom_endless=5000, discard=True)
+        emoji = {"text": set(), "button": set()}
+        for data in ("k", "K:0", "J", "a", "G", "wh", "S:0:30", "S:10:30", "b", "w"):
+            self.look(data, step(data=data), emoji)
+        self.assertEqual(emoji, {"text": set(), "button": set()})
 
     def test_owner(self):
         self.fill()
@@ -523,7 +527,8 @@ class Walk(Shop):
                  "word": ["🔥 متن من\n\nسلام", "-"], "ungift": ["1000"], "each": ["2"], "pname": ["نام"], "psize": ["30 50", "30 -", "x"], "pbody": ["خوب"], "pafter": ["ممنون"], "pcap": ["5"],
                  "pcopy": ["تازه\n200000\n30 50"], "kname": ["نام"], "kbody": ["توضیح"], "kfeat": ["یک\nدو"], "knew": ["دستهٔ نو"], "card": ["6037991234567893\nملت", "123"],
                  "lesson": ["نصب\nقدم یک\nhttps://v.test/x"], "raffle": ["5000"], "daymax": ["3"], "gkey": ["abc-123", "a\nb"], "gcash": ["5 100000", "-", "x"], "gname": ["درگاه من", "-"], "line": ["500000"], "percents": ["1 20", "-", "9 9"], "offer": ["20 3", "x"],
-                 "answer": ["سلام\nدرود"], "stock": ["vless://a\nvless://b"], "wordsin": ["{}"], "packs": ["10 45000", "-"], "dayp": ["30 60000"], "contact": ["@helpdesk", "-"], "banner": ["-", "x"], "logo": ["-"]}
+                 "answer": ["سلام\nدرود"], "stock": ["vless://a\nvless://b"], "wordsin": ["{}"], "packs": ["10 45000", "-"], "dayp": ["30 60000"], "contact": ["@helpdesk", "-"], "banner": ["-", "x"], "logo": ["-"],
+                 "wcash": ["5 100000", "-", "x"], "wname": ["ملت"], "faces": ["0\n0\n5000\n10000\n15000\n20000", "1"]}
 
         def step(data=None, text=None, told=""):
             return self.desk(data, text, told)
@@ -531,8 +536,8 @@ class Walk(Shop):
         gone = lambda rows, fresh=3: ({(r["provider"], r["external_id"]): (0, None) for r in rows}, {})
         with patch("bots.client") as client, patch("live.pull", gone), patch("wui.client_for"):
             client.return_value.call.return_value = {"status": "administrator"}
-            names, asked = self.walk(step, typed, ("پذیرفته نیست", "کلید پشتیبان", "دستی تحویل دهید", "موجودی این کاربر کمتر", "هیچ همکاری در 30 روز", "شمارهٔ 16 رقمی", "یک عکس بفرستید", "اول روز و بعد گیگابایت", "شمارهٔ دسته یا درصد", "درصد و تعداد روز", "فایل متن‌های همین ربات", "کلید لازم است", "درصد 1 تا 50"))
-        self.assertEqual({*adminbot.ROUTES, *deskbot.ROUTES, *officebot.ROUTES, *officebot.LATER, *storebot.ROUTES, *storebot.LATER, *bossbot.ROUTES, *bossbot.LATER, *gatebot.ROUTES} - names, {"cc", "pc", "or", "oy"})  # Under a picture, a post, or the panel's own answer.
+            names, asked = self.walk(step, typed, ("پذیرفته نیست", "کلید پشتیبان", "دستی تحویل دهید", "موجودی این کاربر کمتر", "هیچ همکاری در 30 روز", "شمارهٔ 16 رقمی", "یک عکس بفرستید", "اول روز و بعد گیگابایت", "شمارهٔ دسته یا درصد", "درصد و تعداد روز", "فایل متن‌های همین ربات", "کلید لازم است", "درصد 1 تا 50", "شش عدد لازم است", "هنوز باز است", "پایهٔ اکانت تست", "آمادهٔ فروش‌نرفته"))
+        self.assertEqual({*adminbot.ROUTES, *deskbot.ROUTES, *officebot.ROUTES, *officebot.LATER, *storebot.ROUTES, *storebot.LATER, *bossbot.ROUTES, *bossbot.LATER, *gatebot.ROUTES, *waybot.ROUTES} - names, {"cc", "pc", "or", "oy"})  # Under a picture, a post, or the panel's own answer.
         self.assertEqual(asked, set(typed))
 
     def test_layout(self):
@@ -625,9 +630,9 @@ class Walk(Shop):
 
     def test_helper_menu(self):
         self.fill()
-        typed = {"say": ["سلام"], "reject": ["خوانا نیست"], "deliver": ["vless://given"], "reply": ["پاسخ"]}
+        typed = {"say": ["سلام"], "reject": ["خوانا نیست"], "deliver": ["vless://given"], "reply": ["پاسخ"], "find": ["annie"]}
         names, _ = self.walk(lambda data=None, text=None, told="": self.desk(data, text, told, "55555"), typed, ("دستی تحویل دهید",))
-        self.assertLessEqual(names - {"f"}, club.HELPER)
+        self.assertLessEqual(names - {"f", "h"}, {"J"}.union(*(club.AREAS[k][1] for k in club.USUAL)))
 
     def test_everything_has_premium_emoji(self):
         """Also what is only written now and then: notices, news to the owner, their buttons."""

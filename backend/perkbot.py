@@ -71,13 +71,13 @@ def rest_ask(c, uid, origin, ref, on, seen, nonce):
     p, _, _, price = wanted(c, uid, ref, on, seen)
     balance = c.execute("SELECT balance FROM member WHERE id=?", (uid,)).fetchone()[0]
     check(0 < balance < price, "موجودی کیف پول تغییر کرده است؛ دوباره انتخاب کنید.")
-    missing = max(price - balance, shop.TOPUP[0])
+    missing = max(price - balance, shop.LEAST)
     more = missing - (price - balance)
     return page("💰 <b>بخشی از کیف پول، بقیه از راه دیگر</b>", box(
         f"💎 پلن: <b>{esc(p['title'])}</b>", f"💳 قیمت: <b>{amount(price)}</b>", f"💰 از کیف پول: <b>{amount(price - missing + more)}</b>",
         f"➕ پرداخت شما: <b>{amount(missing)}</b>"), "بعد از تأیید پرداخت، پلن خودکار خریده می‌شود.",
-        f"▫️ کمترین پرداخت {amount(shop.TOPUP[0])} است؛ {amount(more)} در کیف پول می‌ماند." if more else "", "👇 بقیه را از کدام راه می‌پردازید؟"), methods(
-        c, f"my:{ref}:{on}:{{}}:{seen}:{nonce}", uid) + [[("🔙 بازگشت", f"p:{ref}:{on}")]]
+        f"▫️ کمترین پرداخت {amount(shop.LEAST)} است؛ {amount(more)} در کیف پول می‌ماند." if more else "", "👇 بقیه را از کدام راه می‌پردازید؟"), methods(
+        c, f"my:{ref}:{on}:{{}}:{seen}:{nonce}", uid, plan=p) + [[("🔙 بازگشت", f"p:{ref}:{on}")]]
 
 
 def rest_pay(c, uid, origin, ref, on, method, dest, seen, nonce):
@@ -176,9 +176,9 @@ def desk(c, uid):
         end = m["owes"] + g.lend_days * DAY
         parts.append(box(f"💳 سقف: <b>{most:,} تومان</b>", f"🧾 بدهی: <b>{m['debt']:,} تومان</b>",
                          (f"📅 مهلت: <b>{jalali(end)}</b>" if end > now() else "🔴 مهلت پرداخت گذشته است") if m["debt"] else "", head="💰 خرید اعتباری"))
-    rows = [[("🔎 جستجوی کانفیگ‌ها", "+as", GO), ("✏️ پیشوند نام", "+ap", GO)]]
+    rows = [[("🔎 جستجوی کانفیگ‌ها", "+as", GO)], [("✏️ پیشوند نام", "+ap", GO), ("✏️ پسوند نام", "+az", GO)]]
     if m["debt"]:
-        rows.insert(0, [("💳 پرداخت بدهی", f"e:{max(m['debt'] - m['balance'], shop.TOPUP[0])}", BUY)])
+        rows.insert(0, [("💳 پرداخت بدهی", f"e:{max(m['debt'] - m['balance'], g.fill_min)}", BUY)])
     return parts, rows
 
 
@@ -201,23 +201,30 @@ def sought(c, uid, origin, text):
         [(f"{state(s)[0]} {s['label'] or s['title']}"[:60], "v:" + short(s["id"]))] for s in rows] + again
 
 
-def prefix_ask(c, uid, origin):
-    m = partner.terms(c, uid)
-    check(m["agent"], "این بخش برای همکاران فروش است.")
-    return question("prefix", "✏️ <b>پیشوند نام کانفیگ‌ها</b>", box(f"▫️ الان: <b>{esc(m['prefix']) or 'ندارد'}</b>"),
-                    "2 تا 12 حرف انگلیسی یا عدد بنویسید تا اول نام کانفیگ‌های تازهٔ شما بیاید.", hint("برای حذف، فقط - بنویسید.")), "مثلاً alishop"
+def naming(field, called, where):
+    """(the question, what is done with its answer) for the beginning or the end of a reseller's names."""
+    def ask(c, uid, origin):
+        m = partner.terms(c, uid)
+        check(m["agent"], "این بخش برای همکاران فروش است.")
+        return question(field, f"✏️ <b>{called} نام کانفیگ‌ها</b>", box(f"▫️ الان: <b>{esc(m[field]) or 'ندارد'}</b>"),
+                        f"2 تا 12 حرف انگلیسی یا عدد بنویسید تا {where} نام کانفیگ‌های تازهٔ شما بیاید.", hint("برای حذف، فقط - بنویسید.")), "مثلاً alishop"
+
+    return ask, lambda c, uid, origin, text: named(c, uid, origin, field, text)
 
 
-def prefixed(c, uid, origin, text):
+def named(c, uid, origin, field, text):
     from clubbot import agent
 
     check(partner.terms(c, uid)["agent"], "این بخش برای همکاران فروش است.")
     text = "" if text.strip() == "-" else text.strip()
     check(re.fullmatch("([A-Za-z0-9]{2,12})?", text), "فقط 2 تا 12 حرف انگلیسی یا عدد بنویسید.")
-    c.execute("UPDATE member SET prefix=? WHERE id=?", (text, uid))
+    c.execute(f"UPDATE member SET {field}=? WHERE id=?", (text, uid))
     shown, rows = agent(c, uid, origin)
     return page("✅ ذخیره شد.", shown), rows
 
 
-ROUTES = {"dc": (codes, 0), "mx": (rest_ask, 4), "my": (rest_pay, 6), "as": (seek_ask, 0), "ap": (prefix_ask, 0)}
+prefix_ask, prefixed = naming("prefix", "پیشوند", "اول")
+suffix_ask, suffixed = naming("suffix", "پسوند", "آخر")
+
+ROUTES = {"dc": (codes, 0), "mx": (rest_ask, 4), "my": (rest_pay, 6), "as": (seek_ask, 0), "ap": (prefix_ask, 0), "az": (suffix_ask, 0)}
 LATER = {"gk": (gate_check, 1), "lc": (move_look, 1), "lg": (move_do, 3)}

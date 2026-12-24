@@ -46,6 +46,10 @@ class Growth(Input):
     trial_max: int = Field(default=1, ge=1, le=20)  # by one person
     trial_agents: bool = False  # …and by a reseller without end
     trial_ask: int = Field(default=60, ge=5, le=1400)  # minutes until they are asked how it was
+    trial_more: list[str] = Field(default=[], max_length=8)  # other plans to choose a trial from
+    trial_each: bool = False  # …each of which has a share of its own
+    trial_hours: int = Field(default=0, ge=0, le=72)  # when a trial is told it is ending; 0 is as for all others
+    trial_mb: int = Field(default=0, ge=0, le=100_000)
     autorenew: bool = False
     extra: bool = False
     gb_price: int = Field(default=0, ge=0, le=10**9)
@@ -77,6 +81,7 @@ class Growth(Input):
     custom_day_price: int = Field(default=0, ge=0, le=10**9)
     custom_gb_max: int = Field(default=200, ge=1, le=10_000)
     custom_days_max: int = Field(default=90, ge=1, le=3650)
+    custom_endless: int = Field(default=0, ge=0, le=10**9)  # a day without a limit of volume; 0 is not sold
     shift: bool = False  # money from one member's wallet to another's
     shift_min: int = Field(default=10_000, ge=1000, le=10**9)
     wheel: bool = False
@@ -85,6 +90,8 @@ class Growth(Input):
     wheel_chance: int = Field(default=30, ge=1, le=100)
     wheel_min: int = Field(default=5_000, ge=1000, le=10**9)
     wheel_max: int = Field(default=20_000, ge=1000, le=10**9)
+    wheel_dice: bool = False  # Telegram's own dice decides, and each face has its prize
+    wheel_faces: list[Annotated[int, Field(ge=0, le=10**9)]] = Field(default=[0, 0, 5_000, 10_000, 15_000, 20_000], min_length=6, max_length=6)
     rotate: bool = False  # a customer may replace the link of a config
     claim: bool = False  # …add one made elsewhere, by its link
     halt: bool = False  # …pause and resume their own
@@ -93,11 +100,26 @@ class Growth(Input):
     rescue_days: int = Field(default=1, ge=1, le=30)
     stars: bool = False
     star_price: int = Field(default=0, ge=0, le=10**7)  # tomans one Telegram Star is taken for
+    star_buy: bool = True
+    star_fill: bool = True
+    star_cashback: int = Field(default=0, ge=0, le=50)  # in place of the common one
+    star_cashback_min: int = Field(default=0, ge=0, le=10**12)
+    ways: list[str] = Field(default=[], max_length=4)  # the order of the ways to pay; see salesbot.WAYS
+    fill: bool = True  # the wallet may be filled
+    fill_min: int = Field(default=10_000, ge=1000, le=10**9)
+    fill_max: int = Field(default=200_000_000, ge=10_000, le=10**10)
+    renewal: bool = True
+    rename: bool = True
+    left: bool = False  # customers see how many of a plan are left
+    discard: bool = False  # …and may give up a config that still works
+    hand: bool = False  # the link comes with the news that it is ready
+    hand_qr: bool = True
     sweep: bool = False
     sweep_days: int = Field(default=30, ge=3, le=365)
     trust: bool = False
     trust_minutes: int = Field(default=30, ge=5, le=1440)
     trust_max: int = Field(default=500_000, ge=10_000, le=10**9)
+    trust_hours: int = Field(default=0, ge=0, le=720)  # an order older than this waits for a person; 0 is no limit
     drip: bool = False
     drip_hours: int = Field(default=24, ge=6, le=46)  # its record is kept two days, see worker.forget
     offers: list[Offer] = Field(default=[], max_length=20)  # percents off a section, see perks.offer
@@ -124,6 +146,9 @@ class Growth(Input):
     income: bool = False
     income_hours: int = Field(default=12, ge=1, le=24)  # its record is kept two days, see worker.forget
     watch: bool = False
+    health: bool = False
+    health_hours: int = Field(default=6, ge=1, le=24)
+    over: bool = False  # news of the services that end
     answers: dict[Annotated[str, Field(max_length=40)], Annotated[str, Field(max_length=1500)]] = Field(default={}, max_length=20)
     contact: str = Field(default="", pattern=r"^(@[A-Za-z][A-Za-z0-9_]{3,31})?$")
     banner: str = Field(default="", max_length=250)
@@ -146,6 +171,7 @@ class Growth(Input):
     rooms: dict[str, Annotated[str, Field(pattern=f"^{PLACE}$")]] = {}
     daily: bool = False
     helpers: dict[str, str] = Field(default={}, max_length=10)
+    powers: dict[str, list[str]] = {}  # the areas of each; see club.AREAS
     # When each one was last turned on: nothing older is rewarded or written to.
     since: dict[str, int] = {}
 
@@ -172,6 +198,7 @@ def store(c, admin, seen, **fields):
     check(g.card_to - g.card_from >= 49, "بین کمترین و بیشترین مبلغ اضافه باید دست‌کم 50 تومان فاصله باشد.")
     check(not g.custom or g.custom_plan and g.custom_gb_price, "اول پلن پایه را انتخاب کنید و قیمت هر گیگ را بنویسید.")
     check(g.wheel_min <= g.wheel_max, "کمترین جایزه نباید از بیشترین بیشتر باشد.")
+    check(g.fill_min <= g.fill_max, "کمترین شارژ نباید از بیشترین بیشتر باشد.")
     check(not (g.join or g.drip) or g.channel, "اول کانال را ثبت کنید.")
     check(not g.drip or g.trial_plan, "اول پلن تست را انتخاب کنید.")
     check(not g.stars or g.star_price, "اول بنویسید هر استارز را چند تومان حساب کنیم.")
@@ -255,23 +282,38 @@ def hand_over(c, uid, id, by_hand=False):
     return id
 
 
-def may_try(c, g, uid):
-    """Whether this member may still take a trial account."""
+def trials(c, g, uid=None):
+    """The plans a trial is given from, the first one first; with `uid`, those this member may still take."""
+    ids = list(dict.fromkeys([g.trial_plan, *g.trial_more]))
+    found = {r["id"]: dict(json.loads(r["body"]), id=r["id"]) for r in c.execute(
+        f"SELECT id,body FROM resource WHERE kind='plan' AND id IN ({','.join('?' * len(ids))})", ids)}
+    return [found[id] for id in ids if id in found and (not uid or may_try(c, g, uid, id))]
+
+
+def may_try(c, g, uid, plan=None):
+    """Whether this member may still take a trial account, of this plan or of any."""
     m = c.execute("SELECT trial,agent FROM member WHERE id=?", (uid,)).fetchone()
     if not g.trial or m["trial"] is None or g.trial_agents and m["agent"]:
         return g.trial
-    return g.trial_max > 1 and c.execute("SELECT count(*) FROM sale WHERE uid=? AND request_hash='trial'", (uid,)).fetchone()[0] < g.trial_max
+    each = g.trial_each and g.trial_more
+    if g.trial_max == 1 and not each:
+        return False
+    taken = [json.loads(r[0])["plan"].get("id") for r in c.execute("SELECT snapshot FROM sale WHERE uid=? AND request_hash='trial'", (uid,))]
+    if not each:
+        return len(taken) < g.trial_max
+    return any(taken.count(id) < g.trial_max for id in ([plan] if plan else [g.trial_plan, *g.trial_more]))
 
 
-def trial(c, uid):
+def trial(c, uid, id=None):
     g = load(c)
-    row = c.execute("SELECT body FROM resource WHERE kind='plan' AND id=?", (g.trial_plan,)).fetchone()
-    check(g.trial and row, "اکانت تست فعلاً فعال نیست.")
+    id = id or g.trial_plan
+    row = c.execute("SELECT body FROM resource WHERE kind='plan' AND id=?", (id,)).fetchone()
+    check(g.trial and row and id in (g.trial_plan, *g.trial_more), "اکانت تست فعلاً فعال نیست.")
     # Locked first: two presses must not bring one more than allowed.
     c.execute("SELECT id FROM member WHERE id=?" + shop.lock, (uid,)).fetchone()
-    check(may_try(c, g, uid), "شما اکانت تست را قبلاً گرفته‌اید.")
+    check(may_try(c, g, uid, id), "شما اکانت تست را قبلاً گرفته‌اید.")
     c.execute("UPDATE member SET trial=? WHERE id=?", (now(), uid))
-    plan = json.loads(row[0])
+    plan = dict(json.loads(row[0]), id=id)
     check(plan["category"] == "config", "اکانت تست فعلاً فعال نیست.")
     shop.prepare_plan(c, uid, plan)
     m = c.execute("SELECT fullName,username FROM member WHERE id=?", (uid,)).fetchone()
@@ -349,12 +391,16 @@ def rewards(c, g):
     import gateways
 
     gates = {x.id: x for x in gateways.every(c) if x.cashback}
-    if g.cashback or gates:
+    # A card, a coin or Stars with a percent of its own says so in the order (see shop.bill).
+    own_way = c.execute("""SELECT 1 FROM sale WHERE request_hash='topup' AND state='approved' AND paid>? AND snapshot LIKE '%"back": [%'""",
+                        (now() - 7 * DAY,)).fetchone()
+    if g.cashback or gates or own_way:
         for r in list(c.execute(
                 """SELECT sale.id,sale.uid,sale.snapshot,sale.paid FROM sale JOIN member m ON m.id=sale.uid
-                WHERE sale.request_hash='topup' AND sale.state='approved' AND sale.delivery='delivered' AND sale.paid>=?
+                WHERE sale.request_hash='topup' AND sale.state='approved' AND sale.delivery='delivered'
+                AND (sale.paid>=? OR sale.paid>? AND sale.snapshot LIKE '%"back": [%')
                 AND m.status='approved' AND NOT EXISTS(SELECT 1 FROM ledger WHERE ref='cashback/'||sale.id)""",
-                (min([x.since for x in gates.values()] + [g.since.get("cashback", 0)] * g.cashback),))):
+                (min([x.since for x in gates.values()] + [g.since.get("cashback", 0)] * g.cashback, default=now() + 1), now() - 7 * DAY))):
             snap = json.loads(r["snapshot"])
             if snap.get("then"):
                 continue  # It was the price of a purchase, not a top-up of their own.
@@ -362,9 +408,10 @@ def rewards(c, g):
             # A gateway with a percent of its own gives that, and not the common one too.
             gate = gates.get((snap.get("gateway") or {}).get("provider"))
             own = gate and r["paid"] >= gate.since
-            if not own and not (g.cashback and r["paid"] >= g.since.get("cashback", 0)):
+            back = snap.get("back")
+            if not own and not back and not (g.cashback and r["paid"] >= g.since.get("cashback", 0)):
                 continue
-            percent, least = (gate.cashback, gate.cashback_min) if own else (g.cashback_percent, g.cashback_min)
+            percent, least = (gate.cashback, gate.cashback_min) if own else back or (g.cashback_percent, g.cashback_min)
             gift = base * percent // 100
             if gift and base >= least:
                 wallet(c, r["uid"], gift, "cashback/" + r["id"], None, "کش‌بک شارژ کیف پول")
@@ -387,7 +434,7 @@ def renew(c, g):
     import partner
     from salesbot import renewals
 
-    if not g.autorenew or not settings(c).get("sales", True):
+    if not g.autorenew or not g.renewal or not settings(c).get("sales", True):
         return
     at = now()
     for s in list(c.execute(
@@ -501,7 +548,13 @@ def accounts(c, g):
         step(c, g)
 
 
-STEPS = rewards, takeback, renew, campaigns, daily, shop_care, accounts
+def ended_news(c, g):
+    from perks import ended
+
+    ended(c, g)
+
+
+STEPS = rewards, takeback, renew, campaigns, daily, shop_care, accounts, ended_news
 
 
 # ---- the channel lock

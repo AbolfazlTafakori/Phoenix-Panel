@@ -107,12 +107,13 @@ python3.12 -m venv .venv
 |---|---|---|
 | ورودی | `access.py` | وب‌هوک، تشخیص مشتری و مدیر، ضد سیل |
 | صفحه‌های مشتری | `salesbot.py`، `clubbot.py`، `carebot.py`، `perkbot.py` | متن و دکمهٔ هر صفحه |
-| صفحه‌های مدیر | `adminbot.py`، `deskbot.py`، `officebot.py`، `storebot.py`، `bossbot.py`، `gatebot.py` | متن و دکمهٔ هر صفحه |
+| صفحه‌های مدیر | `adminbot.py`، `deskbot.py`، `officebot.py`، `storebot.py`، `bossbot.py`، `gatebot.py`، `waybot.py` | متن و دکمهٔ هر صفحه |
 | منطق | `shop.py`، `growth.py`، `selling.py`، `club.py`، `care.py`، `stock.py`، `partner.py` (اعتبار و محدودیت)، `perks.py` (امکانات بیشتر) | سفارش، تخفیف، تیکت، سرویس؛ بدون خبر از تلگرام |
 | متن‌ها | `words.py`، `botemoji.py` | متن‌های قابل ویرایش و ایموجی‌ها |
 | بیرون | `telegram.py`، `wui.py`، `live.py`، `chains.py`، `resid.py`، `gateways.py` | تلگرام، پنل، زنجیره، درگاه |
 | پایه | `database.py`، `worker.py` | دیتابیس، و کارهایی که بعد از پاسخ انجام می‌شود |
 
+- هر دکمهٔ تازهٔ مدیر باید در یکی از بخش‌های `club.AREAS` باشد یا فقط برای مدیر بماند؛ `test_ways.py` همین را می‌سنجد.
 - هر چیزی که منتظر شبکه می‌ماند بعد از پاسخ ربات انجام می‌شود (`later` یا جدول `jobs`)؛ دکمه هرگز منتظر پنل نمی‌ماند.
 - `worker.py` با `LISTEN jobs` می‌خوابد و با نوشته شدن هر کار بیدار می‌شود؛ کارهای زمان‌دار را هر ۳۰ ثانیه در رشته‌ای جدا انجام می‌دهد.
 - `Database.once` هر تنظیم را در هر درخواست یک بار می‌خواند و با نوشته شدن همان جدول آن را فراموش می‌کند.

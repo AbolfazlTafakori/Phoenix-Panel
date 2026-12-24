@@ -200,6 +200,12 @@ class Resource(Input):
     agents: bool = False  # a coupon or a plan for resellers only
     after: str = Field(default="", max_length=600)  # what buyers of this plan are told with it
     cap: int = Field(default=0, ge=0, le=10**7)  # how many of this plan may be sold; 0 is no limit
+    cards: list[str] = Field(default_factory=list, max_length=20)  # the only bank cards this plan is paid to; none is all
+    # Of a card or a coin: what it is offered for, and a cashback in place of the common one.
+    buy: bool = True
+    fill: bool = True
+    cashback: int = Field(default=0, ge=0, le=50)
+    cashback_min: int = Field(default=0, ge=0, le=10**12)
     body: str = ""
     destination: str = Field(default="", max_length=200)
     network: str = ""
@@ -352,6 +358,16 @@ def actor(c, request, admin=False, write=False):
     return user["id"]
 
 
+KEPT = "cards", "buy", "fill", "cashback", "cashback_min", "on_first", "after", "cap", "agents", "public", "position"
+
+
+def kept(c, d):
+    """What the bot sets and a form of the site does not send stays as it was."""
+    row = c.execute("SELECT body FROM resource WHERE kind=? AND id=?", (d.kind, d.id)).fetchone()
+    old = {k: v for k, v in json.loads(row[0]).items() if k in KEPT and k not in d.model_fields_set} if row else {}
+    return d.model_copy(update=old)
+
+
 @router.post("/admin/resources")
 def save(d: Resource, request: Request):
     found = {}
@@ -361,7 +377,7 @@ def save(d: Resource, request: Request):
         found = chains.prices()
     with conn(True) as c:
         chains.keep(c, found, now())
-        store(c, actor(c, request, True, True), d)
+        store(c, actor(c, request, True, True), kept(c, d))
         return {"ok": True}
 
 
@@ -457,10 +473,13 @@ def plan_refused(c, uid, plan):
     """Why this member may not buy this plan, or ""."""
     if plan.get("agents") and not c.execute("SELECT agent FROM member WHERE id=?", (uid,)).fetchone()[0]:
         return "این پلن فقط برای همکاران فروش است."
-    if plan.get("cap") and c.execute("SELECT count(*) FROM sale WHERE state='approved' AND snapshot LIKE ?",
-                                     (f'%"id": "{plan["id"]}"%',)).fetchone()[0] >= plan["cap"]:
+    if plan.get("cap") and sold(c, plan["id"]) >= plan["cap"]:
         return "ظرفیت این پلن پر شده است."
     return ""
+
+
+def sold(c, plan):
+    return c.execute("SELECT count(*) FROM sale WHERE state='approved' AND snapshot LIKE ?", (f'%"id": "{plan}"%',)).fetchone()[0]
 
 
 def coupon_refused(c, uid, code):
@@ -544,8 +563,9 @@ def prepare_plan(c, uid, plan, service=None, manual=False):
             check(client_for(c, binding["panel"]).admin,
                   "دسترسی ساخت نماینده برای این پنل تنظیم نشده است.")
             plan.update(wui_reseller=True)
-        elif prefix := c.execute("SELECT prefix FROM member WHERE id=?", (uid,)).fetchone()[0]:
-            plan.update(prefix=prefix)
+        else:
+            theirs = c.execute("SELECT prefix,suffix FROM member WHERE id=?", (uid,)).fetchone()
+            plan.update({k: theirs[k] for k in ("prefix", "suffix") if theirs[k]})
         tunnels = json.loads(binding["tunnels"]) if binding["tunnels"] else [binding["tunnel"]]
         plan.update(wui_panel=binding["panel"], wui_tunnel=binding["tunnel"], wui_tunnels=tunnels)
         check(manual or settings(c).get("auto"), "تحویل خودکار این پلن فعال نیست.")
@@ -572,12 +592,11 @@ def quote(d: Quote, request: Request):
 
 def bill(c, uid, id, base, method, destination, snap, unique):
     """How an order of `base` tomans is paid, written into its snapshot; returns the exact amount."""
-    total = base
+    total, filling = base, snap["plan"]["category"] == "wallet" and not snap.get("then")
     if method == "gateway":
         import gateways, resid, httpx
 
         gate = gateways.one(c, destination or "resid")
-        filling = snap["plan"]["category"] == "wallet" and not snap.get("then")
         check(gate.enabled and gateways.ready(gate) and (gate.fill if filling else gate.buy), "این درگاه الان فعال نیست؛ روش دیگری انتخاب کنید.", 503)
     if method == "gateway" and gate.id != "resid":
         snap["gateway"] = gateways.begin(c, uid, id, base, gate, snap["plan"]["title"])
@@ -593,12 +612,21 @@ def bill(c, uid, id, base, method, destination, snap, unique):
             "provider": "resid", "payment_link_id": link["id"], "url": link["url"],
             "total_rial": int(link["total_amount_rial"])}
     elif method == "stars":
-        import care
+        import care, growth
 
+        g = growth.load(c)
+        check(g.star_fill if filling else g.star_buy, "این روش الان فعال نیست؛ روش دیگری انتخاب کنید.")
+        if g.star_cashback:
+            snap["back"] = [g.star_cashback, g.star_cashback_min]
         snap["stars"] = care.invoice(c, id, snap["plan"]["title"], base)
     else:
         dest = resource(c, method, destination)
         snap["destination"] = dest
+        check(dest.get("fill" if filling else "buy", True), "این روش الان فعال نیست؛ روش دیگری انتخاب کنید.")
+        only = snap["then"].get("cards") if snap.get("then") else snap["plan"].get("cards")
+        check(method != "card" or not only or destination in only, "این پلن با این کارت پرداخت نمی‌شود؛ کارت دیگری انتخاب کنید.")
+        if dest.get("cashback"):
+            snap["back"] = [dest["cashback"], dest.get("cashback_min", 0)]
         if method == "card":
             import partner
 
@@ -664,13 +692,18 @@ def deadline(snap):
     return now() + (1800 if (snap.get("destination") or {}).get("coin") else 900)
 
 
-TOPUP = 10_000, 200_000_000
+LEAST = 10_000  # for what a purchase lacks (perks.rest); top-ups have the owner's own limits
 
 
 def topup(c, uid, amount, method, destination, idem, then=None):
     """An order that fills the wallet. It is paid and approved like any other. `then` is what
     to buy with it at once (see perks.rest)."""
-    check(TOPUP[0] <= amount <= TOPUP[1], f"مبلغ شارژ باید بین {TOPUP[0]:,} و {TOPUP[1]:,} تومان باشد.")
+    import growth
+
+    g = growth.load(c)
+    check(then or g.fill, "شارژ کیف پول فعلاً بسته است.")
+    low, high = (LEAST, 10**10) if then else (g.fill_min, g.fill_max)
+    check(low <= amount <= high, f"مبلغ شارژ باید بین {low:,} و {high:,} تومان باشد.")
     check(method in ("gateway", "card", "crypto", "stars"))
     expire(c)
     id, unique = key(), settings(c).get("unique_price", True)
@@ -701,7 +734,11 @@ def place(c, uid, d, plan=None, deal=None, quiet=False):
     check(settings(c).get("sales", True), "فروش متوقف است.")
     import partner
 
-    if not d.service:
+    if d.service:
+        import growth
+
+        check(growth.load(c).renewal, "تمدید فعلاً بسته است.")
+    else:
         partner.within(c, uid)
     if plan is None:
         plan = resource(c, "plan", d.plan)
@@ -1148,10 +1185,20 @@ def settle(c, admin, id, d):
         if wui:
             check(not c.execute("SELECT 1 FROM jobs WHERE id=? AND state='running'",
                                 ("provider/" + id,)).fetchone(), "پنل همین حالا در حال ساخت این سرویس است.")
-        deliver(c, r, d.credential)
-        message = words.ready(c, json.loads(r["snapshot"])["plan"])
+        sid = deliver(c, r, d.credential)
+        audit(c, admin, d.action, id)
+        return is_ready(c, r, sid)
     audit(c, admin, d.action, id)
     notify(c, uid, message)
+
+
+def is_ready(c, r, sid):
+    """The news of a delivery, with the link itself where the owner wants that (see perks.hand)."""
+    import growth
+
+    plan = json.loads(r["snapshot"])["plan"]
+    notify(c, r["uid"], words.ready(c, plan, r["request_hash"] == "trial"),
+           hand=sid if growth.load(c).hand and plan["category"] == "config" and not r["requested"] else None)
 
 
 def deliver(c, r, credential):
@@ -1377,6 +1424,7 @@ def data(request: Request):
                 p["symbol"] = chains.COINS[p["coin"]]["symbol"] if p.get("coin") else ""
         if not admin:
             products = [p for p in products if p["kind"] != "crypto" or p["rate"]]
+            products = [p for p in products if p["kind"] not in ("card", "crypto") or p.get("buy", True)]
         products.sort(key=lambda p: (p.get("position", 0), p.get("id", "")))
         policy = settings(c)
         import gateways

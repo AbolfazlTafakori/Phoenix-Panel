@@ -89,7 +89,7 @@ class WUI:
         from naming import account_name
         expiry = datetime.now(timezone.utc) + timedelta(days=plan["days"])
         name = account_name(plan.get("username_template"), order,
-                            plan.get("buyer_name", ""), "pv-" + order, plan.get("prefix", ""))
+                            plan.get("buyer_name", ""), "pv-" + order, plan.get("prefix", ""), plan.get("suffix", ""))
         # quotaBytes 0 means unlimited volume on W-UI.
         quota = 0 if plan.get("unlimited_traffic") else plan["gb"] * 10**9
         customer = self.request("POST", "clients", json={

@@ -86,11 +86,22 @@ def over(s):
     return 0 < s["ends"] <= now() or bool(s["capacity"] and s["bytes_per_gb"] != 1 and s["used"] >= s["capacity"])
 
 
+def may_hide(c, s):
+    """What has ended; what still works only when the owner lets them, and when it can be cut on the panel."""
+    return over(s) or bool(growth.load(c).discard and s["kind"] == "config" and (not s["paused"] or s["halted"] == 1) and c.execute(
+        "SELECT 1 FROM provider_service WHERE service_id=? AND provider LIKE 'wui:%'", (s["id"],)).fetchone())
+
+
 def hide(c, uid, s):
-    check(over(s), "فقط سرویس تمام‌شده را می‌توانید حذف کنید.")
+    check(may_hide(c, s), "فقط سرویس تمام‌شده را می‌توانید حذف کنید.")
+    check(over(s) or not c.execute("""SELECT 1 FROM sale WHERE requested=? AND (state IN ('quoted','pending_review')
+        OR state='approved' AND delivery<>'delivered')""", (s["id"],)).fetchone(), "برای این سرویس یک تمدید باز دارید؛ اول آن را تمام یا لغو کنید.")
     check(not growth.busy(c, s["id"]), "این سرویس سفارش نیمه‌کاره دارد؛ اول آن را تمام یا لغو کنید.")
     c.execute("UPDATE service SET archived=1 WHERE id=?", (s["id"],))
     shop.audit(c, uid, "archive", s["id"])
+    if not over(s):  # It still works, so it is taken off the panel too.
+        c.execute("INSERT INTO jobs(id,kind,body,due) VALUES(?,?,?,?) ON CONFLICT DO NOTHING",
+                  ("drop/" + s["id"], "power", json.dumps({"id": s["id"], "drop": True, "gone": True}), now()))
 
 
 def may_halt(g, s):
@@ -190,11 +201,11 @@ def trust(c, g):
         return
     admin, done = c.execute("SELECT id FROM member WHERE role='admin'").fetchone(), set()
     for r in list(c.execute("""SELECT sale.id,sale.uid,sale.amount FROM sale JOIN proof ON proof.sale_id=sale.id JOIN member m ON m.id=sale.uid
-            WHERE sale.method='card' AND sale.state='pending_review' AND sale.review_required=0 AND sale.unique_price=1 AND sale.amount<=?
+            WHERE sale.method='card' AND sale.state='pending_review' AND sale.created>? AND sale.review_required=0 AND sale.unique_price=1 AND sale.amount<=?
             AND m.status='approved' AND (SELECT max(created) FROM audit WHERE subject=sale.id)<=?
             AND EXISTS(SELECT 1 FROM sale old WHERE old.uid=sale.uid AND old.state='approved' AND old.amount>0 AND old.method<>'wallet')
             AND NOT EXISTS(SELECT 1 FROM updates WHERE updates.id='trust/'||sale.uid AND updates.at>?) ORDER BY sale.created""",
-            (g.trust_max, now() - g.trust_minutes * 60, now() - DAY))):
+            (now() - g.trust_hours * 3600 if g.trust_hours else 0, g.trust_max, now() - g.trust_minutes * 60, now() - DAY))):
         # One a day for each buyer: a false receipt costs one order, not many.
         if r["uid"] in done:
             continue

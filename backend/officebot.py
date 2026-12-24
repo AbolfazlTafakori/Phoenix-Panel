@@ -43,7 +43,7 @@ def post_ask(c, event):
                 hint("تا پیش از گذاشته شدن، آن را از این گفتگو پاک نکنید.")), rows + [[("❌ انصراف", "cl", STOP)]]
 
 
-def post_send(c, admin, id, button, at, nonce, later):
+def post_send(c, admin, id, button, at, nonce, later, to):
     import bots
     from telegram import Unavailable
 
@@ -61,7 +61,7 @@ def post_send(c, admin, id, button, at, nonce, later):
             done = page("✅ <b>پست گذاشته شد</b>", box(f"📣 کانال: <b>{esc(place)}</b>"))
         except Unavailable:
             done = salesbot.oops("تلگرام نپذیرفت؛ ربات باید در کانال مدیر باشد و پیام اصلی پاک نشده باشد.")
-        bots.deliver(row, row["owner_id"], (done, [[("📤 پست تازه", "cl", GO)], [HOME]]))
+        bots.deliver(row, to, (done, [[("📤 پست تازه", "cl", GO)], [HOME]]))
 
     later.append(put)
     return page("⏳ <b>در حال گذاشتن پست…</b>", "نتیجه همین‌جا می‌آید."), [[HOME]]
@@ -118,7 +118,7 @@ def batch(c, admin, origin, nonce):
                 "" if done == len(rows) else "پنل یکی‌یکی می‌سازد؛ چند لحظه بعد دوباره نگاه کنید."), keys + [[("🔙 بازگشت", "mk")]]
 
 
-def mint_file(c, admin, nonce, later):
+def mint_file(c, admin, nonce, later, to):
     import bots
 
     lines = []
@@ -130,7 +130,7 @@ def mint_file(c, admin, nonce, later):
     row = bots.get(c, "sales")
     shop.audit(c, admin, "mint", nonce)
     text = "\n\n".join(f"{i}\n{x}" for i, x in enumerate(lines, 1))
-    later.append(lambda: bots.document(row, row["owner_id"], f"accounts-{nonce}.txt", text.encode(), f"📥 {len(lines)} اکانت"))
+    later.append(lambda: bots.document(row, to, f"accounts-{nonce}.txt", text.encode(), f"📥 {len(lines)} اکانت"))
 
 
 # ---- resellers

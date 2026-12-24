@@ -62,22 +62,24 @@ def claimed(c, uid, origin, text, later):
 
 # ---- pausing, hiding, one help after the end
 
-def extras(g, s, ref):
+def extras(c, g, s, ref):
     """The buttons of these on the page of a service."""
     rows = []
     if care.may_rescue(g, s):
         rows.append([("🚀 کمک اضطراری (یک بار)", "re:" + ref, BUY)])
     if care.may_halt(g, s):
         rows.append([("🟢 روشن کردن سرویس", "ha:" + ref, BUY) if s["paused"] else ("⏸ خاموش کردن موقت", "ha:" + ref, STOP)])
-    if care.over(s):
-        rows.append([("🗑 حذف از فهرست", "hi:" + ref, STOP)])
+    if care.may_hide(c, s):
+        rows.append([("🗑 حذف از فهرست" if care.over(s) else "🗑 حذف کانفیگ", "hi:" + ref, STOP)])
     return rows
 
 
 def hide_ask(c, uid, origin, ref):
     s = pick(own(c, uid), ref)
-    check(care.over(s), "فقط سرویس تمام‌شده را می‌توانید حذف کنید.")
-    return page("🗑 <b>حذف از فهرست</b>", box(f"📦 سرویس: <b>{esc(s['label'] or s['title'])}</b>"), "⚠️ بعد از حذف، دیگر نمی‌توانید همین سرویس را تمدید کنید.\n\nحذف شود؟"), [
+    check(care.may_hide(c, s), "فقط سرویس تمام‌شده را می‌توانید حذف کنید.")
+    return page("🗑 <b>حذف کانفیگ</b>", box(f"📦 سرویس: <b>{esc(s['label'] or s['title'])}</b>"),
+                "⚠️ بعد از حذف، دیگر نمی‌توانید همین سرویس را تمدید کنید." if care.over(s) else
+                "⚠️ این سرویس هنوز اعتبار دارد. با حذف، همین حالا برای همیشه قطع می‌شود و پول باقی‌مانده‌اش برنمی‌گردد.", "حذف شود؟"), [
         [("❌ بله، حذف کن", "hy:" + ref, STOP)], [("🔙 بازگشت", "v:" + ref)]]
 
 

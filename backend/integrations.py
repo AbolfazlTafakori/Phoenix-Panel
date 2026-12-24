@@ -7,7 +7,7 @@ from importlib.metadata import entry_points
 from database import conn
 from providers import Transfer, matches
 import words
-from shop import audit, check, compatible, deliver, lock, notify, now, settings, tell_owner, WAITING
+from shop import audit, check, compatible, deliver, lock, is_ready, notify, now, settings, tell_owner, WAITING
 
 
 def configured(kind):
@@ -264,7 +264,7 @@ def fulfill(job):
                     "INSERT INTO provider_service VALUES(?,?,?)", (sid, name, remote)
                 )
             if "/mint/" not in r["idem"]:
-                notify(c, uid, words.ready(c, plan))
+                is_ready(c, r, sid)
             audit(c, None, "deliver", id)
         return "done"
     except Exception:

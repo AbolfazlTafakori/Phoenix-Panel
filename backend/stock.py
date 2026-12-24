@@ -108,7 +108,7 @@ def allocate(c, id):
     shop.record_grant(c, id, sid, None)
     audit(c, None, "allocate", id)
     if "/mint/" not in r["idem"]:  # The owner takes those all together.
-        notify(c, r["uid"], words.ready(c, plan))
+        shop.is_ready(c, r, sid)
     return True
 
 

@@ -66,9 +66,13 @@ def custom(c, gb, days):
     g = growth.load(c)
     row = c.execute("SELECT body FROM resource WHERE kind='plan' AND id=?", (g.custom_plan,)).fetchone()
     check(g.custom and row, "پلن دلخواه فعلاً فعال نیست.")
-    check(1 <= gb <= g.custom_gb_max and 1 <= days <= g.custom_days_max, "این مقدار بیرون از محدوده است.")
+    # No gigabytes is no limit, where the owner sells that.
+    check((1 <= gb <= g.custom_gb_max or gb == 0 and g.custom_endless) and 1 <= days <= g.custom_days_max, "این مقدار بیرون از محدوده است.")
     base = json.loads(row[0])
     check(base["category"] == "config", "پلن دلخواه فعلاً فعال نیست.")
+    if not gb:
+        return dict(base, id=CUSTOM, title=f"پلن دلخواه · نامحدود · {days} روز", gb=1, days=days, old_price=0,
+                    price=days * g.custom_endless, unlimited_traffic=True)
     return dict(base, id=CUSTOM, title=f"پلن دلخواه · {gb} گیگ · {days} روز", gb=gb, days=days, old_price=0,
                 price=gb * g.custom_gb_price + days * g.custom_day_price, unlimited_traffic=False)
 
@@ -83,7 +87,7 @@ def place_custom(c, uid, plan, method, destination, idem):
 def same(c, plan):
     """Whether an ordered plan of this kind is still sold on the same terms."""
     try:
-        fresh = custom(c, plan["gb"], plan["days"])
+        fresh = custom(c, 0 if plan.get("unlimited_traffic") else plan["gb"], plan["days"])
     except HTTPException:
         return False
     return all(plan.get(k) == v for k, v in fresh.items())

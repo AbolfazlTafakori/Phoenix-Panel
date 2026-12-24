@@ -19,16 +19,24 @@ def save(c, admin, **fields):
     return growth.store(c, admin, growth.load(c).version, **fields)
 
 
-def helper_home(c, admin, origin):
+def helper_home(c, admin, origin, to):
+    from adminbot import menu
+
+    mine = club.areas(c, to)
     count = lambda where: c.execute("SELECT count(*) FROM " + where).fetchone()[0]
     todo = [("🧾 رسیدها", "r", count("sale WHERE state='pending_review'")),
             ("📦 تحویل", "d", count("sale WHERE state='approved' AND delivery<>'delivered'")),
             ("👤 عضویت", "j", count("member WHERE status='pending' AND role='user'")),
             ("💬 تیکت‌ها", "tl", count("ticket WHERE state='open'"))]
+    todo = [x for x in todo if club.may(x[1], mine)]
+    rows = [[("👥 کاربران", "u:0", GO), ("🧾 سفارش‌ها", "o:0", GO)]]
+    # Whatever else the owner has left to them, as it stands in the owner's own menu; see adminbot.owner.
+    have = {"h", "~h", "u:0", "o:0", *(to for _, to, _ in todo)}
+    rows += [[b for b in row if b[1] not in have] for row in menu(origin)]
     return page("👥 <b>منوی همکار</b>", box(*(f"{label}: <b>{n}</b>" for label, _, n in todo if n), head="⏳ کارهای منتظر")
                 if any(n for *_, n in todo) else box("✅ کاری منتظر نیست.")), [
         [(f"{label} · {n}", to, *[STOP] * bool(n)) for label, to, n in todo[i:i + 2]] for i in (0, 2)] + [
-        [("👥 کاربران", "u:0", GO), ("🧾 سفارش‌ها", "o:0", GO)], [("🔄 به‌روزرسانی", "h")]]
+        row for row in rows if row] + [[("🔄 به‌روزرسانی", "h")]]
 
 
 # ---- tickets
@@ -69,22 +77,44 @@ def ticket_close(c, admin, origin, ref):
 
 def helpers(c, admin, origin):
     g = growth.load(c)
-    return page("👥 <b>همکاران</b>", "همکار، منوی خودش را در همین ربات می‌بیند و پیام کارهایش هم به او می‌رسد.",
-                box("✅ رسید، تحویل، عضویت و تیکت", "❌ تنظیمات، قیمت، تغییر موجودی و پیام همگانی", head="دسترسی همکار"),
-                "برای برداشتن دسترسی، روی همکار بزنید." if g.helpers else "هنوز همکاری ندارید."), [
-        [(f"❌ {title[:24]} · {peer}", "hq:" + peer, STOP)] for peer, title in g.helpers.items()] + [
+    return page("👥 <b>همکاران</b>", "همکار، منوی خودش را در همین ربات می‌بیند و خبر کارهایش هم به او می‌رسد.",
+                box(*(f"👤 {esc(title)}: <b>{len(club.areas(c, peer))} بخش</b>" for peer, title in g.helpers.items())) if g.helpers else box("هنوز همکاری ندارید."),
+                "برای تعیین دسترسی، روی نام همکار بزنید." if g.helpers else ""), [
+        [(f"👤 {title[:24]} · {peer}", "ht:" + peer, GO)] for peer, title in g.helpers.items()] + [
         [("➕ افزودن همکار", "+f:helper", BUY)], [("🔙 تنظیمات ربات", "tx")]]
+
+
+def helper(c, admin, origin, peer):
+    g = growth.load(c)
+    check(peer in g.helpers, "این گزینه دیگر در دسترس نیست.")
+    mine = club.areas(c, peer)
+    return page(f"👤 <b>دسترسی‌های {esc(g.helpers[peer])}</b>", box(f"🔑 شناسه: <code>{peer}</code>", f"✅ باز: <b>{len(mine)}</b> از {len(club.AREAS)}"),
+                "روی هر بخش بزنید تا برای این همکار باز یا بسته شود.",
+                "⚠️ «درگاه‌ها و کارت‌ها» یعنی همکار می‌تواند مقصد پول را عوض کند؛ فقط به کسی بدهید که کاملاً به او اعتماد دارید.",
+                hint("مدیریت همکاران، خروجی کاربران و سفارش‌ها، پست کانال و پنل وب همیشه فقط با خودتان است.")), [
+        [onoff(k in mine, f"hc:{peer}:{k}:{g.version}"), (title, f"hc:{peer}:{k}:{g.version}")] for k, (title, *_) in club.AREAS.items()] + [
+        [("❌ برداشتن همکار", "hq:" + peer, STOP)], [("🔙 همکاران", "hp")]]
+
+
+def helper_turn(c, admin, origin, peer, area, seen):
+    g = growth.load(c)
+    check(peer in g.helpers and area in club.AREAS, "این گزینه دیگر در دسترس نیست.")
+    mine = set(club.areas(c, peer)) ^ {area}
+    growth.store(c, admin, seen, powers={**g.powers, peer: [k for k in club.AREAS if k in mine]})
+    return helper(c, admin, origin, peer)
 
 
 def helper_ask(c, admin, origin, peer):
     g = growth.load(c)
     check(peer in g.helpers, "این گزینه دیگر در دسترس نیست.")
     return page("❌ <b>برداشتن دسترسی</b>", box(f"👤 {esc(g.helpers[peer])}", f"🔑 شناسه: <code>{peer}</code>"), "دسترسی این همکار برداشته شود؟"), [
-        [("✅ بله، بردار", "hx:" + peer, STOP)], [("🔙 بازگشت", "hp")]]
+        [("✅ بله، بردار", "hx:" + peer, STOP)], [("🔙 بازگشت", "ht:" + peer)]]
 
 
 def helper_drop(c, admin, origin, peer):
-    save(c, admin, helpers={k: v for k, v in growth.load(c).helpers.items() if k != peer})
+    g, left = growth.load(c), lambda x: {k: v for k, v in x.items() if k != peer}
+    # Were they to return, they would begin again with the usual.
+    save(c, admin, helpers=left(g.helpers), powers=left(g.powers))
     return helpers(c, admin, origin)
 
 
@@ -479,7 +509,7 @@ def prices(c, admin, origin):
         [("✅ بله، بفرست", f"pg:{secrets.token_hex(4)}", BUY)], [("❌ انصراف", "h", STOP)]]
 
 
-def prices_send(c, admin, origin, nonce, later, to):
+def prices_send(c, admin, nonce, later, to):
     import bots
     from telegram import Unavailable
 
@@ -556,7 +586,7 @@ def answered(c, admin, origin, kind, ref, text):
         g = growth.load(c)
         check(len(g.helpers) < 10, "حداکثر 10 همکار می‌توانید داشته باشید.")
         save(c, admin, helpers={**g.helpers, typed[1]: typed[2].strip()})
-        shown, rows = helpers(c, admin, origin)
+        shown, rows = helper(c, admin, origin, typed[1])
         return page("✅ همکار اضافه شد؛ با /start منوی خودش را می‌بیند.", shown), rows
     if kind == "report":
         import bots
@@ -599,10 +629,11 @@ def answered(c, admin, origin, kind, ref, text):
     return links(c, admin, origin)
 
 
-ROUTES = {"tl": (tickets, 0), "tv": (ticket, 1), "tq": (ticket_close, 1), "hp": (helpers, 0), "hq": (helper_ask, 1), "hx": (helper_drop, 1),
+ROUTES = {"tl": (tickets, 0), "tv": (ticket, 1), "tq": (ticket_close, 1), "hp": (helpers, 0), "ht": (helper, 1), "hc": (helper_turn, 3), "hq": (helper_ask, 1), "hx": (helper_drop, 1),
           "rc": (reports, 0), "rx": (reports_off, 0), "rd": (reports_daily, 0), "fi": (finance, 0), "tt": (top_lists, 0), "ly": (layout, 0), "la": (layout, 1), "lm": (layout_move, 3), "lr": (layout_reset, 0),
           "po": (order_page, 2), "pm": (order_move, 3), "cp": (coupon_list, 0), "cv": (coupon, 1),
           "cs": (coupon_switch, 2), "gc": (credit_all, 2), "gf": (service_gift, 0), "gq": (gift_ask, 1), "gd": (gift_done, 1),
           "ta": (trial_all, 0), "ty": (trial_free, 1), "to": (trial_one, 1), "ga": (agent, 1), "gs": (agent_set, 2), "tp": (tops, 1),
           "qu": (unpaid, 0), "tx": (texts, 0), "lb": (labels, 0), "lz": (labels_reset, 0), "lk": (links, 0), "lq": (link_ask, 1),
           "lx": (link_drop, 1), "pl": (prices, 0)}
+LATER = {"pg": (prices_send, 1)}

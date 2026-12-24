@@ -797,7 +797,8 @@ def sales_update(c, update, later):
     if not recipient:
         return
     sender = str(recipient)
-    if event.get("odd") and not (sender == OWNER and (adminbot.takes_anything(c, event) or event.get("file") and adminbot.takes_file(event))):
+    if event.get("odd") and not (sender == OWNER and adminbot.takes_anything(c, event) or event.get("file") and (
+            sender == OWNER or sender in growth.load(c).helpers) and adminbot.takes_file(c, event, None if sender == OWNER else sender)):
         return
     if not c.execute(
         "INSERT INTO updates VALUES(?,?) ON CONFLICT DO NOTHING",
@@ -834,7 +835,7 @@ def sales_update(c, update, later):
         admin = c.execute("SELECT id FROM member WHERE role='admin' AND status='approved'").fetchone()
         if not admin or not (event.get("text") or event.get("data") or event.get("photo") or event.get("odd")):
             return
-        if event.get("file") and not helper and adminbot.takes_file(event):
+        if event.get("file") and adminbot.takes_file(c, event, sender if helper else None):
             try:
                 event.update(text=bots.client(row).download(event["file"], 1_000_000).decode("utf-8-sig"), odd=False)
             except (bots.Unavailable, UnicodeDecodeError):

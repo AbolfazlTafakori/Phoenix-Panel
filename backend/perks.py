@@ -63,8 +63,8 @@ def rest(c, uid, plan, service, code, price, method, destination, idem):
     check(growth.load(c).mix, "پرداخت ترکیبی فعلاً فعال نیست.")
     missing = price - c.execute("SELECT balance FROM member WHERE id=?", (uid,)).fetchone()[0]
     check(missing > 0, "موجودی کیف پول برای این خرید کافی است.")
-    return shop.topup(c, uid, max(missing, shop.TOPUP[0]), method, destination, idem, then=dict(
-        plan=plan["id"], title=plan["title"], service=service, code=code, price=price, rules=plan["rules"]))
+    return shop.topup(c, uid, max(missing, shop.LEAST), method, destination, idem, then=dict(
+        plan=plan["id"], title=plan["title"], service=service, code=code, price=price, rules=plan["rules"], cards=plan.get("cards", [])))
 
 
 def finish(c, r, then):
@@ -143,17 +143,68 @@ def dollars(c, g, tomans):
 
 # ---- what came in, every few hours
 
+def last_time(c, g, what):
+    """When this report was last written, or the switch turned on."""
+    return c.execute("SELECT max(at) FROM updates WHERE id LIKE ?", (what + "/%",)).fetchone()[0] or g.since.get(what, now())
+
+
+def written(c, what):
+    c.execute("INSERT INTO updates VALUES(?,?) ON CONFLICT DO NOTHING", (f"{what}/{now()}", now()))
+
+
 def income(c, g):
     if not g.income:
         return
-    last = c.execute("SELECT max(at) FROM updates WHERE id LIKE 'income/%'").fetchone()[0] or g.since.get("income", now())
+    last = last_time(c, g, "income")
     if now() - last < g.income_hours * 3600:
         return
-    c.execute("INSERT INTO updates VALUES(?,?)", (f"income/{now()}", now()))
+    written(c, "income")
     sold = c.execute(f"SELECT count(*),coalesce(sum(amount),0) FROM sale WHERE state='approved' AND {growth.PAID} AND paid>?", (last,)).fetchone()
     filled = c.execute("SELECT coalesce(sum(amount),0) FROM sale WHERE state='approved' AND request_hash='topup' AND paid>?", (last,)).fetchone()[0]
     came = c.execute("SELECT count(*) FROM member WHERE role='user' AND registered>?", (last,)).fetchone()[0]
-    shop.tell_owner(c, f"📊 گزارش {g.income_hours} ساعت گذشته\n\n🧾 فروش: {sold[0]} سفارش\n💰 مبلغ فروش: {int(sold[1]):,} تومان\n➕ شارژ کیف پول: {int(filled):,} تومان\n👤 عضو تازه: {came} نفر")
+    shop.tell_owner(c, f"📊 گزارش {g.income_hours} ساعت گذشته\n\n🧾 فروش: {sold[0]} سفارش\n💰 مبلغ فروش: {int(sold[1]):,} تومان\n➕ شارژ کیف پول: {int(filled):,} تومان\n👤 عضو تازه: {came} نفر", room="income")
+
+
+# ---- which services have ended
+
+def ended(c, g):
+    """One message for all that ended since the last round, not one for each."""
+    if not g.over:
+        return
+    rows = []
+    for s in list(c.execute("""SELECT s.*,m.fullName FROM service s JOIN member m ON m.id=s.uid WHERE s.archived=0 AND s.paused=0
+            AND (s.ends>? AND s.ends<=? OR s.capacity>0 AND s.bytes_per_gb<>1 AND s.used>=s.capacity)""", (max(g.since.get("over", 0), now() - DAY), now()))):
+        late = 0 < s["ends"] <= now()
+        # What is out of volume stays so, and is told only once; a renewal gives it another capacity.
+        mark = f"late/{s['id']}/{s['ends']}" if late else f"empty/{s['id']}/{s['capacity']}"
+        if c.execute("INSERT INTO updates VALUES(?,?) ON CONFLICT DO NOTHING", (mark, now())).rowcount:
+            rows.append((s["id"], f"▫️ {(s['label'] or s['title'])[:40]} · {s['fullName'][:30]} · {'زمان' if late else 'حجم'}"))
+    if rows:
+        more = f"\n… و {len(rows) - 15} سرویس دیگر" if len(rows) > 15 else ""
+        shop.tell_owner(c, f"⌛ {len(rows)} سرویس تمام شد\n\n" + "\n".join(x for _, x in rows[:15]) + more,
+                        *[("📦 دیدن سرویس", "v", rows[0][0])] * (len(rows) == 1), room="ended")
+
+
+# ---- the link, right after the news that it is ready
+
+def hand(config, d):
+    """From the worker, over the network: the link of the service in d["hand"], to its owner only."""
+    import bots
+    import salesbot
+    from database import conn
+
+    with conn() as c:
+        g = growth.load(c)
+        s = c.execute("SELECT * FROM service WHERE id=? AND uid=? AND archived=0 AND kind='config'", (d["hand"], d["uid"])).fetchone()
+        value = s and next((x.strip() for x in shop.credential(s).split("\n") if x.strip()), "")
+    if not (g.hand and value):
+        return
+    ref, name = salesbot.short(s["id"]), salesbot.esc(s["label"] or s["title"])
+    screen = (salesbot.page(f"🔗 <b>{name}</b>", salesbot.box(f"<code>{salesbot.esc(value)}</code>"), "👇 لینک را لمس کنید تا کپی شود، بعد در برنامهٔ اتصالتان اضافه کنید."), [
+        *([[("📋 کپی لینک", "copy:" + value, salesbot.GO)]] if len(value) <= 256 else []), [("📚 آموزش‌ها", "+z", salesbot.GO), ("📦 سرویس", "+v:" + ref)]])
+    bots.deliver(config, d["peer"], salesbot.for_owner(screen) if d["peer"] == config["owner_id"] else screen)
+    if g.hand_qr:
+        bots.photo(config, d["peer"], salesbot.picture(config, value, g.logo), f"📸 {s['label'] or s['title']}", "qr.png", "⚠️ QR فرستاده نشد؛ از صفحهٔ سرویس بگیرید.")
 
 
 # ---- a server that stops answering
@@ -172,10 +223,12 @@ def watch():
     if now() < _next:
         return
     with conn() as c:
-        if not growth.load(c).watch:
+        g = growth.load(c)
+        if not (g.watch or g.health):
             return
+        due = g.health and now() - last_time(c, g, "health") >= g.health_hours * 3600
         panels = [(r["id"], r["title"], client_for(c, r["id"])) for r in c.execute("SELECT id,title FROM wui_panel")]
-    _next, news = now() + 300, []
+    _next, news, all_ = now() + 300, [], []
     for id, title, client in panels:
         client.timeout = 8
         try:
@@ -183,13 +236,20 @@ def watch():
         except Exception:
             state = {(id, ""): (title, False)}
         for key, (name, fine) in state.items():
+            all_.append((name, fine))
             # Told at the second look, so one slow answer worries nobody.
             told, seen = _was.get(key, (True, True))
             if fine != told and fine == seen:
                 news.append((name, fine))
                 told = fine
             _was[key] = told, fine
-    if news:
+    if due and all_:
+        with conn(True) as c:
+            written(c, "health")
+            bad = sum(not fine for _, fine in all_)
+            shop.tell_owner(c, f"🖥 وضعیت سرورها\n\n{f'🔴 از کار افتاده: {bad}' if bad else '✅ همه روبه‌راه است'}\n" + "\n".join(
+                f"{'🟢' if fine else '🔴'} {name[:50]}" for name, fine in all_[:40]), room="server")
+    if news and g.watch:
         with conn(True) as c:
             for name, fine in news:
-                shop.tell_owner(c, f"✅ سرور برگشت\n\n🖥 سرور: {name}" if fine else f"🔴 سرور پاسخ نمی‌دهد\n\n🖥 سرور: {name}\n\nخرید و اتصال مشتری‌های آن ممکن است قطع باشد.")
+                shop.tell_owner(c, f"✅ سرور برگشت\n\n🖥 سرور: {name}" if fine else f"🔴 سرور پاسخ نمی‌دهد\n\n🖥 سرور: {name}\n\nخرید و اتصال مشتری‌های آن ممکن است قطع باشد.", room="server")

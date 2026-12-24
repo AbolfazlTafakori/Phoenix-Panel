@@ -184,7 +184,7 @@ class Case(unittest.TestCase):
         self.on(trial_plan="small")
         self.on(trial=True)
         self.assertIn("T", self.actions(self.tap(self.ann, "h")))
-        self.assertIn("G", self.actions(self.tap(self.ann, "T")))
+        self.assertIn("gt:" + short("small"), self.actions(self.tap(self.ann, "T")))
         self.tap(self.ann, "G")
         self.assertIn("⚠️", self.tap(self.ann, "G")[0])
         self.assertEqual(self.one("SELECT count(*) FROM sale"), 1)

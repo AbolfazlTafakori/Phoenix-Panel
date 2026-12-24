@@ -2,7 +2,7 @@ import json, os, threading, time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from database import Bell, conn, pg
-from shop import now, key, expire, settings
+from shop import now, key, expire, notify, settings
 from telegram import Unavailable
 import archive, bots, chains, club, gateways, growth, integrations, perks, salesbot, scheduler, words
 
@@ -53,11 +53,19 @@ def scan():
         preferences = settings(c)
         warn = preferences.get("warn", 5)
         usage = preferences.get("usage", 80)
-        for s in c.execute(
+        own = growth.load(c)
+        # Trials are short and small, so the owner may have them warned by hours and megabytes instead.
+        tried = {r[0] for r in c.execute(
+            "SELECT s.id FROM service s JOIN sale ON sale.service_id=s.id WHERE s.archived=0 AND s.paused=0 AND sale.request_hash='trial' AND sale.requested IS NULL "
+            "AND NOT EXISTS(SELECT 1 FROM sale more WHERE more.uid=s.uid AND more.requested=s.id AND more.state='approved')")} if own.trial_hours or own.trial_mb else set()
+        for s in list(c.execute(
             """SELECT s.*,m.peer,m.bot,m.alerts,m.linkedAt FROM service s JOIN member m ON m.id=s.uid
-            WHERE m.status='approved' AND paused=0 AND ((ends>0 AND ends<=?) OR used>=capacity*?)""",
-            (at + warn * 86400, usage / 100),
-        ):
+            WHERE m.status='approved' AND paused=0 AND ((ends>0 AND ends<=?) OR used>=capacity*? OR capacity>0 AND capacity-used<=?)""",
+            (at + warn * 86400, usage / 100, own.trial_mb * 10**6 if tried else -1),
+        )):
+            if s["id"] in tried:
+                trying(c, s, own, at)
+                continue
             name = s["label"] or s["title"]
             days_left = max(0, (s["ends"] - at + 86399) // 86400) if s["ends"] else 0
             expired = 0 < s["ends"] <= at
@@ -98,6 +106,20 @@ def scan():
                         ),
                         at,
                     )
+
+
+def trying(c, s, g, at):
+    """The one word a trial gets before its end; what follows it is a campaign's (see growth)."""
+    if s["archived"] or 0 < s["ends"] <= at or s["capacity"] and s["used"] >= s["capacity"]:
+        return
+    hours, left = (s["ends"] - at + 3599) // 3600 if s["ends"] else None, s["capacity"] - s["used"]
+    if g.trial_hours and hours is not None and hours <= g.trial_hours:
+        say = f"{hours} ساعت"
+    elif g.trial_mb and s["capacity"] and left <= g.trial_mb * 10**6:
+        say = f"{max(1, left // 10**6)} مگابایت"
+    else:
+        return
+    notify(c, s["uid"], words.say(c, "tryend", service=s["label"] or s["title"], left=say), f"tryend/{s['id']}")
 
 
 def enforce():
@@ -251,6 +273,11 @@ def run(job):
             if d["peer"] == config["owner_id"]:
                 screen = salesbot.for_owner(screen)
             sent = show(bot, config, d, screen)
+            if d.get("hand"):
+                try:
+                    perks.hand(config, d)
+                except Exception:
+                    pass  # The news has arrived, and the link is on the page of the service.
             if d.get("pin"):
                 try:
                     bot.call("pinChatMessage", chat_id=int(d["peer"]), message_id=sent["message_id"], disable_notification=True)
@@ -336,7 +363,7 @@ def tidy():
 
 def forget(c):
     """Telegram repeats an update for a day at most."""
-    c.execute("DELETE FROM updates WHERE at<?", (now() - 172800,))
+    c.execute("DELETE FROM updates WHERE at<? AND id NOT LIKE 'empty/%'", (now() - 172800,))
 
 
 def clock():

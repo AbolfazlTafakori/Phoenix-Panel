@@ -16,11 +16,13 @@ def _clean(value):
     return value[:60]
 
 
-def account_name(template, order, buyer, fallback, prefix=""):
+def account_name(template, order, buyer, fallback, prefix="", suffix=""):
     """Render a plan's username template, or ``fallback`` when it has none. A reseller's own
-    ``prefix`` stands in front of either."""
-    if prefix:
-        return _clean(prefix[:16] + "-" + account_name(template, order, buyer, fallback))
+    ``prefix`` stands in front of either and their ``suffix`` after it."""
+    if prefix or suffix:
+        end = "-" + suffix[:16] if suffix else ""
+        front = _clean((prefix[:16] + "-" if prefix else "") + account_name(template, order, buyer, fallback))
+        return _clean(front[:60 - len(end)] + end)
     template = (template or "").strip()
     if not template:
         return _clean(fallback)

@@ -108,3 +108,4 @@ def answered(c, admin, origin, kind, ref, text):
 
 
 ROUTES = {"yg": (gates, 0), "ye": (gate, 1), "yt": (turn, 3), "yu": (up, 2), "yd": (drop_ask, 1), "yy": (drop, 2)}
+LATER = {}

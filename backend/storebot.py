@@ -39,7 +39,7 @@ def figures(c, admin, origin):
         [("📈 گزارش فروش", "g:7", GO), ("⏳ رو به پایان", "e", GO)], [("📥 خروجی سفارش‌ها", "xp:o"), ("📥 خروجی کاربران", "xp:u")], [HOME]]
 
 
-def export(c, admin, what, later):
+def export(c, admin, what, later, to):
     import bots
 
     check(what in ("o", "u"))
@@ -57,7 +57,7 @@ def export(c, admin, what, later):
     shop.audit(c, admin, "export", what)
     # The mark in front is how Excel knows the letters.
     data, name = out.getvalue().encode("utf-8-sig"), ("users" if what == "u" else "orders") + ".csv"
-    later.append(lambda: bots.document(row, row["owner_id"], name, data, "📥 خروجی کاربران" if what == "u" else "📥 خروجی سفارش‌ها"))
+    later.append(lambda: bots.document(row, to, name, data, "📥 خروجی کاربران" if what == "u" else "📥 خروجی سفارش‌ها"))
 
 
 def safe(value):
@@ -85,9 +85,10 @@ def plan_more(c, admin, origin, ref):
         [("📋 کپی لینک خرید", "copy:" + link)], [(label, f"+f:{tag}:{ref}") for tag, (_, label) in list(FIELDS.items())[:2]],
         [(label, f"+f:{tag}:{ref}") for tag, (_, label) in list(FIELDS.items())[2:4]],
         [(FIELDS["pcap"][1], f"+f:pcap:{ref}"), ("👥 برای همه باز شود" if p.get("agents") else "💼 فقط برای همکاران", f"pa:{ref}:{seen}")],
-        [("📦 کانفیگ‌های آماده", "sk:" + ref)],
+        [("📦 کانفیگ‌های آماده", "sk:" + ref), ("👥 اکانت‌های این پلن", f"ps:{ref}:0")],
+        [("💳 کارت‌های این پلن", "pk:" + ref)],
         *([[onoff(p.get("on_first"), f"pf:{ref}:{seen}"), ("⏳ شروع از اولین اتصال", f"pf:{ref}:{seen}")]] if p["category"] == "config" else []),
-        [("➕ پلن تازه از روی این", "+f:pcopy:" + ref, BUY)], [("🔙 بازگشت", "P:" + ref)]]
+        [("➕ پلن تازه از روی این", "+f:pcopy:" + ref, BUY)], [("🗑 حذف پلن", "pd:" + ref, STOP)], [("🔙 بازگشت", "P:" + ref)]]
 
 
 def plan_agents(c, admin, origin, ref, seen):
@@ -165,16 +166,17 @@ def section(c, admin, origin, ref):
 # ---- ways of paying
 
 def ways(c, admin, origin):
+    import waybot
+
     g, rows = growth.load(c), []
     rows.append([onoff(gateways.offered(c) or gateways.offered(c, True), "yg"), ("💳 درگاه‌های آنلاین", "yg")])
-    for r in c.execute("SELECT kind,id,body,enabled FROM resource WHERE kind IN ('card','crypto') ORDER BY kind,id"):
-        d, code = json.loads(r["body"]), r["kind"][1]
-        rows.append([onoff(r["enabled"], f"gt:{code}:{short(r['id'])}:{d.get('version', 0)}"),
-                     (("💳 " if r["kind"] == "card" else "🪙 ") + f"{d['title'][:22]} · {d['destination'][-4:]}", f"gt:{code}:{short(r['id'])}:{d.get('version', 0)}")])
+    for d in waybot.every(c):
+        ref = short(d.id)
+        rows.append([onoff(d.enabled, f"gt:{d.kind[1]}:{ref}:{d.version}"), (("💳 " if d.kind == "card" else "🪙 ") + f"{d.title[:22]} · {d.destination[-4:]}", "wa:" + ref)])
     rows.append([onoff(g.stars, "E:stars"), ("⭐ استارز تلگرام", "E:stars")])
-    return page("💳 <b>روش‌های پرداخت</b>", "روی وضعیت بزنید تا برای مشتری خاموش یا روشن شود.",
+    return page("💳 <b>روش‌های پرداخت</b>", "روی وضعیت بزنید تا برای مشتری خاموش یا روشن شود؛ روی نام، تا تنظیماتش باز شود.",
                 hint("کیف پول همیشه هست. رمزارز از پنل وب ثبت می‌شود.")), rows + [
-        [("➕ افزودن کارت", "+f:card", BUY)], [("🌐 افزودن رمزارز در پنل", salesbot.desk(origin, "finance"))], [("🔙 بخش مالی", "fi")]]
+        [("🎛 ترتیب روش‌ها", "wo"), ("➕ افزودن کارت", "+f:card", BUY)], [("🌐 افزودن رمزارز در پنل", salesbot.desk(origin, "finance"))], [("🔙 بخش مالی", "fi")]]
 
 
 def way_switch(c, admin, origin, code, ref, seen):
@@ -228,7 +230,7 @@ def lesson_drop(c, admin, origin, ref):
 
 # ---- the servers behind the plans
 
-def servers(c, admin, later):
+def servers(c, admin, later, to):
     import bots
     from database import conn
     from wui import client_for
@@ -253,7 +255,7 @@ def servers(c, admin, later):
         with conn() as c:
             gone = lost(c, live)
         rows = [[(f"🗑 جمع کردن سرویس‌های یتیم · {len(gone)}", "or", STOP)]] if gone else []
-        bots.deliver(row, row["owner_id"], (page("🖥 <b>سرورها</b>", *cards, box(f"💎 پلن وصل‌شده: <b>{used}</b>", f"⚠️ سرویسی که روی پنل نیست: <b>{len(gone)}</b>")), rows + [[HOME]]))
+        bots.deliver(row, to, (page("🖥 <b>سرورها</b>", *cards, box(f"💎 پلن وصل‌شده: <b>{used}</b>", f"⚠️ سرویسی که روی پنل نیست: <b>{len(gone)}</b>")), rows + [[HOME]]))
 
     later.append(look)
     return page("⏳ <b>در حال پرسیدن از پنل‌ها…</b>", "نتیجه همین‌جا می‌آید."), [[HOME]]

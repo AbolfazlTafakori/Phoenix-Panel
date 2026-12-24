@@ -11,7 +11,7 @@ DAY = 86400
 
 
 def terms(c, uid, write=False):
-    return c.execute("SELECT balance,agent,line,debt,owes,daymax,nocard,percents,prefix FROM member WHERE id=?"
+    return c.execute("SELECT balance,agent,line,debt,owes,daymax,nocard,percents,prefix,suffix FROM member WHERE id=?"
                      + (shop.lock if write else ""), (uid,)).fetchone()
 
 
@@ -103,7 +103,7 @@ def carry(job):
     if not s or s["archived"] and not d.get("drop"):
         return "cancelled"
     if d.get("drop"):
-        return erase(s)
+        return erase(s, d.get("gone"))
     # Paid, or paused by somebody else, while this waited its turn.
     if bool(s["paused"]) != d["on"] or d["on"] and s["halted"] != d["mark"] or d["mark"] == DEBT and bool(owes) == d["on"]:
         return "cancelled"
@@ -145,8 +145,9 @@ def purge(c, g):
         c.execute("INSERT INTO jobs(id,kind,body,due) VALUES(?,?,?,?)", ("drop/" + s["id"], "power", json.dumps({"id": s["id"], "drop": True}), now()))
 
 
-def erase(s):
-    """Deletes one ended config on W-UI, unless the panel itself says it still has time."""
+def erase(s, gone=False):
+    """Deletes one ended config on W-UI, unless the panel itself says it still has time. One its
+    owner has given up (`gone`, see care.hide) goes whatever it has left."""
     import growth
     import live
     from database import conn
@@ -155,7 +156,7 @@ def erase(s):
     with conn() as c:
         g = growth.load(c)
         at = c.execute("SELECT provider,external_id FROM provider_service WHERE service_id=?", (s["id"],)).fetchone()
-        if not g.purge or not at or not at["provider"].startswith("wui:"):
+        if not (g.purge or gone) or not at or not at["provider"].startswith("wui:"):
             return "cancelled"
         client = client_for(c, at["provider"][4:])
     path = f"clients/{int(at['external_id'])}"
@@ -165,7 +166,7 @@ def erase(s):
         if getattr(error, "status", None) != 404:
             raise
         there = None
-    if there and not 0 < there["ends"] <= now() - g.purge_days * DAY:
+    if there and not gone and not 0 < there["ends"] <= now() - g.purge_days * DAY:
         return "cancelled"
     if there:
         client.request("DELETE", path)

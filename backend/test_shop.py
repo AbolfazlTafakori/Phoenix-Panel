@@ -909,6 +909,13 @@ class Sale(unittest.TestCase):
             for kind in ("panel","config"):
                 post(admin,"/api/v1/admin/resources",kind="type",id="in-"+kind,title="In "+kind,category=kind)
             section="/api/v1/admin/services/"+given["service_id"]+"/type"
+            # A volume need not be whole: 2.45 TB of a panel, then half a gigabyte more, then less.
+            part=post(admin,"/api/v1/admin/assign",**dict(gift,gb=2508.8,idem=secrets.token_hex(16)))
+            size=lambda: next(s for s in user.get("/api/v1/data").json()["services"] if s["id"]==part["service_id"])["capacity"]
+            self.assertEqual(size(),round(2508.8*1024**3))
+            for more in (.5,-.25):
+                post(admin,"/api/v1/admin/services/"+part["service_id"],paused=False,days=0,gb=more)
+            self.assertEqual(size(),round(2508.8*1024**3)+1024**3//4)
             mine=lambda: next(s for s in user.get("/api/v1/data").json()["services"] if s["id"]==given["service_id"])
             self.assertEqual(mine()["type"],"")
             post(user,section,403,type="in-panel")

@@ -204,6 +204,8 @@ a.btn {text-decoration:none}
 .accessList .warn svg {color:#fbbf24}
 .grantModes .btn {width:100%;min-width:0}
 .ops .dlgBody .grantModes .btn.selected,.dlgBody .grantModes .btn.selected {background:rgba(230,0,0,.16) !important;border-color:#e60000 !important;color:#fff !important}
+.volume {display:grid;grid-template-columns:1fr auto;gap:8px}
+.volume select {width:auto}
 .grantLimits {display:grid;grid-template-columns:1fr 1fr;gap:12px}
 @media(max-width:420px){.grantLimits {grid-template-columns:1fr}}
 

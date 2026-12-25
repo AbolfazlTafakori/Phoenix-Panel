@@ -277,7 +277,7 @@ class Assign(Input):
     kind: Literal["config", "panel"]
     title: str = Field(min_length=1, max_length=150)
     days: int = Field(default=0, ge=0, le=3650)
-    gb: int = Field(default=0, ge=0, le=10**6)
+    gb: float = Field(default=0, ge=0, le=10**6)
     credential: str = Field(min_length=1, max_length=1800)
     type: str = Field(default="", max_length=60)
     idem: str = Field(min_length=12, max_length=100)
@@ -301,7 +301,7 @@ class Manage(Input):
     # users = reseller client ceiling. All applied on the W-UI panel too.
     paused: bool
     days: int = Field(ge=-3650, le=3650)
-    gb: int = Field(ge=-1000000, le=1000000)
+    gb: float = Field(ge=-1000000, le=1000000)
     users: int = Field(default=0, ge=-1000000, le=1000000)
 
 
@@ -932,8 +932,10 @@ def assign(d: Assign, request: Request):
         )
         plan = Resource(
             kind="plan", id="manual", title=d.title.strip() or d.title, category=d.kind,
-            days=d.days, gb=d.gb or 1, unlimited_traffic=not d.gb,
+            days=d.days, unlimited_traffic=not d.gb,
         ).model_dump()
+        # What was sold bit by bit need not add up to a whole number.
+        plan["gb"] = d.gb or 1
         id = key()
         row = c.execute(
             """INSERT INTO sale(id,uid,snapshot,amount,expires,method,state,created,paid,request_hash,idem,unique_price)
@@ -1270,10 +1272,10 @@ def deliver(c, r, credential):
     # A count-metered reseller's "capacity" is a client count, so it is stored
     # as a plain number; the provider sync overwrites it with the real ceiling.
     unit = (1 if plan.get("reseller_meter") in ("users", "time")
-            else 1024**3 if plan.get("wui_reseller") else 10**9)
+            else 1024**3 if plan.get("wui_reseller") or plan["id"] == "manual" and plan["category"] == "panel" else 10**9)
     # capacity 0 means unlimited volume (like ends 0 means unlimited time).
     unlimited = bool(plan.get("unlimited_traffic"))
-    capacity = 0 if unlimited else plan["gb"] * unit
+    capacity = 0 if unlimited else round(plan["gb"] * unit)
     # Only W-UI can tell when somebody first connected.
     waits = plan["days"] if plan.get("on_first") and plan.get("wui_panel") and plan["category"] == "config" else 0
     sid = r["requested"]
@@ -1415,10 +1417,10 @@ def change(id, d, allowed):
                 result = Resellers(
                     client.base.removesuffix("/api/"), client.admin, {}, external,
                     client.transport,
-                ).adjust(external, counted, add_bytes=0 if counted else d.gb * unit,
+                ).adjust(external, counted, add_bytes=0 if counted else round(d.gb * unit),
                          add_users=d.users, add_days=d.days, paused=d.paused)
             else:
-                result = client.adjust(external, add_bytes=d.gb * unit,
+                result = client.adjust(external, add_bytes=round(d.gb * unit),
                                        add_days=d.days, paused=d.paused)
         except Exception:
             check(False, "اعمال تغییر روی پنل W-UI موفق نبود.", 502)
@@ -1434,7 +1436,7 @@ def change(id, d, allowed):
             audit(c, admin, "service", id)
         return
     # Local-only service (e.g. delivered from stock): adjust the figures directly.
-    new_cap = max(0, s["capacity"] + d.gb * unit)
+    new_cap = max(0, s["capacity"] + round(d.gb * unit))
     new_ends = 0 if not s["ends"] else max(now(), s["ends"] + d.days * 86400)
     with conn(True) as c:
         admin = allowed(c)

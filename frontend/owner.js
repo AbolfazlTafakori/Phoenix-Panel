@@ -650,6 +650,14 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
         ]),
     );
   };
+  // A volume, which need not be whole, in GB or TB. A panel's TB is 1024 GB, as in its plans.
+  const volumeField = (label, factor) => `<label class="field"><span>${label}</span><span class="volume"><span class="input"><input name="gb" type="text" inputmode="decimal" dir="ltr" value="0" required autocomplete="off"></span>
+    <select name="gbUnit" aria-label="واحد حجم"><option value="1">گیگابایت</option><option value="${factor}">ترابایت</option></select></span></label>`;
+  const readVolume = (f) => {
+    const text = String(f.get("gb")).trim().replace(/[۰-۹٠-٩]/g, (x) => x.charCodeAt(0) & 15).replace(/[٫/]/g, ".").replace(/[,٬\s]/g, "").replace("−", "-");
+    if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(text)) throw Error("حجم را به عدد بنویسید؛ مثلاً 2.45");
+    return Math.round(Number(text) * Number(f.get("gbUnit")) * 1000) / 1000;
+  };
   // The sections a service of this kind may be in, as one field of a form.
   const sections = (kind) => data.products.filter((p) => p.kind === "type" && p.category === kind);
   const sectionOf = (s) => {
@@ -707,8 +715,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
              ${fields([["title", "نام سرویس", "text", "", 'required maxlength="150"']], esc)}
              <div class="grantLimits">${fields([
                ["days", "مدت (روز؛ 0 نامحدود)", "number", 30, 'required min="0" max="3650"'],
-               ["gb", "حجم (گیگابایت؛ 0 نامحدود)", "number", 0, 'required min="0" max="1000000"'],
-             ], esc)}</div>${deliveryFields("config")}
+             ], esc)}${volumeField("حجم (اعشاری هم می‌شود؛ 0 نامحدود)", 1000)}</div>${deliveryFields("config")}
              <p class="dim">سرویس همان لحظه به کاربر داده می‌شود. روی پنل چیزی ساخته نمی‌شود و مصرفش خودکار به‌روز نمی‌شود.</p></fieldset>`,
         "اختصاص به کاربر",
       ),
@@ -725,6 +732,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       switchDelivery(get("kind").value);
       // A plan brings its own section; anything else is asked for.
       const place = root.querySelector("#grantSection"), kind = get(mode === "move" ? "moveKind" : "kind").value;
+      get("gbUnit").options[1].value = get("kind").value === "panel" ? 1024 : 1000;
       place.hidden = get("type").disabled = mode === "auto";
       if (place.dataset.kind !== kind) {
         place.dataset.kind = kind;
@@ -826,7 +834,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
         return;
       } else {
         done = await api("admin/assign", {
-          uid: who, kind: f.get("kind"), title: f.get("title").trim(), days: Number(f.get("days")), gb: Number(f.get("gb")),
+          uid: who, kind: f.get("kind"), title: f.get("title").trim(), days: Number(f.get("days")), gb: readVolume(f),
           credential: readDelivery(f, "assign"), type: f.get("type").replace(/^-$/, ""), idem,
         });
       }
@@ -880,6 +888,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
   // Usage as W-UI has it now. A panel sold by users is measured in users.
   const usageText = (s) => {
     const unit = s.bytes_per_gb || 1e9, all = s.capacity ? round(s.capacity / unit) : "نامحدود";
+    if (unit === 1024 ** 3 && s.capacity >= 1024 ** 4) return `<bdi dir="ltr">${round(s.used / 1024 ** 4)} / ${round(s.capacity / 1024 ** 4)} TB</bdi>`;
     return unit === 1 ? `<bdi dir="rtl">${s.users === undefined ? "تا " + all : s.users + " از " + all} کاربر</bdi>`
       : s.capacity ? `<bdi dir="ltr">${round(s.used / unit)} / ${all} GB</bdi>` : `<bdi dir="rtl">${round(s.used / unit)} گیگ · نامحدود</bdi>`;
   };
@@ -937,11 +946,11 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
           fields(
             [
               ["days", "تغییر مدت (روز)", "number", "0"],
-              ["gb", "تغییر ترافیک (گیگابایت)", "number", "0"],
               ...(s.kind === "panel" ? [["users", "تغییر تعداد کاربر پنل", "number", "0"]] : []),
             ],
             esc,
-          ) +
+          ) + (s.bytes_per_gb === 1 ? '<input type="hidden" name="gb" value="0"><input type="hidden" name="gbUnit" value="1">'
+            : volumeField("تغییر حجم (اعشاری هم می‌شود)", s.bytes_per_gb === 1024 ** 3 ? 1024 : 1000)) +
           `<label class="field">دسته‌بندی<select name="type">${sectionOptions(s.kind, at)}</select></label>` +
           `<label><input type="checkbox" name="paused" ${s.paused ? "checked" : ""}>تعلیق سرویس</label>` +
           btn("credential", "تغییر اطلاعات اتصال", "pencil", "sm", s.id),
@@ -953,7 +962,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       const change = {
         paused: f.has("paused"),
         days: Number(f.get("days")),
-        gb: Number(f.get("gb")),
+        gb: readVolume(f),
         users: Number(f.get("users") || 0),
       };
       if (type !== at) await api("admin/services/" + id + "/type", { type });

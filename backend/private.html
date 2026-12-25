@@ -575,7 +575,9 @@ const gbText = (v) => n(Math.round(v * 100) / 100),
       ? n(v) + " کاربر"
       : v > 0 && v < 1
         ? n(Math.round(v * (s.bytes_per_gb === 1e9 ? 1000 : 1024))) + " مگابایت"
-        : gbText(v) + " گیگابایت",
+        : s.bytes_per_gb === 1024 ** 3 && v >= 1024
+          ? gbText(v / 1024) + " ترابایت"
+          : gbText(v) + " گیگابایت",
   timeText = (s) => {
     if (!s.end) return s.waiting ? n(s.waiting) + " روز از اولین اتصال" : "نامحدود";
     const rest = s.end - now();

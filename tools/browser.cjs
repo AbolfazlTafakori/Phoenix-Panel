@@ -272,6 +272,8 @@ const server = spawn(
         for (const [name, value] of Object.entries(given)) await p.locator(`#pvOnline [name=${name}]`).fill(value);
         const section = await p.locator("#pvOnline [name=type] option:not([disabled])").first().textContent();
         await p.locator("#pvOnline [name=type]").selectOption({ label: section });
+        await p.locator("#pvOnline [name=gb]").fill("۲٫۴۵");
+        await p.locator("#pvOnline [name=gbUnit]").selectOption({ label: "ترابایت" });
         if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/section.png" });
         for (const width of [390, 1366]) {
           await p.setViewportSize({ width, height: 768 });
@@ -284,7 +286,9 @@ const server = spawn(
         await global.member.locator("[data-a=desk]").first().click();
         const own = (await (await global.member.request.get(origin + "/api/v1/data")).json()).services.find((s) => s.kind === "panel");
         if (!own.type) throw Error("دسته‌بندی ثبت نشد");
+        if (own.capacity !== Math.round(2508.8 * 1024 ** 3)) throw Error("حجم اعشاری " + own.capacity);
         if (own.ends) throw Error("پنل نباید پایان داشته باشد");
+        await global.member.getByText("2.45 ترابایت").first().waitFor();
         await global.member.evaluate((id) => {
           const b = document.createElement("button");
           Object.assign(b.dataset, { a: "reveal", id });

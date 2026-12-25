@@ -716,7 +716,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
              <div class="grantLimits">${fields([
                ["days", "مدت (روز؛ 0 نامحدود)", "number", 30, 'required min="0" max="3650"'],
              ], esc)}${volumeField("حجم (اعشاری هم می‌شود؛ 0 نامحدود)", 1000)}</div>${deliveryFields("config")}
-             <p class="dim">سرویس همان لحظه به کاربر داده می‌شود. روی پنل چیزی ساخته نمی‌شود و مصرفش خودکار به‌روز نمی‌شود.</p></fieldset>`,
+             <p class="dim">سرویس همان لحظه به کاربر داده می‌شود. روی پنل چیزی ساخته نمی‌شود. مصرف پنل ریسلر فقط وقتی زنده است که در W-UI زیر ادمین سایت باشد.</p></fieldset>`,
         "اختصاص به کاربر",
       ),
     );
@@ -838,12 +838,16 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
           credential: readDelivery(f, "assign"), type: f.get("type").replace(/^-$/, ""), idem,
         });
       }
+      // A panel that is on the W-UI the site knows is read from there at once.
+      let live = "";
+      if (mode === "manual" && f.get("kind") === "panel")
+        live = await api("admin/services/" + done.service_id + "/join", {}).then(() => "مصرف این پنل مستقیم از W-UI خوانده می‌شود.", (e) => "مصرف زنده وصل نشد: " + e.message);
       const text = done.delivery === "delivered"
         ? "انجام شد. کاربر همین حالا سرویس را در حساب خودش می‌بیند."
         : done.queued
           ? "ثبت شد و پنل در حال ساخت آن است. معمولاً کمتر از یک دقیقه طول می‌کشد؛ نتیجه را در «امور مالی» ببینید."
           : "ثبت شد، ولی باید آن را از «امور مالی» دستی تحویل دهید.";
-      show("اختصاص سرویس", `<p>${text}</p><div class="actions">${btn("grantDone", "باشه", "check", "primary")}</div>`);
+      show("اختصاص سرویس", `<p>${text}</p>${live ? `<p class="dim">${esc(live)}</p>` : ""}<div class="actions">${btn("grantDone", "باشه", "check", "primary")}</div>`);
       document.querySelector("dialog[open]").addEventListener("close", () => location.reload(), { once: true });
     });
   };
@@ -937,6 +941,11 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
   };
   setInterval(pulse, 5000);
   document.addEventListener("visibilitychange", pulse);
+  actions.joinWui = async (id) => {
+    await api("admin/services/" + id + "/join", {});
+    show("اتصال به W-UI", `<p>وصل شد. حجم، مصرف و پایان این پنل از این به بعد مستقیم از W-UI خوانده می‌شود.</p><div class="actions">${btn("grantDone", "باشه", "check", "primary")}</div>`);
+    document.querySelector("dialog[open]").addEventListener("close", () => location.reload(), { once: true });
+  };
   actions.manage = (id) => {
     const s = data.services.find((x) => x.id === id), at = sectionOf(s);
     show(
@@ -953,7 +962,8 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
             : volumeField("تغییر حجم (اعشاری هم می‌شود)", s.bytes_per_gb === 1024 ** 3 ? 1024 : 1000)) +
           `<label class="field">دسته‌بندی<select name="type">${sectionOptions(s.kind, at)}</select></label>` +
           `<label><input type="checkbox" name="paused" ${s.paused ? "checked" : ""}>تعلیق سرویس</label>` +
-          btn("credential", "تغییر اطلاعات اتصال", "pencil", "sm", s.id),
+          btn("credential", "تغییر اطلاعات اتصال", "pencil", "sm", s.id) +
+          (s.kind === "panel" && !s.linked ? btn("joinWui", "خواندن مصرف از W-UI", "refresh-cw", "sm primary", s.id) : ""),
         "اعمال تغییرات",
       ),
     );

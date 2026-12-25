@@ -1513,7 +1513,8 @@ def data(request: Request):
             )
         services = list(
             c.execute(
-                "SELECT id,uid,title,kind,ends,capacity,used,bytes_per_gb,label,paused,mute,waits,type FROM service WHERE archived=0"
+                "SELECT id,uid,title,kind,ends,capacity,used,bytes_per_gb,label,paused,mute,waits,type,"
+                "EXISTS(SELECT 1 FROM provider_service WHERE service_id=service.id) AS linked FROM service WHERE archived=0"
                 + (" AND uid=?" if not admin else ""),
                 args,
             )

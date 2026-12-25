@@ -527,3 +527,48 @@ def link(id: str, d: Link, request: Request):
         notify(c, d.uid, ("🎉 پنل به حساب شما اضافه شد\n\n🖥 پنل: " if panels else "🎉 سرویس به حساب شما اضافه شد\n\n📦 سرویس: ") + ready[0]["title"]
                if len(ready) == 1 else f"🎉 {len(ready)} سرویس به حساب شما اضافه شد\n\nاز «سرویس‌های من» آن‌ها را ببینید.")
     return {"linked": len(ready)}
+
+
+@router.post("/admin/services/{id}/join")
+def join(id: str, request: Request):
+    """Tie a panel the owner typed in to its reseller on W-UI, found by the address and the
+    username it was given with, so usage, volume and end are W-UI's own from then on."""
+    def at(url):
+        x = urlsplit(url)
+        return x.netloc.lower(), x.path.strip("/").removesuffix("api").removesuffix("login").strip("/")
+
+    def mine(c):
+        s = c.execute("SELECT * FROM service WHERE id=? AND kind='panel' AND archived=0" + lock, (id,)).fetchone()
+        check(s, "سرویس یافت نشد.", 404)
+        check(not c.execute("SELECT 1 FROM provider_service WHERE service_id=?", (id,)).fetchone(),
+              "این پنل از قبل به W-UI وصل است.")
+        return s
+
+    with conn(True) as c:
+        actor(c, request, True, True)
+        given = [x.strip() for x in cipher().decrypt(mine(c)["credential"].encode()).decode().split("\n") if x.strip()]
+        check(len(given) > 1, "آدرس و نام کاربری این پنل ثبت نشده است.")
+        panels = {r["id"]: client_for(c, r["id"]) for r in c.execute("SELECT id FROM wui_panel")}
+    panel, client = next(((k, x) for k, x in panels.items() if at(x.base) == at(given[0])), (None, None))
+    check(client, "آدرس این پنل با هیچ‌کدام از پنل‌های W-UI وصل به سایت یکی نیست.")
+    try:
+        row = next((r for r in reseller_client(client).accounts() if r["username"].lower() == given[1].lower()), None)
+    except AccessError as error:
+        check(False, str(error), 422)
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, TimeoutError):
+        check(False, "W-UI پاسخ نداد؛ کمی بعد دوباره بزنید.", 422)
+    check(row, f"این ریسلر در W-UI زیر ادمین «{client.admin['username']}» نیست و سایت مصرفش را نمی‌بیند. "
+               "با حساب مالک وارد W-UI شوید، ریسلر را به همین ادمین انتقال دهید و دوباره بزنید.", 422)
+    row, provider = reseller_account(row), "wui:" + panel
+    with conn(True) as c:
+        admin = actor(c, request, True, True)
+        mine(c)
+        old = c.execute("""SELECT s.archived FROM provider_service p JOIN service s ON s.id=p.service_id
+                        WHERE p.provider=? AND p.external_id=?""", (provider, row["external"])).fetchone()
+        check(not old or old["archived"], "این ریسلر قبلاً به سرویس دیگری وصل شده است.")
+        c.execute("DELETE FROM provider_service WHERE provider=? AND external_id=?", (provider, row["external"]))
+        c.execute("INSERT INTO provider_service VALUES(?,?,?)", (id, provider, row["external"]))
+        c.execute("UPDATE service SET ends=?,capacity=?,used=?,paused=?,bytes_per_gb=? WHERE id=?",
+                  (row["ends"], row["capacity"], row["used"], int(row["paused"]), row["unit"], id))
+        audit(c, admin, "link", id)
+    return {"ok": True}

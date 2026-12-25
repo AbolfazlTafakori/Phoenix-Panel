@@ -687,6 +687,29 @@ class Sale(unittest.TestCase):
             with a.conn(True) as c:
                 c.execute("DELETE FROM provider_service WHERE external_id='reseller:31'")
             self.assertEqual(admin.get(where_accounts,params=dict(kind="panel")).json()["rows"][0]["external"],"reseller:31")
+            # A panel the owner typed in is tied to its reseller, and is then read from W-UI.
+            typed=lambda name,where=url+"login": post(admin,"/api/v1/admin/assign",uid=uid,kind="panel",title="typed",days=0,gb=2508.8,
+                credential=where+"\n"+name+"\nword\nnote",idem=secrets.token_hex(16))["service_id"]
+            join=lambda id,code=200,who=admin: post(who,"/api/v1/admin/services/"+id+"/join",*[code]*(code!=200))
+            stranger,known=typed("nobody-here"),typed(reseller["username"].upper())
+            join(known,403,user)
+            self.assertIn("test-admin",admin.post("/api/v1/admin/services/"+stranger+"/join",json={}).json()["detail"])
+            join(typed(reseller["username"],"https://other.invalid/x/login"),409)
+            before=dict(reseller)
+            reseller.update(quotaBytes=3*1024**4,usedBytes=1024**4,clientLimit=0,enabled=True)
+            join(known)
+            shown=lambda: next(s for s in user.get("/api/v1/data").json()["services"] if s["id"]==known)
+            self.assertEqual((shown()["used"],shown()["capacity"],shown()["bytes_per_gb"],shown()["linked"]),(1024**4,3*1024**4,1024**3,1))
+            self.assertIn("word",user.get("/api/v1/services/"+known+"/secret").json()["value"])
+            join(known,409)
+            join(typed(reseller["username"]),409)
+            reseller["usedBytes"]=2*1024**4
+            __import__("live").sync()
+            self.assertEqual(shown()["used"],2*1024**4)
+            reseller.clear(); reseller.update(before)
+            with a.conn(True) as c:
+                c.execute("DELETE FROM provider_service WHERE external_id='reseller:31'")
+                c.execute("UPDATE service SET archived=1 WHERE title='typed'")
             post(admin,move,409,uid=uid,accounts=["reseller:31","56"])
             post(admin,move,uid=uid,accounts=["reseller:31"],password="chosen-by-owner",reset=True)
             self.assertEqual(reseller["password"],"chosen-by-owner")

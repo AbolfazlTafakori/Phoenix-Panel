@@ -706,6 +706,24 @@ class Sale(unittest.TestCase):
             reseller["usedBytes"]=2*1024**4
             __import__("live").sync()
             self.assertEqual(shown()["used"],2*1024**4)
+            # It is taken off the member's account, and off W-UI only when asked.
+            drop=lambda id,off,code=200,who=admin: post(who,"/api/v1/admin/services/"+id+"/remove",*[code]*(code!=200),off=off)
+            there=lambda id: any(s["id"]==id for s in user.get("/api/v1/data").json()["services"])
+            drop(known,False,403,user)
+            drop(known,False); self.assertFalse(there(known)); self.assertTrue(reseller["enabled"])
+            drop(known,False,404)
+            join(stranger,422)
+            again_=typed(reseller["username"]); join(again_)
+            live_=__import__("live")
+            with patch.object(live_,"ask",return_value={}):
+                drop(again_,True,502)
+            self.assertTrue(there(again_))
+            drop(again_,True); self.assertFalse(there(again_)); self.assertFalse(reseller["enabled"])
+            lost=typed(reseller["username"]); join(lost)
+            with a.conn(True) as c:
+                c.execute("UPDATE provider_service SET external_id='reseller:99' WHERE service_id=?",(lost,))
+                c.execute("UPDATE service SET paused=0 WHERE id=?",(lost,))
+            drop(lost,True); self.assertFalse(there(lost))
             reseller.clear(); reseller.update(before)
             with a.conn(True) as c:
                 c.execute("DELETE FROM provider_service WHERE external_id='reseller:31'")

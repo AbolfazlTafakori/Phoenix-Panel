@@ -883,9 +883,15 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
   actions.addStock = () =>
     edit("افزودن سرویس آماده", { plan: "", credential: "" }, "stock", {}, "", "افزودن");
   actions.archiveService = (id) => {
-    show("بایگانی سرویس", form('<p>سرویس <bdi class="mono">' + esc(id) + "</bdi> بایگانی می‌شود و کاربر دیگر آن را نمی‌بیند. فقط سرویس تعلیق‌شده قابل بایگانی است.</p>", "بایگانی"));
-    bindModal(async () => {
-      await api("admin/archive/" + id, {});
+    const s = data.services.find((x) => x.id === id), panel = s.kind === "panel";
+    show("حذف سرویس · " + (s.label || s.title), form(
+      "<p>این سرویس از حساب کاربر برداشته می‌شود. سفارش‌ها و پرداخت‌هایش می‌مانند.</p>" +
+        (s.linked && !s.gone
+          ? `<label><input type="checkbox" name="off" ${panel ? "" : "checked"}>روی W-UI هم خاموش شود</label>` +
+            (panel ? '<p class="dim">با این تیک، پنل ریسلر روی W-UI بسته می‌شود. اگر فقط می‌خواهید از سایت برداشته شود، تیک نزنید.</p>' : "")
+          : `<p class="dim">${s.gone ? "در W-UI پیدا نشد، پس آنجا کاری انجام نمی‌شود." : "این سرویس به W-UI وصل نیست؛ آنجا چیزی خاموش نمی‌شود."}</p>`), "حذف"));
+    bindModal(async (f) => {
+      await api("admin/services/" + id + "/remove", { off: f.has("off") });
       location.reload();
     });
   };
@@ -1620,7 +1626,7 @@ export async function start({ actions, show, esc, btn, app, icon, pvMark, badge,
       services: () => '<div class="actions">' + btn("grant", "اختصاص سرویس یا پنل", "plus", "sm primary") + "</div>" + table(["سرویس","مالک","مصرف / ظرفیت","اعتبار","وضعیت","عملیات"],data.services.map(s=>[
         `<strong>${esc(s.title)}</strong><small>${esc(data.products.find(t=>t.kind==="type"&&t.id===sectionOf(s))?.title||"بدون دسته‌بندی")}</small><small>${esc(s.id)}</small>`,button("person",s.uid,s.uid),
         usageCell(s),endCell(s),stateCell(s),
-        '<div class="actions tools">'+button("manage","مدیریت",s.id)+button("transfer","واگذاری",s.id)+button("archiveService","بایگانی",s.id)+"</div>"
+        '<div class="actions tools">'+button("manage","مدیریت",s.id)+button("transfer","واگذاری",s.id)+button("archiveService","حذف",s.id)+"</div>"
       ])),
       catalog,
       finance: financePage,

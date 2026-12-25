@@ -309,6 +309,12 @@ const server = spawn(
         const other = await at.locator("option:not(:checked)").first().getAttribute("value");
         await at.selectOption(other);
         await Promise.all([p.waitForResponse((r) => r.url().endsWith("/type") && r.ok()), p.click("#pvOnline button[type=submit]")]);
+        await p.waitForTimeout(800);
+        await click("archiveService", own.id);
+        if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/remove.png" });
+        await Promise.all([p.waitForResponse((r) => r.url().endsWith("/remove") && r.ok()), p.click("#pvOnline button[type=submit]")]);
+        await p.waitForTimeout(800);
+        if (await p.locator(`[data-a=archiveService][data-id="${own.id}"]`).count()) throw Error("سرویس حذف نشد");
       }
     }
     if (errors.length) throw Error(errors.join(", "));

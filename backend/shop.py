@@ -1389,6 +1389,41 @@ def manage(id: str, d: Manage, request: Request):
     return {"ok": True}
 
 
+class Removal(Input):
+    off: bool = False  # switch it off on W-UI as well
+
+
+@router.post("/admin/services/{id}/remove")
+def remove(id: str, d: Removal, request: Request):
+    """Take a service off its member's account. Orders and money stay as they were."""
+    import growth
+    import live
+
+    def ready(c):
+        admin = actor(c, request, True, True)
+        s = c.execute("SELECT * FROM service WHERE id=? AND archived=0" + lock, (id,)).fetchone()
+        check(s, "سرویس یافت نشد.", 404)
+        check(not growth.busy(c, id) and not c.execute("""SELECT 1 FROM sale WHERE requested=? AND (state='pending_review'
+            OR state='approved' AND delivery<>'delivered')""", (id,)).fetchone(),
+              "این سرویس یک سفارش نیمه‌کاره دارد؛ اول آن را در «امور مالی» تمام یا رد کنید.")
+        return admin, s
+
+    with conn(True) as c:
+        s = ready(c)[1]
+        on = c.execute("SELECT provider,external_id FROM provider_service WHERE service_id=? AND provider LIKE 'wui:%'", (id,)).fetchone()
+    if d.off and on and not s["paused"]:
+        name = on["provider"], on["external_id"]
+        state = live.ask(name[0], name[1].startswith("reseller:"), {name[1]}).get(name, "silent")
+        check(state != "silent", "W-UI پاسخ نداد و چیزی حذف نشد. کمی بعد دوباره بزنید یا تیک خاموش کردن را بردارید.", 502)
+        if state:  # None is one that W-UI no longer has.
+            change(id, Manage(paused=True, days=0, gb=0), lambda c: ready(c)[0])
+    with conn(True) as c:
+        admin = ready(c)[0]
+        c.execute("UPDATE service SET archived=1 WHERE id=?", (id,))
+        audit(c, admin, "archive", id)
+    return {"ok": True}
+
+
 def change(id, d, allowed):
     """Change a service, on W-UI first. `allowed(c)` gives the owner's id, or refuses."""
     with conn(True) as c:
